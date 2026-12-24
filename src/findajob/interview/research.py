@@ -1,5 +1,8 @@
 """Company research for an interview on a job that was applied to without it (#1585).
 
+:func:`interview_research` says whether a job has its research. This module does not import
+``findajob.actions``, which calls that function.
+
 :func:`save_briefing` puts a finished briefing into the job's folder. That folder can hold the
 documents that were sent, so no file that is already there is replaced, changed or removed.
 
@@ -15,16 +18,20 @@ from __future__ import annotations
 import fnmatch
 import os
 import sqlite3
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from time import sleep
 from typing import Literal
 
 from findajob.audit import log_event, write_audit
 from findajob.paths import resolve_prep_folder
 from findajob.prep.briefing import HOLDING_FOLDERS, research_state
-from findajob.prep.quarantine import create_prep_folder
+from findajob.prep.docx_postprocess import _add_briefing_spacing
+from findajob.prep.docx_render import render_md_to_docx
+from findajob.prep.quarantine import _is_safe_bare_name, create_prep_folder
 from findajob.prep_naming import build_prep_filenames, prep_folder_prefix
 from findajob.profile import read_file_prefix
 
@@ -32,6 +39,81 @@ _TRIES = 5
 _WAIT_SECONDS = 1.0
 
 _FileId = tuple[int, int]
+
+InterviewResearch = Literal["ready", "missing", "unknown", "speculative"]
+
+
+def interview_research(
+    conn: sqlite3.Connection, job_id: str, *, companies_root: str | os.PathLike[str]
+) -> tuple[InterviewResearch, str]:
+    """Whether the job's research is there, is not there, or cannot be told, and the text to copy.
+
+    The first three answers are :func:`findajob.prep.briefing.research_state`'s. ``"speculative"``
+    is for an outreach job with no research of its own whose approved research is kept: that is paid
+    for, and the second value is its text. The second value is ``""`` for every other answer.
+
+    Reads only, and never raises for a file or a path. An unknown job is ``"unknown"``.
+    """
+    row = conn.execute(
+        "SELECT prep_folder_path, synthetic, speculative_briefing_folder FROM jobs WHERE id=?", (job_id,)
+    ).fetchone()
+    if row is None:
+        return "unknown", ""
+    stored, synthetic, approved_folder = row
+    state = research_state(stored, companies_root)
+    if state != "missing" or not synthetic or not approved_folder:
+        return state, ""
+    try:
+        text = _approved_research(conn, approved_folder, os.fspath(companies_root))
+    except (OSError, ValueError):  # ValueError: not UTF-8 text
+        return "unknown", ""
+    return ("speculative", text) if text else ("missing", "")
+
+
+def _approved_research(conn: sqlite3.Connection, folder_name: str, root: str) -> str:
+    """The approved outreach research, or ``""`` when there is none. Raises when that cannot be told.
+
+    Looks where :func:`findajob.prep.quarantine.restore_speculative_folder` does, but moves nothing.
+    """
+    if _is_safe_bare_name(folder_name):
+        for parent in (root, os.path.join(root, ".stale")):
+            try:
+                with open(os.path.join(parent, folder_name, "briefing.md"), encoding="utf-8") as f:
+                    text = f.read().strip()
+            except FileNotFoundError:
+                continue
+            if text:
+                return text
+    row = conn.execute(
+        "SELECT briefing_md FROM speculative_requests "
+        "WHERE briefing_folder=? AND briefing_md IS NOT NULL AND briefing_md != '' LIMIT 1",
+        (folder_name,),
+    ).fetchone()
+    if row is not None and row[0].strip():
+        return row[0].strip()
+    os.listdir(root)  # with ``companies/`` gone, the research may be in it
+    return ""
+
+
+def can_save(stored: str | None, companies_root: str | os.PathLike[str]) -> bool:
+    """Whether :func:`save_briefing` could write for this job now, asked before the research is paid for.
+
+    ``stored`` is ``jobs.prep_folder_path`` of a job whose research is ``"missing"``. A file without a
+    name is written, so nothing is left behind. Never raises for a file or a path.
+    """
+    root = os.fspath(companies_root)
+    try:
+        folder = resolve_prep_folder(stored, root)
+        if not folder or not os.path.isdir(folder):
+            _names_in_use(root)  # a new folder needs a name that is free in all of them
+            folder = os.path.join(root, "_applied")
+            if not os.path.isdir(folder):
+                folder = root
+        with tempfile.TemporaryFile(dir=folder, buffering=0) as f:
+            f.write(b"x")
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -280,3 +362,23 @@ def _remove_empty_folder(folder: str) -> None:
         os.rmdir(folder)
     except OSError:
         pass
+
+
+def save_word_copy(folder: str, briefing_name: str, docx_name: str) -> None:
+    """Make the Word file of a saved briefing. Raises when it cannot, also when the name is taken.
+
+    It is made outside the job's folder, because the Word step writes over a file with its name.
+    """
+    with tempfile.TemporaryDirectory() as workdir:
+        made = os.path.join(workdir, "briefing.docx")
+        render_md_to_docx(os.path.join(folder, briefing_name), made, has_yaml_frontmatter=True)
+        _add_briefing_spacing(made)
+        data = Path(made).read_bytes()
+    target = os.path.join(folder, docx_name)
+    with open(target, "xb") as f:
+        try:
+            f.write(data)
+            f.flush()
+        except OSError:
+            os.unlink(target)
+            raise

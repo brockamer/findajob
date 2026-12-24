@@ -219,6 +219,7 @@ def test_interview_prep_runs_in_the_resolved_folder(tmp_path: Path, monkeypatch:
 
     real = tmp_path / "companies" / FOLDER_NAME
     real.mkdir(parents=True)
+    (real / "briefing.md").write_text("b")  # without research, the run stops before this (#1585)
     db_path = tmp_path / "pipeline.db"
     _build_db(db_path)
     conn = sqlite3.connect(db_path)

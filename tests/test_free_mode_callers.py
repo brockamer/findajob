@@ -79,7 +79,10 @@ FREE_MODE_CALLERS: dict[str, str] = {
         "tests/test_posting_tidy.py::test_a_free_mode_pause_keeps_the_plain_layout_and_frees_the_claim"
     ),
     # Interview prep and study material (each step is a parametrized case of one test)
-    "src/findajob/interview/orchestrator.py::_generate": (
+    "src/findajob/interview/orchestrator.py::_get_research": (
+        "tests/test_interview_research_run.py::test_a_pause_in_each_half"
+    ),
+    "src/findajob/interview/orchestrator.py::_write_notes": (
         "tests/test_interview_prep_free_mode.py::test_a_pause_at_any_step_records_paused_and_sends_only_the_paused_notice"
     ),
     "src/findajob/interview/orchestrator.py::generate_study_guide_for_job": (

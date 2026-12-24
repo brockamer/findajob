@@ -12,6 +12,15 @@ control still happens — but at the row level, with the launcher
 inserting a `running` row before spawn and the watchdog reaping stuck
 rows by per-kind timeout. The `findajob.interview.sentinel` module
 was deleted in the same PR.
+
+A job can reach its interview without company research (#1585). A run that was
+started with `--research` before the `--` gets it first: this is the only way
+this script pays for research. The research is saved before the notes start, so
+a failure after that never costs it.
+
+Task status: a run that stopped after it may have spent money, or that lost what
+it had, ends `failed`. One that stopped before its first paid call ends
+`succeeded`, because the job page tells the user that a failed try costs again.
 """
 
 import os
@@ -21,28 +30,71 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import NoReturn
 
 from findajob.actions import interview_posting_next
 from findajob.audit import log_event
-from findajob.background_tasks import writeback_subprocess
+from findajob.background_tasks import task_id_from_env, writeback_subprocess
 from findajob.classification import posting_missing
 from findajob.cliargs import positional_argv
 from findajob.db import connect
 from findajob.interview.flashcards import build_all as build_flashcards
 from findajob.interview.podcast_formats import PodcastFormatUnavailable, load_format_instructions
+from findajob.interview.research import can_save, interview_research, save_briefing, save_word_copy
 from findajob.llm import free_mode
-from findajob.llm.openrouter import FreeModelsPaused
+from findajob.llm.openrouter import FreeModelsPaused, LLMSpendCeilingExceeded
 from findajob.llm.role_runner import run_role
 from findajob.notifications.ntfy import send as ntfy_send
 from findajob.paths import BASE, load_env, resolve_prep_folder
 from findajob.prep.briefing import read_briefing
 from findajob.prep.docx_render import markdown_to_docx
+from findajob.prep.orchestrator import research_company
 from findajob.prep_naming import safe_filename_part
 from findajob.profile import read_file_prefix
 
 DB_PATH = f"{BASE}/data/pipeline.db"
 PROFILE_PATH = f"{BASE}/candidate_context/profile.md"
 MASTER_RESUME_PATH = f"{BASE}/candidate_context/master_resume.md"
+
+RESEARCH_FLAG = "--research"
+MIN_CHARS = 500
+"""Research or notes shorter than this are a failed answer."""
+
+# What the user is told when a run stops. The wording was agreed before it was built (#1585).
+RESEARCH_FAILED = (
+    "The company research stopped because of an error, so your interview notes weren't started. "
+    "Open the job to try again."
+)
+RESEARCH_NOT_SAVED = (
+    "The company research couldn't be saved in this job's folder, so your interview notes weren't started. "
+    "Open the job to try again."
+)
+NEW_TRY_COSTS = " A new try costs money again."
+"""Ends the two above, unless a new try costs nothing."""
+RESEARCH_OVER_BUDGET = (
+    "The company research stopped because you reached your monthly AI spending cap. "
+    "Raise the cap in Settings or wait until next month, then open the job to try again." + NEW_TRY_COSTS
+)
+NOTES_FAILED = (
+    "Your interview notes couldn't be written because of an error. Your research is kept. Open the job to try again."
+)
+NOTES_OVER_BUDGET = (
+    "Your interview notes stopped because you reached your monthly AI spending cap. Your research is kept. "
+    "Raise the cap in Settings or wait until next month, then open the job to try again."
+)
+CANDIDATE_FILES_MISSING = (
+    "Your interview notes couldn't start because your profile or your master résumé is missing. "
+    "Add it under Your profile and search files, then open the job to try again."
+)
+RESEARCH_MISSING = (
+    "Your interview notes couldn't start because findajob hasn't researched this company yet. Open the job to go on."
+)
+FOLDER_UNREADABLE = (
+    "Your interview notes couldn't start because findajob can't open this job's folder. Nothing was spent."
+)
+POSTING_MISSING = (
+    "Your interview notes couldn't be made because the saved job description is missing or too short. {next_step}"
+)
 
 
 def _latest(folder: str, pattern: re.Pattern[str]) -> str | None:
@@ -78,19 +130,63 @@ def main() -> None:
         _run_interview_prep()
 
 
+def _research_asked() -> bool:
+    """True when the launcher put :data:`RESEARCH_FLAG` before the ``--``. After it, it is a job field."""
+    args = sys.argv[1:]
+    return "--" in args and RESEARCH_FLAG in args[: args.index("--")]
+
+
+def _stopped(company: str, title: str, job_id: str, reason: str, body: str, **details: object) -> None:
+    """Log why the run stops and send its one notice."""
+    log_event("interview_prep_error", job_id=job_id, company=company, title=title, reason=reason, **details)
+    ntfy_send(f"Interview prep failed: {company} — {title}", body, kind="interview_prep_failed")
+
+
+def _failed(company: str, title: str, job_id: str, reason: str, body: str, **details: object) -> NoReturn:
+    """:func:`_stopped`, and the task ends ``failed``. The entry script adds no event for ``SystemExit``."""
+    _stopped(company, title, job_id, reason, body, **details)
+    raise SystemExit(1)
+
+
+def _with_cost(body: str) -> str:
+    """``body``, and that a new try costs money unless every model of it is free."""
+    from findajob.llm.tts import gemini_key_usable  # noqa: PLC0415
+
+    paid = free_mode.click_costs_money("interview_research", podcast=gemini_key_usable())
+    return body + NEW_TRY_COSTS if paid else body
+
+
+def _still_wanted(conn: sqlite3.Connection, job_id: str) -> bool:
+    """True while the job is at its interview, is not archived, and this run's task is still running."""
+    task_id = task_id_from_env()
+    row = conn.execute(
+        "SELECT 1 FROM jobs WHERE id=? AND stage='interview' AND archived_at IS NULL "
+        "AND (? IS NULL OR EXISTS (SELECT 1 FROM background_tasks WHERE id=? AND status='running'))",
+        (job_id, task_id, task_id),
+    ).fetchone()
+    return row is not None
+
+
+def _job_folder(conn: sqlite3.Connection, job_id: str) -> str:
+    """Where the job's folder is now, or ``""``. A button can move it at any time."""
+    row = conn.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
+    return (resolve_prep_folder(row[0], os.path.join(BASE, "companies")) if row else None) or ""
+
+
 def _run_interview_prep() -> None:
     fields = positional_argv()
     if len(fields) < 3:
-        print("Usage: interview_prep.py [--] <company> <title> <job_id>", file=sys.stderr)
+        print("Usage: interview_prep.py [--research] [--] <company> <title> <job_id>", file=sys.stderr)
         sys.exit(2)
 
     company, title, job_id = fields[0], fields[1], fields[2]
+    asked = _research_asked()
 
-    # ── Look up job + prep folder ──
+    # ── Look up job + research ──
     conn = connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     row = conn.execute(
-        "SELECT prep_folder_path, raw_jd_text, stage, synthetic, archived_at FROM jobs WHERE id=?",
+        "SELECT id, prep_folder_path, raw_jd_text, stage, synthetic, archived_at FROM jobs WHERE id=?",
         (job_id,),
     ).fetchone()
 
@@ -100,37 +196,21 @@ def _run_interview_prep() -> None:
         return
 
     try:
-        prep_folder = resolve_prep_folder(row["prep_folder_path"], os.path.join(BASE, "companies"))
-        if not prep_folder or not os.path.isdir(prep_folder):
-            log_event(
-                "interview_prep_error",
-                job_id=job_id,
-                company=company,
-                title=title,
-                reason="no_prep_folder",
-                folder=prep_folder,
-            )
-            ntfy_send(
-                f"Interview prep failed: {company} — {title}",
-                "no_prep_folder\nNo prep folder; apply was likely manual.",
-                kind="interview_prep_failed",
-            )
+        state, approved = interview_research(conn, job_id, companies_root=os.path.join(BASE, "companies"))
+        if state == "unknown":
+            _stopped(company, title, job_id, "folder_unreadable", FOLDER_UNREADABLE, folder=row["prep_folder_path"])
+            return
+        if state == "missing" and not asked:
+            _stopped(company, title, job_id, "no_research", RESEARCH_MISSING, folder=row["prep_folder_path"])
+            return
+        if asked and not _still_wanted(conn, job_id):
+            log_event("interview_prep_not_wanted", job_id=job_id, company=company, title=title, before="research")
             return
 
         # #1570: a stand-in line or a too-short posting is not a posting. No LLM call reads it.
         if not row["synthetic"] and posting_missing(row["raw_jd_text"]):
-            log_event(
-                "interview_prep_error",
-                job_id=job_id,
-                company=company,
-                title=title,
-                reason="posting_missing",
-            )
-            ntfy_send(
-                f"Interview prep failed: {company} — {title}",
-                "Your interview notes couldn't be made because the saved job description is missing or too short. "
-                f"{interview_posting_next(row)}",
-                kind="interview_prep_failed",
+            _stopped(
+                company, title, job_id, "posting_missing", POSTING_MISSING.format(next_step=interview_posting_next(row))
             )
             return
 
@@ -140,7 +220,14 @@ def _run_interview_prep() -> None:
         # exists for this (job_id, kind='interview_prep'); see
         # findajob.actions._launch_interview_prep_subprocess.
         try:
-            _generate(prep_folder, company, title, job_id, row["raw_jd_text"] or "", conn=conn)
+            if state != "ready" and not _get_research(conn, row, company, title, approved):
+                return
+            # The research can take many minutes. It is kept whatever happened to the job meanwhile.
+            # A run without the flag has just started, and goes on as it always did.
+            if asked and not _still_wanted(conn, job_id):
+                log_event("interview_prep_not_wanted", job_id=job_id, company=company, title=title, before="notes")
+                return
+            _generate(_job_folder(conn, job_id), company, title, job_id, row["raw_jd_text"] or "", conn=conn)
         except FreeModelsPaused as exc:
             # #1355: the free-model limit stopped the run. Not a failure: one
             # "paused" notice, then the pause goes on to ``writeback_subprocess``,
@@ -159,6 +246,84 @@ def _run_interview_prep() -> None:
         conn.close()
 
 
+def _get_research(conn: sqlite3.Connection, row: sqlite3.Row, company: str, title: str, approved: str) -> bool:
+    """Put the company research into the job's folder: ``approved`` when there is one, else paid for now.
+
+    True when the job has its research. False when the run stopped before anything was paid. A failure
+    after that raises ``SystemExit(1)``. The user has been told in both cases. No file is written
+    before the research is complete. A free-model pause passes through.
+    """
+    job_id = row["id"]
+    companies = os.path.join(BASE, "companies")
+    text, fit_score, probability_score = approved, None, None
+    if not approved:
+        try:
+            profile, master = _read_or_empty(PROFILE_PATH), _read_or_empty(MASTER_RESUME_PATH)
+            if not profile or not master:
+                _stopped(company, title, job_id, "missing_candidate_files", CANDIDATE_FILES_MISSING)
+                return False
+            if not can_save(row["prep_folder_path"], companies):
+                _stopped(company, title, job_id, "folder_not_writable", FOLDER_UNREADABLE)
+                return False
+            log_event("interview_research_started", job_id=job_id, company=company, title=title)
+            research = research_company(
+                conn,
+                job_id,
+                company,
+                title,
+                jd_text=(row["raw_jd_text"] or "").strip(),
+                profile_text=profile,
+                master_text=master,
+                keep_partial=True,
+            )
+        except FreeModelsPaused:
+            raise
+        except LLMSpendCeilingExceeded:
+            _failed(company, title, job_id, "research_spend_ceiling", RESEARCH_OVER_BUDGET)
+        except Exception as exc:  # noqa: BLE001 — the user must be told, whatever it was
+            error = f"{type(exc).__name__}: {exc}"
+            _failed(company, title, job_id, "research_failed", _with_cost(RESEARCH_FAILED), error=error)
+        # The company part alone: ``text`` can hold a fit analysis and nothing else.
+        chars = len(research.briefing)
+        if chars < MIN_CHARS:
+            _failed(company, title, job_id, "empty_or_short_research", _with_cost(RESEARCH_FAILED), chars=chars)
+        text, fit_score, probability_score = research.text, research.fit_score, research.probability_score
+
+    # A cost row whose commit failed leaves a transaction open, and the save needs its own.
+    try:
+        conn.commit()
+    except sqlite3.Error:
+        conn.rollback()
+    not_saved = RESEARCH_NOT_SAVED if approved else _with_cost(RESEARCH_NOT_SAVED)
+    try:
+        saved = save_briefing(
+            conn, job_id, text, companies_root=companies, fit_score=fit_score, probability_score=probability_score
+        )
+    except Exception as exc:  # noqa: BLE001 — the user must be told, whatever it was
+        _failed(company, title, job_id, "research_not_saved", not_saved, error=f"{type(exc).__name__}: {exc}")
+    if saved.outcome == "failed":
+        _failed(company, title, job_id, "research_not_saved", not_saved)
+    if saved.outcome == "new_prep":
+        # The user started a prep for the job, which writes its own research. Nothing to tell them.
+        log_event("interview_research_discarded", job_id=job_id, company=company, title=title, reason="new_prep")
+        raise SystemExit(1)
+    if saved.briefing_name and saved.docx_name:
+        log_event(
+            "interview_research_saved",
+            job_id=job_id,
+            company=company,
+            title=title,
+            folder=saved.folder,
+            chars=len(text),
+            copied=bool(approved),
+        )
+        try:
+            save_word_copy(_job_folder(conn, job_id), saved.briefing_name, saved.docx_name)
+        except Exception as exc:  # noqa: BLE001 — the briefing is saved, so the run goes on without the Word file
+            log_event("interview_research_docx_failed", job_id=job_id, reason=f"{type(exc).__name__}: {exc}")
+    return True
+
+
 def _generate(
     prep_folder: str,
     company: str,
@@ -175,54 +340,100 @@ def _generate(
         title=title,
         folder=prep_folder,
     )
+    try:
+        written = _write_notes(prep_folder, company, title, job_id, jd_text, conn=conn)
+    except FreeModelsPaused:
+        raise
+    except LLMSpendCeilingExceeded:
+        _failed(company, title, job_id, "notes_spend_ceiling", NOTES_OVER_BUDGET)
+    except Exception as exc:  # noqa: BLE001 — the user must be told, whatever it was
+        _failed(company, title, job_id, "notes_failed", NOTES_FAILED, error=f"{type(exc).__name__}: {exc}")
+    if written is None:
+        return
+    md_path, texts = written
+    try:
+        markdown_to_docx(Path(md_path).read_bytes(), Path(md_path).with_suffix(".docx"))
+    except subprocess.CalledProcessError as exc:
+        # The notes are already saved as .md, so the run carries on without the Word file.
+        sys.stderr.write((exc.stderr or b"").decode("utf-8", errors="replace"))
+        log_event("interview_docx_failed", job_id=job_id, company=company, title=title, returncode=exc.returncode)
 
+    log_event(
+        "interview_prep_complete",
+        job_id=job_id,
+        company=company,
+        title=title,
+        folder=prep_folder,
+        md=os.path.basename(md_path),
+        chars=len(texts["interview_prep"]),
+    )
+
+    # ── Study materials: study guide + flashcard deck ──
+    _generate_study_materials(
+        prep_folder=prep_folder,
+        company=company,
+        title=title,
+        job_id=job_id,
+        jd_text=jd_text,
+        conn=conn,
+        **texts,
+    )
+
+    # ── Podcast: auto-generate Deep Dive format ──
+    _generate_podcast_if_configured(
+        prep_folder=prep_folder,
+        company=company,
+        title=title,
+        job_id=job_id,
+        jd_text=jd_text,
+        conn=conn,
+        **texts,
+    )
+
+    ntfy_send(
+        f"Interview prep ready: {company} — {title}",
+        md_path,
+        kind="interview_prep_ready",
+    )
+    print(f"INTERVIEW_PREP_COMPLETE:{md_path}")
+
+
+def _write_notes(
+    prep_folder: str,
+    company: str,
+    title: str,
+    job_id: str,
+    jd_text: str,
+    *,
+    conn: sqlite3.Connection | None,
+) -> tuple[str, dict[str, str]] | None:
+    """Write the interview notes from the research and the documents in ``prep_folder``.
+
+    Returns the notes' path and the texts that the study guide, flashcards and podcast are made from.
+    ``None`` when the run stopped before the paid call and the user has been told.
+    """
     # ── Discover existing artifacts in the prep folder ──
     # `Resume Changes` must NOT match the resume regex — it's a different doc.
     resume_path = _latest(prep_folder, re.compile(r"(?<!Changes )Resume(?! Changes).*\.md$"))
     cover_path = _latest(prep_folder, re.compile(r"Cover.*\.md$"))
     critique_path = _latest(prep_folder, re.compile(r"Critique.*\.md$"))
 
-    briefing = read_briefing(prep_folder)
+    briefing = read_briefing(prep_folder) if prep_folder else ""
     resume = _read_or_empty(resume_path)
     cover = _read_or_empty(cover_path)
     critique = _read_or_empty(critique_path)
 
     if not briefing:
-        log_event(
-            "interview_prep_error",
-            job_id=job_id,
-            company=company,
-            title=title,
-            reason="no_briefing_in_prep_folder",
-            folder=prep_folder,
-        )
-        ntfy_send(
-            f"Interview prep failed: {company} — {title}",
-            "no_briefing\nNo briefing found in prep folder; cannot expand.",
-            kind="interview_prep_failed",
-        )
-        return
+        # It was there a moment ago, so the folder has just moved or cannot be read.
+        _failed(company, title, job_id, "no_briefing_in_prep_folder", NOTES_FAILED, folder=prep_folder)
 
     # ── Load profile + master resume — injected directly, never via RAG ──
     profile = _read_or_empty(PROFILE_PATH)
     master = _read_or_empty(MASTER_RESUME_PATH)
 
     if not profile or not master:
-        log_event(
-            "interview_prep_error",
-            job_id=job_id,
-            company=company,
-            title=title,
-            reason="missing_candidate_files",
-            profile=bool(profile),
-            master=bool(master),
-        )
-        ntfy_send(
-            f"Interview prep failed: {company} — {title}",
-            "missing_files\nMissing profile.md or master_resume.md.",
-            kind="interview_prep_failed",
-        )
-        return
+        _stopped(company, title, job_id, "missing_candidate_files", CANDIDATE_FILES_MISSING)
+        return None
 
     # ── Build prompt ──
     # cached_prefix: profile + master_resume — stable across all jobs in a day;
@@ -253,21 +464,8 @@ def _generate(
         job_id=job_id,
     )
 
-    if not output_md or len(output_md) < 500:
-        log_event(
-            "interview_prep_error",
-            job_id=job_id,
-            company=company,
-            title=title,
-            reason="empty_or_short_output",
-            chars=len(output_md) if output_md else 0,
-        )
-        ntfy_send(
-            f"Interview prep failed: {company} — {title}",
-            "empty_or_short_output\nLLM returned empty/short output.",
-            kind="interview_prep_failed",
-        )
-        return
+    if len(output_md or "") < MIN_CHARS:
+        _failed(company, title, job_id, "empty_or_short_output", NOTES_FAILED, chars=len(output_md or ""))
 
     # ── Write artifact ──
     file_prefix = read_file_prefix()
@@ -276,66 +474,19 @@ def _generate(
     timestamp_fn = datetime.now().strftime("%Y%m%d-%H%M%S")
     base = f"{file_prefix} Interview Prep - {co} - {t} - {timestamp_fn}"
     md_path = os.path.join(prep_folder, f"{base}.md")
-    docx_path = os.path.join(prep_folder, f"{base}.docx")
 
     with open(md_path, "w") as f:
         f.write(output_md)
 
-    try:
-        markdown_to_docx(Path(md_path).read_bytes(), docx_path)
-    except subprocess.CalledProcessError as exc:
-        # The notes are already saved as .md, so the run carries on without the Word file.
-        sys.stderr.write((exc.stderr or b"").decode("utf-8", errors="replace"))
-        log_event("interview_docx_failed", job_id=job_id, company=company, title=title, returncode=exc.returncode)
-
-    log_event(
-        "interview_prep_complete",
-        job_id=job_id,
-        company=company,
-        title=title,
-        folder=prep_folder,
-        md=os.path.basename(md_path),
-        chars=len(output_md),
-    )
-
-    # ── Study materials: study guide + flashcard deck ──
-    _generate_study_materials(
-        prep_folder=prep_folder,
-        company=company,
-        title=title,
-        job_id=job_id,
-        jd_text=jd_text,
-        briefing=briefing,
-        resume=resume,
-        cover=cover,
-        critique=critique,
-        interview_prep=output_md,
-        cached_prefix=cached_prefix,
-        conn=conn,
-    )
-
-    # ── Podcast: auto-generate Deep Dive format ──
-    _generate_podcast_if_configured(
-        prep_folder=prep_folder,
-        company=company,
-        title=title,
-        job_id=job_id,
-        jd_text=jd_text,
-        briefing=briefing,
-        resume=resume,
-        cover=cover,
-        critique=critique,
-        interview_prep=output_md,
-        cached_prefix=cached_prefix,
-        conn=conn,
-    )
-
-    ntfy_send(
-        f"Interview prep ready: {company} — {title}",
-        md_path,
-        kind="interview_prep_ready",
-    )
-    print(f"INTERVIEW_PREP_COMPLETE:{md_path}")
+    texts = {
+        "briefing": briefing,
+        "resume": resume,
+        "cover": cover,
+        "critique": critique,
+        "interview_prep": output_md,
+        "cached_prefix": cached_prefix,
+    }
+    return md_path, texts
 
 
 def _generate_study_materials(
