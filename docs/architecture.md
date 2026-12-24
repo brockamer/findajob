@@ -257,7 +257,12 @@ appears as its caption text.
 
 ### Failure handling
 
-`scripts/watchdog.py` (runs every 10 min): reaps any prep run older than 60 min.
+`scripts/watchdog.py` (runs every 10 min): a prep run whose process has ended
+without a result (a container restart, an out-of-memory kill) is returned in the
+next pass. Each run holds a lock for its whole life, so a lock that can be taken
+proves the end; a live run is never reset (#1586,
+[board-lifecycle](architecture/board-lifecycle.md)).
+The watchdog also reaps any prep run older than 60 min.
 It stops the run's process whatever the job's stage, except a live `--phase=all`
 run in its Phase B, which is left running until a 120-minute cap. A stuck Phase A
 prep returns to `scored` so the operator can re-flag; a stuck Phase B prep

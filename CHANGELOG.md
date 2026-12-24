@@ -29,6 +29,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **A research or draft run that a restart stops now gives up its place within about 10 minutes.** Before, the job could look busy for about 70 minutes and hold one of the three places; findajob does not start it again, so nothing is spent without your click, and queued jobs wait about 10 minutes more when two or more runs stopped. Runs already going when you install this update may still hold their place for up to about 70 minutes, once. No migration is required. (#1586)
 - **The rejection check no longer searches the whole mailbox when its first look finds nothing.** With no rejection email in the last 30 days, every later check searched all of your email, and old rejections could turn up for review. It now reads on from where the first look ended. A rescan with `--since-days` no longer moves that place. No migration is required. (#1444)
 - **Next steps no longer reads through every saved job posting.** With a large database that made the page slow to load. (#1593)
 - **findajob starts faster.** Its Python code is now prepared when the image is built, not at every start. The image to download is larger. No migration is required. (#1593)
