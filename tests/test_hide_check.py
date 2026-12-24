@@ -155,7 +155,7 @@ def test_both_cases_give_the_broad_words_first_then_the_list(client, base, rules
     text = visible_text(_hide(client, ".").text)
     assert text.index("Use more words from the title") < text.index(ALSO) < text.index("Planner")
     assert "good or strong matches on your list" not in text
-    assert len(re.findall(r"Planner \d+", text)) == 8
+    assert len(re.findall(r"Planner \d+", text)) == 8 and "and 12 more" in text
 
 
 def test_archived_and_outreach_jobs_are_not_counted(client, base, rules) -> None:
@@ -167,7 +167,8 @@ def test_archived_and_outreach_jobs_are_not_counted(client, base, rules) -> None
 
 def test_a_pattern_that_cannot_be_saved_is_refused_not_asked_about(client, base, rules) -> None:
     _other(base, 1, "Dock Planner")
-    for bad in ("x*", "dock("):
+    config_loader.add_prefilter_title_pattern("(?P<a>crane)")
+    for bad in ("x*", "dock(", "(?i)dock", "(?P<a>dock)"):
         r = _hide(client, bad)
         assert r.status_code == 303 and "action_error=hide_pattern" in r.headers["location"]
 
@@ -179,6 +180,39 @@ def test_a_saved_rule_is_asked_about_only_when_it_was_narrowed(client, base, rul
     config_loader.set_title_rule_exceptions("operator_added", "dock", ("planner",))
     assert GOOD_ONE in _hide(client, "dock").text
     assert config_loader.load_rule_exceptions()  # still narrowed: nothing changed yet
+
+
+def test_a_rule_saved_in_another_category_is_not_asked_about(client, base, rules) -> None:
+    _other(base, 1, "Dock Planner")
+    config_loader.add_prefilter_title_pattern("dock", category="auto_added")
+    assert _hide(client, "dock").status_code == 303
+
+
+def test_a_title_that_no_rule_hides_is_not_listed(client, base, rules) -> None:
+    _other(base, 1, "Dock Planner")
+    rules.write_text("hard_rejects: {}\ncontext_suppressors: ['planner']\n")
+    config_loader._reset_cache()
+    assert _hide(client, "dock").status_code == 303
+
+
+def test_the_address_opened_as_a_link_goes_to_the_job_page(client, base, rules) -> None:
+    r = client.get("/jobs/fp/hide-like-this?from=next", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/jobs/fp/?from=next#actions"
+    assert not rules.exists()
+
+
+def test_a_bad_place_in_the_deck_is_dropped_from_cancel(client, base, rules) -> None:
+    _other(base, 1, "Dock Planner")
+    assert 'href="/decide/"' in _hide(client, "dock", next="decide", n="1&x=<", skip="<b>").text
+
+
+def test_the_board_answers_a_confirmed_narrowed_rule_without_an_error(client, base, rules) -> None:
+    _other(base, 1, "Dock Planner")
+    config_loader.add_prefilter_title_pattern("dock")
+    config_loader.set_title_rule_exceptions("operator_added", "dock", ("planner",))
+    assert GOOD_ONE in _exclude(client, "dock").text
+    assert "duplicate" not in _exclude(client, "dock", confirm="1").text
+    assert not config_loader.load_rule_exceptions()
 
 
 def test_describing_what_to_avoid_is_never_asked_about(client, base, monkeypatch) -> None:

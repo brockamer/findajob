@@ -10,7 +10,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from findajob import config_loader, filter_proposals, user_rules
+from findajob import config_loader, filter_proposals
 
 MOST_JOBS_MIN = 20  # with fewer jobs found, "most of them" says nothing about a rule
 
@@ -24,11 +24,13 @@ _MOST_TEXT = (
     "It matches more than half of the jobs findajob has found so far. Use more words from the title to hide fewer."
 )
 _MOST_ALSO = "It also matches these good or strong matches:"
+_MORE = "and {n} more"
 
 
 @dataclass(frozen=True)
 class Question:
-    """What to ask. ``text`` comes before the job titles in ``jobs`` and ``after`` comes after them."""
+    """What to ask. ``text`` comes before the lines in ``jobs`` (job titles, and how many more there
+    are) and ``after`` comes after them."""
 
     heading: str
     text: str = ""
@@ -39,17 +41,24 @@ class Question:
 def question(conn: sqlite3.Connection, pattern: str, *, job_id: str) -> Question | None:
     """What to ask before the title rule ``pattern`` is saved from the job ``job_id``, or ``None`` to save it.
 
-    A rule that is already there is not asked about, unless it was narrowed: saving it again makes it hide
-    every match again (#1537). Raises ``PatternError`` for a pattern the writer refuses, so nobody is asked
-    to confirm a rule that cannot be saved. Reads only.
+    A rule that is already there, in any category, is not asked about, unless it was narrowed: saving it
+    again makes it hide every match again (#1537). Raises ``PatternError`` for a pattern the writer refuses,
+    so nobody is asked to confirm a rule that cannot be saved. Reads only.
     """
     value = config_loader.check_title_pattern(pattern)
-    if config_loader.prefilter_title_pattern_present(value) and not (
-        config_loader.load_rule_exceptions().get((user_rules.CATEGORY, value))
-    ):
-        return None
-    reach = filter_proposals.rule_reach(conn, value, except_job=job_id)
+    saved, _suppressors = config_loader.load_hard_reject_patterns()
+    same = [category for category, rule in saved if rule.strip() == value]
+    if same:
+        narrowed = config_loader.load_rule_exceptions()
+        if not all(narrowed.get((category, value)) for category in same):
+            return None  # one of them hides every match already
+    else:
+        config_loader.check_new_title_rule(value)
+    _rules, spared = config_loader.load_hard_reject_rules()
+    reach = filter_proposals.rule_reach(conn, value, except_job=job_id, spared=spared)
     jobs = tuple(", ".join(part for part in (j["title"], j["company"]) if part) for j in reach.good_sample)
+    if reach.good > len(jobs):
+        jobs = (*jobs, _MORE.format(n=reach.good - len(jobs)))
     if reach.found >= MOST_JOBS_MIN and reach.matched * 2 > reach.found:
         return Question(_MOST, f"{_MOST_TEXT} {_MOST_ALSO}" if jobs else _MOST_TEXT, jobs)
     if reach.good:

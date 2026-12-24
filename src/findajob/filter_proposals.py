@@ -86,24 +86,35 @@ class RuleReach:
     good_sample: list[dict]
 
 
-def rule_reach(conn: sqlite3.Connection, pattern: str, *, except_job: str) -> RuleReach:
+def rule_reach(
+    conn: sqlite3.Connection, pattern: str, *, except_job: str, spared: re.Pattern[str] | None = None
+) -> RuleReach:
     """How far a new title rule reaches (#1420). ``pattern`` compiles.
 
     Good jobs are the ones the rules page warns about (:func:`_preview`), without the job the rule was made
-    from and without archived and outreach jobs, which are not new matches a rule could hide.
+    from and without archived and outreach jobs, which are not new matches a rule could hide. ``spared`` is
+    the file's context suppressors: no rule hides a title they match.
     """
     rx = re.compile(pattern, re.IGNORECASE)
+
+    def hidden(title: str | None) -> bool:
+        return bool(rx.search(title or "")) and not (spared is not None and spared.search(title or ""))
+
     titles = [
-        row["title"] or ""
+        row["title"]
         for row in conn.execute("SELECT title FROM jobs WHERE synthetic = 0 AND (dupe_of = '' OR dupe_of IS NULL)")
     ]
     listed = [
         j
         for j in _active_jobs(conn)
-        if j["id"] != except_job and not j["synthetic"] and not j["archived_at"] and _base(j) >= _DANGER_SCORE_MIN
+        if j["id"] != except_job
+        and not j["synthetic"]
+        and not j["archived_at"]
+        and _base(j) >= _DANGER_SCORE_MIN
+        and hidden(j["title"])
     ]
     good, _danger, sample = _preview(pattern, listed)
-    return RuleReach(len(titles), sum(1 for t in titles if rx.search(t)), good, sample)
+    return RuleReach(len(titles), sum(1 for t in titles if hidden(t)), good, sample)
 
 
 def _read_profile_text(profile_path: str | None = None) -> str:

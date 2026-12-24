@@ -324,6 +324,8 @@ To take things back:
 - **Hide titles like '<words>'** — block a title pattern before the AI scores anything. The sheet suggests the words from the job's title and, under **Advanced**, the pattern, which you can edit. A new job whose title matches scores 1 with no AI call. The rule is saved to `config/prefilter_rules.yaml`.
 - **Describe what to avoid** — write a short sentence, such as "Reject roles requiring on-call rotation.", that is added to the *Excluded Categories* section of your profile. The AI scorer reads it for every job.
 
+If a title rule would also hide jobs like the good or strong matches on your list, or more than half of the jobs found so far (with at least 20), findajob shows that first. Choose **Hide them anyway** to save the rule, or **Cancel** to go back with nothing saved.
+
 If the rule can't be saved, the page says why. A saved rule applies to jobs scored from then on; it doesn't re-score this job or the jobs already in your lists. A title rule you added yourself appears on Learned with an **Undo**. If you add a rule you had narrowed, it hides all matching titles again.
 
 ### Your reject reasons

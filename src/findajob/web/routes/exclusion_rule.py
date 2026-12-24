@@ -134,14 +134,16 @@ def exclude_apply(
                     },
                 )
             # A rule with this text that was narrowed must hide them all again, as with "Hide jobs like this"
-            # (#1537). The add below still answers "duplicate"; a clear that cannot be saved changes nothing
-            # and says so.
+            # (#1537). The add below still answers "duplicate", unless the user just confirmed the question; a
+            # clear that cannot be saved changes nothing and says so.
             # Only a narrowed rule goes to the gate, so an ordinary "duplicate" takes no database lock.
             value = pattern.strip()
             if load_rule_exceptions().get((user_rules.CATEGORY, value)):
                 rule_id = user_rules.rule_id(user_rules.CATEGORY, value)
                 if user_rules.request_clear_title_rule_exceptions(db, rule_id) == "not_saved":
                     return _render_error(request, row, learned.NOTICES["rule_not_saved"])
+                if confirm == "1":
+                    return _render_cell(request, row)
             add_prefilter_title_pattern(pattern)
         else:
             append_profile_excluded_category(entry)

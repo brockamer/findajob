@@ -1217,6 +1217,20 @@ def check_title_pattern(pattern: str) -> str:
     return cleaned
 
 
+def check_new_title_rule(pattern: str) -> str:
+    """:func:`check_title_pattern`, and the rule must also compile beside the rules in the file. Writes nothing.
+
+    A pattern with a leading flag such as ``(?i)`` compiles alone and not joined, so it is refused here too.
+    """
+    cleaned = check_title_pattern(pattern)
+    rules, _suppressors = load_hard_reject_patterns()
+    try:
+        _compile_patterns([*(p for _category, p in rules), cleaned], _RULES_PATH, "hard_rejects")
+    except ConfigError as e:
+        raise PatternError(f"prefilter_rules: {cleaned!r} cannot join the hard-reject rules") from e
+    return cleaned
+
+
 @_rules_writer
 def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") -> None:
     """Append a single title regex to `hard_rejects[category]` in prefilter_rules.yaml (#653).

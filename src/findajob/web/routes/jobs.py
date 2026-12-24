@@ -1385,6 +1385,15 @@ def save_notes(
     return RedirectResponse(url, status_code=303)
 
 
+@router.get("/jobs/{fingerprint}/hide-like-this")
+def hide_like_this_address(
+    fingerprint: str,
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    """The question page's address, opened again as a link: back to the job page. It changes nothing (#1420)."""
+    return _back(fingerprint, origin=origin)
+
+
 @router.post("/jobs/{fingerprint}/hide-like-this", response_model=None)
 def hide_like_this(
     fingerprint: str,
