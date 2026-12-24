@@ -61,9 +61,11 @@
       <code>/onboarding/?mode=rerun</code> or directly at <code>/config/gmail/</code>.
     </p>
 
+    {# Continue's reason lands here and the page stays, so a typed app password is not lost (#1628). #}
+    <div id="gmail-finish-error" role="alert"></div>
     <div class="flex flex-wrap gap-2">
-      {# hx-boost="false": a refused form answers 400 with this page and its reason, which htmx would not show (#1628). #}
-      <form method="post" action="/onboarding/gmail-config/{{ session_id }}/finish" hx-boost="false">
+      <form method="post" action="/onboarding/gmail-config/{{ session_id }}/finish"
+            hx-post="/onboarding/gmail-config/{{ session_id }}/finish" hx-target="#gmail-finish-error" hx-swap="innerHTML">
         <button type="submit"
                 class="inline-flex items-center px-4 py-2 rounded-md bg-slate-900 text-white hover:bg-slate-700">
           Continue &rarr;

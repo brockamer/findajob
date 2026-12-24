@@ -122,7 +122,7 @@ def test_post_finish_blocked_when_test_not_run(client: TestClient, base_root: Pa
     # No test run yet → state.last_login_at is None
     response = client.post(f"/onboarding/gmail-config/{SID}/finish")
     assert response.status_code == 400
-    assert "been able to sign in to your Gmail yet" in response.text
+    assert "needs a working sign-in to your Gmail" in response.text
     assert not (base_root / "data" / ".onboarding-complete").exists()
 
 
@@ -140,7 +140,7 @@ def test_post_finish_blocked_when_test_failed(client: TestClient, base_root: Pat
 
     response = client.post(f"/onboarding/gmail-config/{SID}/finish")
     assert response.status_code == 400
-    assert "been able to sign in to your Gmail yet" in response.text
+    assert "needs a working sign-in to your Gmail" in response.text
     assert not (base_root / "data" / ".onboarding-complete").exists()
 
 

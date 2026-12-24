@@ -26,6 +26,11 @@ REQUIRED_COLUMNS = ("First Name", "Last Name", "Company", "Position", "Connected
 # inside 16 MiB.
 MAX_BYTES = 16 * 1024 * 1024
 
+_UNREADABLE = (
+    "findajob can't read this file. Upload Connections.csv from inside the ZIP file "
+    "you got from LinkedIn, not the ZIP file itself."
+)
+
 
 def validate_connections_csv(raw: bytes) -> tuple[str | None, str]:
     """Validate header + size + encoding of an uploaded connections.csv.
@@ -49,17 +54,15 @@ def validate_connections_csv(raw: bytes) -> tuple[str | None, str]:
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
-        return (
-            "findajob can't read this file. Upload Connections.csv from inside the ZIP file "
-            "you got from LinkedIn, not the ZIP file itself.",
-            "",
-        )
+        return (_UNREADABLE, "")
 
     reader = csv.reader(io.StringIO(text))
     try:
         header = next(reader)
     except StopIteration:
         return ("This file is empty. Export it again from LinkedIn and try again.", "")
+    except csv.Error:  # old Mac line endings, or one huge field
+        return (_UNREADABLE, "")
 
     missing = [col for col in REQUIRED_COLUMNS if col not in header]
     if missing:

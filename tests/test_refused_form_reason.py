@@ -19,6 +19,7 @@ from findajob import gmail_imap
 from findajob.web import connections_upload
 from findajob.web.app import create_app
 from findajob.web.connections_upload import validate_connections_csv
+from tests.conftest import init_test_db
 from tests.plain_copy import assert_plain
 
 WEB = Path(connections_upload.__file__).parent
@@ -30,12 +31,20 @@ def _boosted_post_forms(text: str) -> list[str]:
     return [
         tag
         for tag in FORM.findall(text)
-        if 'method="post"' in tag and "hx-post" not in tag and 'hx-boost="false"' not in tag
+        if 'method="post"' in tag.lower() and "hx-post" not in tag and 'hx-boost="false"' not in tag
     ]
 
 
+# Route files that hand TemplateResponse a status from a variable. Their pages were read by hand:
+# the forms on them set hx-boost="false", or the page is not on the boosted layout.
+STATUS_FROM_A_VARIABLE = {"gmail_link.py", "onboarding_interview.py", "onboarding_restore.py", "settings_models.py"}
+
+
 def _pages_answered_with_4xx() -> dict[str, str]:
-    """{template: route file} for every TemplateResponse a route sends with a literal 4xx status."""
+    """{template: route file} for every TemplateResponse a route sends with a literal 4xx status.
+
+    A file that passes the status some other way must be on the list above.
+    """
     found: dict[str, str] = {}
     for path in sorted((WEB / "routes").glob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -43,6 +52,8 @@ def _pages_answered_with_4xx() -> dict[str, str]:
                 continue
             args = {k.arg: k.value for k in node.keywords}
             status = args.get("status_code")
+            if status is not None and not isinstance(status, ast.Constant):
+                assert path.name in STATUS_FROM_A_VARIABLE, f"{path.name}:{node.lineno}: check its forms, then list it"
             if not (isinstance(status, ast.Constant) and 400 <= status.value < 500):
                 continue
             name = args.get("name")
@@ -71,6 +82,7 @@ def test_a_page_that_can_answer_a_refusal_has_no_boosted_form() -> None:
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     for d in ("data", "config", "companies", "candidate_context"):
         (tmp_path / d).mkdir()
+    init_test_db(tmp_path / "data" / "pipeline.db")
     (tmp_path / "data" / ".onboarding-complete").touch()  # the settings page needs a finished setup
     monkeypatch.setattr(gmail_imap, "load_config", lambda: None)
     app = create_app(
@@ -100,11 +112,36 @@ def test_a_refusal_is_a_page_with_its_reason(client: TestClient, url: str, sent:
     assert _boosted_post_forms(page.split("<main", 1)[-1]) == []
 
 
+def test_continue_on_the_gmail_step_keeps_the_page(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """HTMX gets only the reason, so a typed app password is not lost; a passed test moves on."""
+    url, hx = "/onboarding/gmail-config/s1/finish", {"headers": {"HX-Request": "true"}}
+    page = client.get("/onboarding/gmail-config/s1/").text
+    assert f'hx-post="{url}" hx-target="#gmail-finish-error"' in page and 'id="gmail-finish-error"' in page
+
+    monkeypatch.setattr(gmail_imap, "load_config", lambda: None)
+    refused = client.post(url, **hx)
+    assert refused.status_code == 200 and "<html" not in refused.text
+    assert "Enter your Gmail address and app password" in refused.text
+    assert_plain(refused.text)
+
+    monkeypatch.setattr(gmail_imap, "load_config", lambda: object())
+    state = gmail_imap.GmailState()
+    monkeypatch.setattr(gmail_imap, "load_state", lambda: state)
+    refused = client.post(url, **hx)
+    assert "needs a working sign-in to your Gmail" in refused.text and "HX-Redirect" not in refused.headers
+    assert_plain(refused.text)
+
+    state = gmail_imap.GmailState(last_login_at="2026-12-24T00:00:00Z")
+    passed = client.post(url, **hx)
+    assert passed.headers["HX-Redirect"] == "/onboarding/connections/s1/"
+
+
 def test_the_file_messages_are_plain(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(connections_upload, "MAX_BYTES", 1024 * 1024)
     cases = {
         b"x" * (1024 * 1024 + 1): "This file is too big (more than 1 MB).",
         b"\xff\xfe\x00": "findajob can't read this file.",
+        b"First Name,Last Name\rAda,Lovelace\r": "findajob can't read this file.",  # old Mac line endings
         b"": "This file is empty.",
         b"First Name,Last Name\n": "these are missing: Company, Position, Connected On, URL.",
     }
