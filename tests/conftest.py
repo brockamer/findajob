@@ -7,12 +7,18 @@ each test so a test's config edits don't leak into the next test.
 
 from __future__ import annotations
 
+import atexit
+import copy
+import functools
 import os
 import shutil
 import sqlite3
+import tempfile
 from pathlib import Path
 
+import fastapi.routing
 import pytest
+from fastapi.datastructures import DefaultPlaceholder
 
 from findajob import config_loader
 
@@ -32,11 +38,18 @@ def init_test_db(db_path: Path) -> None:
     real migration runner eliminates that fragility class — fixtures
     inherit every future table automatically.
 
-    Opens and closes its own connection; the caller opens a fresh
-    connection afterward for INSERTs / assertions. Idempotent — calling
-    twice against the same path is harmless (``apply_pending`` short-
-    circuits when the DB is already at the head version).
+    The chain runs once in a test process; each later new file is a copy
+    of that result (#1207). A path that already holds a database is
+    migrated in place, so calling twice is harmless.
     """
+    if db_path.exists():
+        _migrate(db_path)
+        return
+    template = _db_template()
+    shutil.copyfile(template, db_path)
+
+
+def _migrate(db_path: Path) -> None:
     from findajob.db.migrate import apply_pending
 
     conn = sqlite3.connect(db_path)
@@ -46,11 +59,63 @@ def init_test_db(db_path: Path) -> None:
         conn.close()
 
 
-@pytest.fixture(scope="session")
-def _quota_db_template(tmp_path_factory) -> Path:
-    path = tmp_path_factory.mktemp("quota") / "pipeline.db"
-    init_test_db(path)
+@functools.cache
+def _db_template() -> Path:
+    folder = Path(tempfile.mkdtemp(prefix="findajob-test-db-"))
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    path = folder / "pipeline.db"
+    _migrate(path)
     return path
+
+
+def _reuse_built_routes() -> None:
+    """Build each web route once in a test process instead of once for every test app (#1207).
+
+    ``create_app`` includes the same routers each time, and FastAPI analyses every route's
+    parameters again: about 230 routes, the largest cost of the web tests. Here the first app
+    builds them as usual. Each later app gets copies whose request handler is made again for
+    that app, because the handler is what holds the app's ``dependency_overrides``.
+    """
+    include = fastapi.routing.APIRouter.include_router
+    if include.__module__ != fastapi.routing.__name__:
+        return  # some tests import this file as ``tests.conftest`` too, so it runs twice
+    built: dict[tuple[int, int], tuple[fastapi.routing.APIRouter, list[fastapi.routing.APIRoute]]] = {}
+
+    def include_router(self, router, **options):
+        app = self.dependency_overrides_provider
+        set_here = {k: v for k, v in options.items() if v and not isinstance(v, DefaultPlaceholder)}
+        plain = set_here in ({}, {"include_in_schema": True}) and options.get("include_in_schema", True)
+        if app is None or not plain or self.prefix or self.dependencies or self.tags or self.responses:
+            return include(self, router, **options)
+        key = (id(router), len(router.routes))  # the router is kept in the value, so its id is not used again
+        if key not in built:
+            before = len(self.routes)
+            include(self, router, **options)
+            built[key] = (router, [r for r in self.routes[before:] if isinstance(r, fastapi.routing.APIRoute)])
+            return None
+        ready = iter(built[key][1])
+
+        def add_api_route(*_args, **_kwargs):
+            route = copy.copy(next(ready))
+            route.dependency_overrides_provider = app
+            route.app = fastapi.routing.request_response(route.get_route_handler())
+            self.routes.append(route)
+
+        self.add_api_route = add_api_route
+        try:
+            return include(self, router, **options)
+        finally:
+            del self.add_api_route
+
+    fastapi.routing.APIRouter.include_router = include_router
+
+
+_reuse_built_routes()
+
+
+@pytest.fixture(scope="session")
+def _quota_db_template() -> Path:
+    return _db_template()
 
 
 @pytest.fixture(autouse=True)
