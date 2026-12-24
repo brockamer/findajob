@@ -114,7 +114,7 @@ There is no limit on the number of words. All are stored. The first 8 are shown,
 - A locked database (`sqlite3.OperationalError`) answers `not_saved` from both, not a server error.
 - Both refuse a connection with an open transaction (`RuntimeError`), as the gates in `actions.py` do, and leave it as it was.
 - Both clear the pages' kept offers on every answer but `not_saved`, so that the page is up to date when the notice says so.
-- `request_keep_title_rule` on a rule that has exceptions first brings back the good matches the file now lets through, in case a narrowing was cut off. It then takes the same locks and can answer `not_saved` (string 8). For a rule without exceptions no job changes, but it too answers `not_saved` when another entry in `rule_exceptions` is malformed, because whether the rule has exceptions cannot be told.
+- `request_keep_title_rule(conn, rule_id)`, returning `done`, `gone` or `not_saved`, only records `kept`, for any rule, with or without exceptions. No job changes: the user was asked about the good matches and chose to keep them hidden. `not_saved` is for a rules file that cannot be read or a locked database. It refuses an open transaction like the other two.
 - `revert_proposal_count` goes on without the rule only when the rule is not in the file (`RuleNotFound`). Any other `ConfigError` propagates with the proposal and the scores as they were.
 - `request_remove_title_rule` stays the only removal gate. Removing a rule, including through `revert_proposal`, also drops its exceptions, so a re-added rule starts clean.
 - "Hide jobs like this" (`routes/jobs.py`) with a pattern equal to a narrowed rule clears that rule's exceptions, because it tells the user that jobs like this will be hidden. It calls the gate only when the rule has some, so that a rule without exceptions needs no write lock. The classic board's "Add exclusion rule" (`routes/exclusion_rule.py`) does the same, and still answers "duplicate"; when the exceptions cannot be cleared it says string 8 instead and they stay.
@@ -151,8 +151,6 @@ A good match that cannot be checked (an unreadable exclusions file) counts as su
 
 Restored jobs get the existing `audit_log` row (`title_rule_restore`).
 
-When Keep finishes a narrowing that was cut off, it writes no narrowing history row. The restored jobs have their `audit_log` rows.
-
 **D10. Jobs already hidden.**
 
 | Group | On narrowing | On undo |
@@ -181,7 +179,7 @@ For a suggested rule, the proposal stays `applied` and its own Undo keeps workin
 - A rules file that is valid YAML of the wrong shape (`hard_rejects` as a list, say) lists no rules, so a button for a rule answers "gone" (string 13), not "not saved".
 - A page drawn while a rule was flagged can still narrow it after it stopped being flagged. The gate compares the offer, not the flag.
 - An undo that is cut off between the file write and the commit leaves the rule without exceptions and without the `kept` decision and the history row. Nothing in the file or the database tells that apart from exceptions removed by hand, so a retry answers `done` and records nothing. A rule that was resting then rests on until its checks are 90 days old. The removed exceptions are in the event log.
-- After a narrowing that was cut off (the process stopped between the file write and the commit), the narrow button on a fresh page finishes it while the rule is flagged, and so does Keep. Once the rule stops being flagged, Keep has no button, and only removing the rule brings the good jobs back.
+- After a narrowing that was cut off (the process stopped between the file write and the commit), the narrow button finishes it while the rule is flagged, on the open page or a fresh one, and removing the rule also brings the good jobs back. Once the rule stops being flagged, only removal does. Keep instead leaves those jobs hidden and retires their checks, so removing the rule afterwards does not bring them back.
 - After a cut-off narrowing, if new good checks arrive that the exceptions do not cover and no new offer can be made, only removing the rule brings the first jobs back.
 - "Hide those jobs too" on a rule whose narrowing was cut off does not bring its good matches back, and its `kept` decision retires their checks. Button 1, shown beside it while the rule is flagged, finishes the narrowing instead.
 - After narrowing, a rule that hides good jobs at under 1 in 3 is never flagged, and 6 checks with none good rest it for up to 90 days, as for any rule today.

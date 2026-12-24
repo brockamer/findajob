@@ -474,7 +474,6 @@ def after_rule_removed(conn: sqlite3.Connection, category: str, pattern: str, *,
 def after_rule_narrowed(conn: sqlite3.Connection, category: str, pattern: str, *, now: datetime | None = None) -> int:
     """After a rule got new exceptions (#1537): restore its checked good matches, then record ``kept``.
 
-    Also when the user keeps a rule that has exceptions, in case the narrowing was cut off before this ran.
     Only what the rules file now lets through comes back. Does not commit.
     Returns the number restored that are not archived. Raises ``ConfigError`` when a
     good match could not be verified: the decision would retire its check, and unlike after a removal

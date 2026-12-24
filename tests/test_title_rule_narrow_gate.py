@@ -539,36 +539,55 @@ def test_a_retry_with_a_new_good_match_the_words_do_not_cover_is_changed(bench: 
     assert bench.narrow() == TitleRuleNarrowing("done", 2)  # the new offer brings both back
 
 
+def _everything_but_decisions(bench: Bench) -> tuple[object, ...]:
+    file, jobs, audits, _decisions, rows = bench.state()
+    return file, jobs, audits, rows
+
+
+def _checks_are_retired(bench: Bench) -> bool:
+    return not any(c.since_decision for c in title_rule_audit.latest_checks(bench.conn)[RULE])
+
+
 @pytest.mark.parametrize("how", ["killed", "put back failed"])
-def test_keeping_a_rule_whose_narrowing_was_cut_off_brings_the_good_match_back(bench: Bench, how: str) -> None:
+def test_keeping_a_rule_whose_narrowing_was_cut_off_changes_no_job(bench: Bench, how: str) -> None:
     _cut_off(bench, how)
     bench.job("new", "Housing Development Director", 9)
+    before = _everything_but_decisions(bench)
     assert user_rules.request_keep_title_rule(bench.conn, RULE_ID) == "done"
     assert not bench.conn.in_transaction
-    assert bench.score() == (8, "llm") and bench.score("new") == HIDDEN
-    assert bench.decisions() == ["kept"] and bench.exceptions() == (COMMUNITY,)
+    assert _everything_but_decisions(bench) == before
+    assert bench.score() == HIDDEN and bench.decisions() == ["kept"] and _checks_are_retired(bench)
 
 
-def test_keeping_a_rule_without_exceptions_restores_nothing(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(title_rule_audit, "after_rule_narrowed", lambda *_a, **_kw: pytest.fail("restored"))
-    assert user_rules.request_keep_title_rule(bench.conn, RULE_ID) == "done"
-    assert bench.score() == HIDDEN and bench.decisions() == ["kept"]
+@pytest.mark.parametrize("how", ["killed", "put back failed"])
+def test_removing_a_rule_whose_narrowing_was_cut_off_brings_the_good_match_back(bench: Bench, how: str) -> None:
+    _cut_off(bench, how)
+    assert user_rules.request_remove_title_rule(bench.conn, RULE_ID).restored == 1
+    assert bench.score() == (8, "llm")
 
 
-@pytest.mark.parametrize("why", ["unverified", "locked", "unreadable"])
-def test_a_narrowed_rule_that_cannot_be_kept_now_is_not_saved(
-    bench: Bench, request: pytest.FixtureRequest, why: str
+@pytest.mark.parametrize("exceptions", [(), (COMMUNITY,)])
+def test_keep_only_records_the_decision(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, exceptions: tuple[str, ...]
 ) -> None:
-    bench.rules(rules_text(exceptions=(COMMUNITY,)))
-    if why == "locked":
-        request.getfixturevalue("locked")
-    elif why == "unreadable":
-        bench.rules(rules_text(exceptions=("(",)))
-    else:
-        (bench.base / "excluded_employers.yaml").write_text("exact: 5\n")
+    bench.rules(rules_text(exceptions=exceptions))
+    monkeypatch.setattr(title_rule_audit, "after_rule_narrowed", lambda *_a, **_kw: pytest.fail("restored"))
+    before = _everything_but_decisions(bench)
+    assert user_rules.request_keep_title_rule(bench.conn, RULE_ID) == "done"
+    assert not bench.conn.in_transaction
+    assert _everything_but_decisions(bench) == before
+    assert bench.decisions() == ["kept"] and _checks_are_retired(bench)
+
+
+@pytest.mark.parametrize("exceptions", [(), (COMMUNITY,)])
+def test_keep_on_a_locked_database_is_not_saved(
+    bench: Bench, request: pytest.FixtureRequest, exceptions: tuple[str, ...]
+) -> None:
+    bench.rules(rules_text(exceptions=exceptions))
+    request.getfixturevalue("locked")
     assert user_rules.request_keep_title_rule(bench.conn, RULE_ID) == "not_saved"
     assert not bench.conn.in_transaction
-    assert bench.score() == HIDDEN and bench.decisions() == []
+    assert bench.decisions() == []
 
 
 def test_keep_answers_not_saved_when_the_rules_file_cannot_be_read(bench: Bench) -> None:

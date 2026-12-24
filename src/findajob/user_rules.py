@@ -185,11 +185,10 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> TitleRu
 def request_keep_title_rule(conn: sqlite3.Connection, rule_id: str) -> Literal["done", "gone", "not_saved"]:
     """Record that the user keeps the rule ``rule_id`` (any category); its flag clears until new checks arrive.
 
-    When the rule has exceptions, its checked good matches that the file now lets through come back first:
-    a narrowing that was cut off after it wrote the file has not restored them, and the decision would
-    retire their checks for good; only then is an open transaction refused (``RuntimeError``).
-    ``not_saved``, with nothing changed: rules or exclusions that cannot be read, or, for a rule with
-    exceptions, a locked database.
+    Only the ``kept`` decision is written, with or without exceptions: no job changes. The user was asked
+    about the good matches and chose to keep them hidden, so their checks are retired with the decision.
+    ``not_saved``, with nothing changed: a rules file that cannot be read, or a locked database. Refuses an
+    open transaction (``RuntimeError``) and leaves none open.
     """
     try:
         rules = all_title_rules()
@@ -198,31 +197,17 @@ def request_keep_title_rule(conn: sqlite3.Connection, rule_id: str) -> Literal["
     rule = next((r for r in rules if r.id == rule_id), None)
     if rule is None:
         return "gone"
-    key = title_rule_audit.rule_key(rule.category, rule.pattern)
-    try:
-        narrowed = key in config_loader.load_rule_exceptions()
-    except (ConfigError, UnicodeError):
-        return "not_saved"  # whether good matches are still to come back cannot be told
-    if narrowed:
-        return _keep_narrowed_rule(conn, key)
-    title_rule_audit.record_decision(conn, key, "kept", now=datetime.now(UTC))
-    conn.commit()
-    return "done"
-
-
-def _keep_narrowed_rule(conn: sqlite3.Connection, key: title_rule_audit.Rule) -> Literal["done", "not_saved"]:
     _refuse_open_transaction(conn)
     try:
-        _begin(conn)
-        with config_loader._RULES_WRITE_LOCK:  # the file must not change between the re-check and the commit
-            title_rule_audit.after_rule_narrowed(conn, *key, now=datetime.now(UTC))
-            conn.commit()
-        return "done"
-    except (ConfigError, OSError, UnicodeError, sqlite3.OperationalError) as exc:
+        key = title_rule_audit.rule_key(rule.category, rule.pattern)
+        title_rule_audit.record_decision(conn, key, "kept", now=datetime.now(UTC))
+        conn.commit()
+    except sqlite3.OperationalError as exc:
         log_event("title_rule_keep_not_saved", error=type(exc).__name__)
         return "not_saved"
     finally:
         _end(conn)
+    return "done"
 
 
 def request_narrow_title_rule(
