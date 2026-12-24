@@ -60,6 +60,8 @@ class RunRecord:
     task_id: int
     job_id: str
     started_at: str
+    claimed_at: str | None
+    """The job's ``stage_updated`` at this run's own claim; ``None`` when the job was not at that claim."""
     pgid: int
     boot_id: str | None
     init_start: str | None
@@ -215,7 +217,12 @@ def _publish(db_path: str, record: RunRecord) -> int:
 def _own_record(db_path: str, task_id: int) -> RunRecord:
     conn = connect(db_path, ro=True, timeout=5)
     try:
-        row = conn.execute("SELECT job_id, started_at FROM background_tasks WHERE id=?", (task_id,)).fetchone()
+        # No newer claim can exist while the task is ``running``, so the stamp is this run's.
+        row = conn.execute(
+            "SELECT t.job_id, t.started_at, j.stage_updated FROM background_tasks AS t LEFT JOIN jobs AS j "
+            "ON j.id=t.job_id AND j.stage='prep_in_progress' AND t.status='running' WHERE t.id=?",
+            (task_id,),
+        ).fetchone()
     finally:
         conn.close()
     if row is None:
@@ -224,7 +231,7 @@ def _own_record(db_path: str, task_id: int) -> RunRecord:
     if pgid <= 1:
         raise OSError("this run has no process group of its own to record")
     boot_id, init_start = start_identity()
-    return RunRecord(task_id, str(row[0]), str(row[1]), pgid, boot_id, init_start)
+    return RunRecord(task_id, str(row[0]), str(row[1]), row[2], pgid, boot_id, init_start)
 
 
 def hold(db_path: str) -> int | None:
@@ -305,6 +312,7 @@ def read_record(fd: int) -> RunRecord | None:
         and record.pgid > 1
         and isinstance(record.job_id, str)
         and isinstance(record.started_at, str)
+        and isinstance(record.claimed_at, str | None)
         and isinstance(record.boot_id, str | None)
         and isinstance(record.init_start, str | None)
     )

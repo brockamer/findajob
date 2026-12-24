@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -61,6 +62,7 @@ def _leftover(
         "task_id": task_id,
         "job_id": job_id,
         "started_at": world.task(task_id)["started_at"],
+        "claimed_at": world.db.execute("SELECT stage_updated FROM jobs WHERE id=?", (job_id,)).fetchone()[0],
         "pgid": pgid,
         "boot_id": boot_id,
         "init_start": init_start,
@@ -70,6 +72,19 @@ def _leftover(
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(record))
     return path
+
+
+def _raise_os_error(*_args: object) -> None:
+    raise OSError("stopped here")
+
+
+@pytest.fixture()
+def live_group():
+    """A process group with a running member, whatever group the tests themselves run in."""
+    proc = subprocess.Popen(["sleep", "600"], start_new_session=True)
+    yield proc.pid
+    proc.kill()
+    proc.wait(timeout=10)
 
 
 def _untouched(world: PrepWorld, job_id: str, task_id: int) -> None:
@@ -210,9 +225,9 @@ def test_a_run_that_finishes_during_the_pass_keeps_its_result(world, monkeypatch
 
 
 @pytest.mark.parametrize("status", ["succeeded", "paused"])
-def test_a_finished_task_only_loses_its_file(world, status):
+def test_a_finished_task_only_loses_its_file(world, live_group, status):
     job_id, task_id = world.seed()
-    _leftover(world, job_id, task_id, pgid=os.getpgid(0))
+    _leftover(world, job_id, task_id, pgid=live_group)
     world.db.execute("UPDATE background_tasks SET status=? WHERE id=?", (status, task_id))
     world.db.commit()
 
@@ -254,25 +269,35 @@ def test_a_newer_claim_is_not_reset_by_an_older_runs_file(world, newer_task):
     assert not world.lock_file(task_id).exists()
 
 
-def test_a_claim_within_the_same_second_as_the_task_is_this_runs(world):
+@pytest.mark.parametrize("stage_updated", ["not a time", "2999-01-01T00:00:00+00:00"])
+def test_the_claim_is_compared_as_written_not_as_a_time(world, stage_updated):
     job_id, task_id = world.seed()
-    started = world.task(task_id)["started_at"].replace(" ", "T")
-    world.db.execute("UPDATE jobs SET stage_updated=? WHERE id=?", (f"{started}.999999+00:00", job_id))
+    world.db.execute("UPDATE jobs SET stage_updated=? WHERE id=?", (stage_updated, job_id))
     world.db.commit()
     _leftover(world, job_id, task_id)
 
     assert _pass(world) == 1
 
+    _freed(world, job_id, task_id)
 
-def test_an_unreadable_claim_time_leaves_the_age_limits_to_decide(world):
+
+def test_a_new_claim_after_a_clock_change_survives_a_pass_that_stopped_before_the_delete(world, monkeypatch):
+    """The job was reset, the file stayed, the clock went back, and the user clicked again."""
     job_id, task_id = world.seed()
     _leftover(world, job_id, task_id)
-    world.db.execute("UPDATE jobs SET stage_updated='not a time' WHERE id=?", (job_id,))
+    with monkeypatch.context() as patch:
+        patch.setattr(run_lock, "delete_claimed", _raise_os_error)
+        assert _pass(world) == 1
+    assert world.lock_file(task_id).exists()
+    world.db.execute(
+        "UPDATE jobs SET stage='prep_in_progress', stage_updated='2020-01-01T00:00:00+00:00' WHERE id=?", (job_id,)
+    )
     world.db.commit()
 
     assert _pass(world) == 0
 
-    _untouched(world, job_id, task_id)
+    assert world.stage(job_id) == "prep_in_progress"
+    assert not world.lock_file(task_id).exists()
 
 
 @pytest.mark.parametrize("stop_at", ["record_failed", "reset_stranded_prep", "unlink"])
@@ -352,8 +377,7 @@ def test_a_killed_prep_that_nobody_has_collected(world, child):
     _freed(world, job_id, task_id)
 
 
-def test_a_claim_after_a_clock_change_is_not_taken_for_an_old_failed_runs(world):
-    """The run failed by itself; then the clock went back, so the new claim looks older than the run."""
+def test_a_task_that_failed_by_itself_does_not_reset_its_job(world):
     job_id, task_id = world.seed()
     background_tasks.record_failed(world.db, task_id, "RuntimeError: no result")
     _leftover(world, job_id, task_id)
@@ -372,10 +396,10 @@ def test_a_database_error_in_the_pass_does_not_stop_the_watchdog(world):
     assert len(world.events("watchdog_ended_prep_unproven")) == 1
 
 
-def test_the_same_group_number_after_a_new_start_does_not_hold_the_job(world):
+def test_the_same_group_number_after_a_new_start_does_not_hold_the_job(world, live_group):
     job_id, task_id = world.seed()
-    # This test process's own group stands for a number that something else has now.
-    _leftover(world, job_id, task_id, pgid=os.getpgid(0), init_start="0")
+    # The live group stands for a number that something else has now.
+    _leftover(world, job_id, task_id, pgid=live_group, init_start="0")
 
     assert _pass(world) == 1
 
@@ -383,9 +407,9 @@ def test_the_same_group_number_after_a_new_start_does_not_hold_the_job(world):
 
 
 @pytest.mark.parametrize("unknown", ["boot_id", "init_start"])
-def test_a_start_that_cannot_be_told_apart_keeps_the_group_check(world, unknown):
+def test_a_start_that_cannot_be_told_apart_keeps_the_group_check(world, live_group, unknown):
     job_id, task_id = world.seed()
-    _leftover(world, job_id, task_id, pgid=os.getpgid(0), **{unknown: None})
+    _leftover(world, job_id, task_id, pgid=live_group, **{unknown: None})
 
     assert _pass(world) == 0
 
@@ -421,11 +445,11 @@ def test_a_proc_that_cannot_be_read_counts_as_alive(world, monkeypatch, unreadab
     _untouched(world, job_id, task_id)
 
 
-def test_a_group_that_exists_but_shows_no_member_counts_as_alive(monkeypatch):
+def test_a_group_that_exists_but_shows_no_member_counts_as_alive(live_group, monkeypatch):
     """``/proc`` can hide the processes of another user."""
     monkeypatch.setattr(watchdog.Path, "iterdir", lambda _path: iter(()))
 
-    assert watchdog._group_may_be_alive(os.getpgid(0)) is True
+    assert watchdog._group_may_be_alive(live_group) is True
 
 
 def test_a_group_that_is_not_ours_to_signal_counts_as_alive(monkeypatch):

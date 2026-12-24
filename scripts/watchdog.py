@@ -305,7 +305,7 @@ def _reap_ended_run(conn: sqlite3.Connection, record: run_lock.RunRecord, task_i
     ):
         return True, 0
     # Settled by the run itself, or by another pass: only a pass like this one, stopped before its
-    # reset, leaves something to finish. The claim time alone could mislead after a clock change.
+    # reset, leaves something to finish.
     if row["status"] != "running" and (row["status"], row["error_message"]) != ("failed", _ENDED_PREP_ERROR):
         return True, 0
     # A program the run started can outlive it, in its process group.
@@ -313,21 +313,12 @@ def _reap_ended_run(conn: sqlite3.Connection, record: run_lock.RunRecord, task_i
         return False, 0
 
     job_id = row["job_id"]
-    job = conn.execute("SELECT stage, stage_updated FROM jobs WHERE id=?", (job_id,)).fetchone()
-    claimed: datetime | None = None
-    if job is not None and job["stage"] == "prep_in_progress":
-        claimed = _parse_stage_updated(job["stage_updated"])
-        if claimed is None:
-            return False, 0  # an unreadable claim time: the age limits decide, as without a lock
-
     failed = record_failed(conn, task_id, _ENDED_PREP_ERROR)
-    status = conn.execute("SELECT status FROM background_tasks WHERE id=?", (task_id,)).fetchone()[0]
+    ours = failed or row["status"] == "failed"
     target = None
-    if status == "failed" and claimed is not None and not _newer_prep_task_exists(conn, job_id, task_id):
-        # The claim of this run is older than its task row; ``started_at`` is cut to whole seconds.
-        started = datetime.strptime(row["started_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
-        if claimed < started + timedelta(seconds=1):
-            target = reset_stranded_prep(conn, job_id, seen_stage_updated=job["stage_updated"])
+    if ours and record.claimed_at is not None and not _newer_prep_task_exists(conn, job_id, task_id):
+        # Writes only while the job is still at this run's own claim, so a newer claim is never undone.
+        target = reset_stranded_prep(conn, job_id, seen_stage_updated=record.claimed_at)
     if failed or target is not None:
         log_event("watchdog_ended_prep", job_id=job_id, task_id=task_id, to_stage=target)
     return True, int(target is not None)

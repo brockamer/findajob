@@ -47,14 +47,16 @@ def _hold_here(world: PrepWorld, monkeypatch, task_id: int) -> int | None:
 
 def test_the_lock_holds_what_the_watchdog_needs(world, monkeypatch):
     job_id, task_id = world.seed()
+    monkeypatch.setattr(run_lock.os, "getpgid", lambda _pid: 4242)
 
     fd = _hold_here(world, monkeypatch, task_id)
     assert fd is not None
     try:
         record = run_lock.read_record(fd)
         assert record is not None
-        assert (record.task_id, record.job_id, record.pgid) == (task_id, job_id, os.getpgid(0))
+        assert (record.task_id, record.job_id, record.pgid) == (task_id, job_id, 4242)
         assert record.started_at == world.task(task_id)["started_at"]
+        assert record.claimed_at == world.db.execute("SELECT stage_updated FROM jobs").fetchone()[0]
         assert (record.boot_id, record.init_start) == run_lock.start_identity()
         assert not run_lock.from_earlier_start(record)
         assert _locked(world, task_id)
@@ -119,6 +121,23 @@ def test_a_half_written_record_reads_as_none(tmp_path, content):
         assert run_lock.read_record(f.fileno()) is None
 
 
+@pytest.mark.parametrize("moved", ["stage", "task"])
+def test_a_run_whose_claim_is_over_records_no_claim(world, monkeypatch, moved):
+    _, task_id = world.seed(stage="scored" if moved == "stage" else "prep_in_progress")
+    if moved == "task":
+        world.db.execute("UPDATE background_tasks SET status='failed'")
+        world.db.commit()
+    monkeypatch.setattr(run_lock.os, "getpgid", lambda _pid: 4242)
+
+    fd = _hold_here(world, monkeypatch, task_id)
+    assert fd is not None
+    try:
+        record = run_lock.read_record(fd)
+        assert record is not None and record.claimed_at is None
+    finally:
+        os.close(fd)
+
+
 def test_a_run_without_a_group_of_its_own_takes_no_lock(world, monkeypatch):
     _, task_id = world.seed()
     monkeypatch.setattr(run_lock.os, "getpgid", lambda _pid: 0)
@@ -129,7 +148,8 @@ def test_a_run_without_a_group_of_its_own_takes_no_lock(world, monkeypatch):
 
 
 def test_a_group_number_that_cannot_be_checked_reads_as_none(tmp_path):
-    record = {"task_id": 1, "job_id": "a", "started_at": "x", "pgid": 0, "boot_id": None, "init_start": None}
+    record = {"task_id": 1, "job_id": "a", "started_at": "x", "claimed_at": None, "pgid": 0}
+    record |= {"boot_id": None, "init_start": None}
     path = tmp_path / "1.lock"
     path.write_text(json.dumps(record))
     with path.open("rb") as f:
