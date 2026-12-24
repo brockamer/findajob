@@ -92,6 +92,8 @@ RESEARCH_MISSING = (
 FOLDER_UNREADABLE = (
     "Your interview notes couldn't start because findajob can't open this job's folder. Nothing was spent."
 )
+CANNOT_SAVE = "Your interview notes couldn't start because findajob can't save files for this job. Nothing was spent."
+"""The job's folder, or the place where a new one is made, cannot be written."""
 POSTING_MISSING = (
     "Your interview notes couldn't be made because the saved job description is missing or too short. {next_step}"
 )
@@ -263,7 +265,7 @@ def _get_research(conn: sqlite3.Connection, row: sqlite3.Row, company: str, titl
                 _stopped(company, title, job_id, "missing_candidate_files", CANDIDATE_FILES_MISSING)
                 return False
             if not can_save(row["prep_folder_path"], companies):
-                _stopped(company, title, job_id, "folder_not_writable", FOLDER_UNREADABLE)
+                _stopped(company, title, job_id, "folder_not_writable", CANNOT_SAVE)
                 return False
             log_event("interview_research_started", job_id=job_id, company=company, title=title)
             research = research_company(

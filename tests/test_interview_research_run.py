@@ -65,6 +65,7 @@ N5 = (
 )
 N6 = "Your interview notes couldn't start because findajob hasn't researched this company yet. Open the job to go on."
 N7 = "Your interview notes couldn't start because findajob can't open this job's folder. Nothing was spent."
+N9 = "Your interview notes couldn't start because findajob can't save files for this job. Nothing was spent."
 N8F = (
     "The company research couldn't be saved in this job's folder, so your interview notes weren't started. "
     "Open the job to try again."
@@ -348,7 +349,7 @@ def test_an_unwritable_folder_stops_before_any_call(world: World, has_folder: bo
 
     assert asked == [str(folder or world.root / "_applied")]
     assert world.calls == []
-    assert [body for _t, body, _k in world.sent] == [N7]
+    assert [body for _t, body, _k in world.sent] == [N9]
 
 
 def test_the_write_check_leaves_nothing_behind(world: World) -> None:
@@ -688,7 +689,7 @@ def test_approved_research_that_cannot_be_read_is_unknown(world: World) -> None:
 # ── words ────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("body", [N1, N2, N3, N4, N5, N6, N7, N8])
+@pytest.mark.parametrize("body", [N1, N2, N3, N4, N5, N6, N7, N8, N9])
 def test_notices_are_plain(body: str) -> None:
     """The other tests pin which notice each stop sends; these are the agreed words."""
     assert_plain(f"<p>{body}</p>")
