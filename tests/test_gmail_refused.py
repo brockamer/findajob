@@ -6,6 +6,7 @@ a fake mailbox that answers searches by their criteria and records each email it
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -197,3 +198,52 @@ def test_a_refused_email_is_tried_again(reader: Reader) -> None:
     reader.run(box)
     assert box.downloaded == [502, 501]
     assert reader.position() == (502, 7)
+
+
+# ── the held stretch in the state file ──────────────────────────────────
+
+
+@pytest.mark.parametrize("reader_name", ["alerts", "rejection"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"since": None},
+        {"since": "not a date"},
+        {"since": 5},
+        {"uidvalidity": None},
+        {"uidvalidity": "7"},
+        {"uidvalidity": -1},
+        {"uidvalidity": True},
+        {"uids": None},
+        {"uids": 501},
+        {"uids": "501"},
+        {"uids": [501, "junk"]},
+        {"uids": [501, -2]},
+        {"uids": [501, 2.5]},
+        {"uids": [[501]]},
+    ],
+)
+def test_an_unreadable_held_field_reads_as_nothing_held(setup: Path, reader_name: str, change: dict) -> None:
+    held = {"since": "2026-05-01T00:00:00Z", "uidvalidity": 7, "uids": [501]} | change
+    payload = {"_schema": 1, "last_uid": 9}
+    payload |= {f"{reader_name}_held_{key}": value for key, value in held.items() if value is not None}
+    Path(gmail_imap.GMAIL_STATE_PATH).write_text(json.dumps(payload))
+    assert gmail_imap.load_state() == gmail_imap.GmailState(last_uid=9)
+
+
+def test_a_held_stretch_round_trips(setup: Path) -> None:
+    state = gmail_imap.GmailState(
+        alerts_held_since="2026-05-01T00:00:00Z",
+        alerts_held_uidvalidity=7,
+        alerts_held_uids=(501, 502),
+        rejection_held_since="2026-05-02T00:00:00Z",
+        rejection_held_uidvalidity=8,
+    )
+    gmail_imap.save_state(state)
+    assert gmail_imap.load_state() == state
+
+
+def test_the_state_file_stays_small_with_a_long_list(setup: Path) -> None:
+    """After a renumbering the list can cover about 30 days of matching emails."""
+    gmail_imap.save_state(gmail_imap.GmailState(rejection_held_uids=tuple(range(100_000, 105_000))))
+    assert Path(gmail_imap.GMAIL_STATE_PATH).stat().st_size < 100_000
