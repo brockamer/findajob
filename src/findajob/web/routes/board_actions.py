@@ -35,7 +35,7 @@ from findajob.web.htmx_guard import require_htmx
 from findajob.web.job_actions import CONFIRM_REDO_RESEARCH, NOTICES
 from findajob.web.launch_refusal import TOAST_DETAIL_HEADER, SearchPausedRefusal, free_mode_refusal
 from findajob.web.return_to import DECIDE_PATH, decide_url, job_page_url, wants_decide
-from findajob.web.routes.materials import get_db
+from findajob.web.routes.materials import agreed_redo, get_db
 
 router = APIRouter()
 # HX-Request gate for the HTMX-only POST routes in this module; see
@@ -311,14 +311,16 @@ def regenerate(
     fingerprint: str,
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    agreed: str = Form(""),
 ) -> HTMLResponse:
     """Redo the job's prep: from scratch when it has drafts, the research only when it has none (#1584).
 
     The refusals (402, 409) come before the 404, as they always did here
     (``refusals_first=True``); see :func:`findajob.actions.request_regenerate`.
     Every refusal of the Redo itself is a 409 with its sentence (:data:`_REGENERATE_REFUSALS`).
+    ``agreed`` is what the confirm said (:func:`~findajob.web.routes.materials.agreed_redo`).
     """
-    result = actions_module.request_regenerate(db, fingerprint, refusals_first=True)
+    result = actions_module.request_regenerate(db, fingerprint, agreed=agreed_redo(agreed), refusals_first=True)
     error = _refusal_error(result)
     if error is not None:
         raise error
@@ -347,7 +349,8 @@ def regenerate_confirm(
     materials_drafted and prep_in_progress. The cell hides Regenerate while a prep
     run owns the job, and the confirm POST is refused then.
 
-    With the drafts ready the text says what the confirm would do now (#1584). A job without drafts whose
+    With the drafts ready the text says what the confirm would do now (#1584), and the confirm sends that
+    along, so a folder that changes meanwhile cannot make it do more. A job without drafts whose
     Redo would be refused gets that 409 here, with nothing to confirm. This is one job on a click, so
     the folder read costs the list nothing.
     """
@@ -397,6 +400,7 @@ def regenerate_confirm(
             "context_lines": context_lines,
             "confirm_url": f"/board/jobs/{fingerprint}/regenerate",
             "confirm_target": "closest tr",
+            "confirm_vals": {"agreed": "research"} if scope == "research" else None,
             "cancel_url": f"/board/jobs/{fingerprint}/regenerate/cell",
             "modal_id": fingerprint,
         },

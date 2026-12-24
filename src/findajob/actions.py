@@ -2782,14 +2782,16 @@ def _already_queued(row: prep_queue.QueueEntry, stage: str) -> ActionResult:
     return ActionResult("queued", stage=stage, held=row.hold_reason is not None)
 
 
-def _add_to_queue(db: sqlite3.Connection, job_id: str, action: str, stage: str) -> ActionResult:
+def _add_to_queue(
+    db: sqlite3.Connection, job_id: str, action: str, stage: str, agreed: prep_queue.Agreed | None = None
+) -> ActionResult:
     """Put a job at the back of the line. ``stage`` is the one the caller read, and it does not change.
 
     Nothing added means: a row from another click (``queued``), a run of the job or, for a
     Redo, a podcast or the like being made for it (``prep_running``), or a job that was moved
     or archived since the read (``lost_race``).
     """
-    if prep_queue.add(db, job_id, action, stage):
+    if prep_queue.add(db, job_id, action, stage, agreed):
         _log_quietly("prep_queued", job_id=job_id, action=action)
         return ActionResult("queued", stage=stage)
     row = prep_queue.entry(db, job_id)
@@ -2802,13 +2804,19 @@ def _add_to_queue(db: sqlite3.Connection, job_id: str, action: str, stage: str) 
 
 
 def _wait_in_line(
-    db: sqlite3.Connection, job_id: str, action: str, stage: str, queue_id: int | None
+    db: sqlite3.Connection,
+    job_id: str,
+    action: str,
+    stage: str,
+    queue_id: int | None,
+    agreed: prep_queue.Agreed | None = None,
 ) -> ActionResult | None:
     """What a direct click does instead of claiming a slot, or ``None`` when it may claim now (#1523).
 
     Called after every refusal of the gate. A job with a row keeps its action, place and hold,
     whatever this click asked for. Behind another job in line, this one goes to the back; held
-    jobs do not count. A start from the queue (``queue_id``) never waits.
+    jobs do not count. A start from the queue (``queue_id``) never waits. ``agreed`` is for a Redo
+    (:func:`request_regenerate`) and goes into its row.
     """
     if queue_id is not None:
         return None
@@ -2817,16 +2825,22 @@ def _wait_in_line(
     row = prep_queue.entry(db, job_id)
     if row is not None:
         return _already_queued(row, stage)
-    return _add_to_queue(db, job_id, action, stage) if prep_queue.anyone_in_line(db, but=job_id) else None
+    return _add_to_queue(db, job_id, action, stage, agreed) if prep_queue.anyone_in_line(db, but=job_id) else None
 
 
 def _queue_if_full(
-    db: sqlite3.Connection, missed: ActionResult, job_id: str, action: str, stage: str, queue_id: int | None
+    db: sqlite3.Connection,
+    missed: ActionResult,
+    job_id: str,
+    action: str,
+    stage: str,
+    queue_id: int | None,
+    agreed: prep_queue.Agreed | None = None,
 ) -> ActionResult:
     """A missed claim's result; for a direct click, a full cap puts the job in line instead."""
     if missed.outcome != "queue_full" or queue_id is not None:
         return missed
-    return _add_to_queue(db, job_id, action, stage)
+    return _add_to_queue(db, job_id, action, stage, agreed)
 
 
 # Stages at or after applying. Prep and Redo refuse here (#1401): a prep claim
@@ -3024,6 +3038,7 @@ def request_regenerate(
     fingerprint: str,
     *,
     refusals_first: bool = False,
+    agreed: prep_queue.Agreed = "all",
     research_only: bool = False,
     source_event: str = "web_regen_dispatched",
     queue_id: int | None = None,
@@ -3035,16 +3050,20 @@ def request_regenerate(
     is saved (#1584).
 
     Callers: board ``/regenerate`` (``refusals_first=True``), materials
-    ``/regenerate`` and the job page "Redo my drafts". ``research_only`` is for the button that promises
-    new research and no more: it never starts a full Redo.
+    ``/regenerate`` and the job page "Redo my drafts". ``agreed`` is what the user was told. After
+    ``research`` this never does a full Redo: when the scope is ``all`` by now, the answer is
+    ``redo_changed`` and nothing is deleted. After ``all`` a scope of ``research`` runs the research only.
+    ``research_only`` is for the job page's "Redo the research": it implies ``research``, and the job must
+    still offer that button.
 
     Gate order, default (materials, job page): unknown fingerprint (``not_found``)
     -> ``prep_in_progress`` (``already``: never clobber a live run) -> a running prep
     task of the job (``prep_running``: the run writes into the folder Redo deletes) -> a stage at
     or after applying (``wrong_stage``: never delete sent materials) -> the scope (``sent_kept``: the
     folder holds applied snapshots, so the drafts were sent and the job left the applied stages by
-    another door; ``redo_interview_files``; ``redo_unreadable``; decided again after the claim) -> with
-    ``research_only``, a job that does not offer it any more (``redo_changed``) -> a podcast, study
+    another door; ``redo_interview_files``; ``redo_unreadable``; decided again after the claim) -> a full
+    Redo that the user did not agree to, or with ``research_only`` a job that does not offer it any
+    more (``redo_changed``) -> a podcast, study
     guide, flashcards or interview notes being made (``prep_running``: they are written into that folder; the claim
     refuses them too) -> a real job with no usable posting
     (``redo_no_posting``: Redo deletes the drafts first and the run could not replace them;
@@ -3057,12 +3076,14 @@ def request_regenerate(
     ``wrong_stage``, or ``lost_race`` when every slot is taken or another job is in line.
 
     With ``refusals_first=True`` (the board's order): spend ceiling -> free mode ->
-    unknown fingerprint -> already -> prep running -> applied onward -> scope ->
+    unknown fingerprint -> already -> prep running -> applied onward -> scope -> agreed ->
     being made -> no posting -> queue -> execute.
 
-    ``queue_id`` claims from that ``prep_queue`` row (:func:`claim_prep_slot`). A row does not remember
-    ``research_only``: the scope at its start decides.
+    ``queue_id`` claims from that ``prep_queue`` row (:func:`claim_prep_slot`). The row holds ``agreed``, and
+    its start passes it back in (:func:`_start_from_row`).
     """
+    if research_only:
+        agreed = "research"
     if refusals_first:
         refused = _spend_refusal(db) or _free_refusal("prep")
         if refused is not None:
@@ -3089,8 +3110,10 @@ def request_regenerate(
     scope = redo_scope(job)
     if scope in _SCOPE_REFUSALS:
         return _SCOPE_REFUSALS[scope]
-    # Both, because the second reads the folder for itself: ``all`` must not pass on a later answer.
-    if research_only and (scope != "research" or not research_redo_offered(job)):
+    # The claim's own check needs the scope to stay as it is here, so this holds after the claim too.
+    if agreed != "all" and scope != "research":
+        return _REDO_CHANGED
+    if research_only and not research_redo_offered(job):
         return _REDO_CHANGED
     # An episode, a study guide or flashcards being made would be lost with the folder. Checked again in the claim.
     if db.execute(f"SELECT {running_task_sql('?', FOLDER_TASK_KINDS)}", (job["id"],)).fetchone()[0]:
@@ -3103,14 +3126,14 @@ def request_regenerate(
         if refused is not None:
             return refused
 
-    waits = _wait_in_line(db, job["id"], "redo", job["stage"], queue_id)
+    waits = _wait_in_line(db, job["id"], "redo", job["stage"], queue_id, agreed)
     if waits is not None:
         return waits
 
     claim = _execute_regenerate(db, job, scope=scope, source_event=source_event, queue_id=queue_id)
     missed = _claim_outcome(claim, db, job["id"])
     if missed is not None:
-        return _queue_if_full(db, missed, job["id"], "redo", job["stage"], queue_id)
+        return _queue_if_full(db, missed, job["id"], "redo", job["stage"], queue_id, agreed)
     return ActionResult("done", stage="prep_in_progress")
 
 
@@ -3245,6 +3268,11 @@ def _kinds_without_credit(rows: Iterable[prep_queue.QueueEntry]) -> set[str]:
     return {kind for kind in sorted(_queue_kinds(rows)) if free_mode.credit_used_up([kind])}
 
 
+_ROW_AGREED: dict[object, prep_queue.Agreed] = {"research": "research", "all": "all", None: "all"}
+"""``prep_queue.agreed`` of a Redo -> what its start may do. ``None`` is a row from before migration 0034,
+when every Redo said that it deletes. Any other value is not here, and its start is refused (#1584)."""
+
+
 def _start_from_row(db: sqlite3.Connection, fingerprint: str, row: prep_queue.QueueEntry) -> ActionResult:
     """Run the gate of the row's action, claiming from the row."""
     if row.action == "research":
@@ -3252,7 +3280,10 @@ def _start_from_row(db: sqlite3.Connection, fingerprint: str, row: prep_queue.Qu
     if row.action == "write":
         return request_continue_prep(db, fingerprint, queue_id=row.id)
     if row.action == "redo":
-        return request_regenerate(db, fingerprint, queue_id=row.id)
+        agreed = _ROW_AGREED.get(row.agreed)
+        if agreed is None:
+            return _REDO_CHANGED
+        return request_regenerate(db, fingerprint, agreed=agreed, queue_id=row.id)
     return request_reactivate_and_prep(db, fingerprint, queue_id=row.id)
 
 

@@ -253,6 +253,22 @@ def test_redo_the_research_asks_first():
     assert redo.sheet == ja.SHEET_REDO_RESEARCH
 
 
+@pytest.mark.parametrize("stage", ["scored", "briefing_ready", "materials_drafted"])
+def test_drafts_ready_without_research_redoes_it_through_the_drafts_route(stage):
+    """Only that stage has a Redo for a folder that holds neither drafts nor research."""
+    redo = [b for b in _panel(stage, redo_scope_research=True).buttons if b.route.startswith("redo")]
+    if stage != "materials_drafted":
+        assert redo == []
+        return
+    [button] = redo
+    assert (button.label, button.route, button.agreed) == (ja.REDO_RESEARCH_LABEL, "redo-drafts", "research")
+    assert (button.confirm, button.sheet) == (ja.CONFIRM_REDO_RESEARCH, ja.SHEET_REDO_RESEARCH)
+    [offered] = [
+        b for b in _panel(stage, redo_research=True, redo_scope_research=True).buttons if b.route.startswith("redo")
+    ]
+    assert (offered.route, offered.agreed) == ("redo-research", None)
+
+
 def test_only_the_first_button_is_primary_and_no_two_routes_repeat():
     for stage, kw, _b, _h, _d in STATE_PANELS:
         panel = _panel(stage, **kw)

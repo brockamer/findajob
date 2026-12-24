@@ -39,6 +39,15 @@ EPISODE_TOOK_OUT_CLASSIC = (
     "findajob took this job's Regenerate out of the queue, because a Regenerate would remove its podcast episodes "
     "from this page."
 )
+# The same for a real job without drafts, whose Redo would do the research only (#1584).
+EPISODE_TOOK_OUT_RESEARCH = (
+    "findajob took this job's Redo out of the queue, because findajob can't redo the research of a job that has "
+    "a podcast."
+)
+EPISODE_TOOK_OUT_RESEARCH_CLASSIC = (
+    "findajob took this job's Regenerate out of the queue, because findajob can't redo the research of a job that "
+    "has a podcast."
+)
 
 
 @dataclass(frozen=True)

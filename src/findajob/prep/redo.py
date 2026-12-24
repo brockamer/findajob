@@ -36,7 +36,8 @@ def folder_contents(stored: str | None, companies_root: str | os.PathLike[str]) 
 
     ``sent``: drafts that were sent (an ``.applied-DATE.md`` snapshot). ``drafts``: a drafts file, a backup
     or one left by a run that stopped included. ``interview``: interview notes, a study guide, flashcards
-    or a podcast. ``none``: the folder was listed and has none of these. ``gone``: no path, or the folder
+    or a podcast. The briefing and the saved posting are neither, whatever their names hold. ``none``: the
+    folder was listed and has none of these. ``gone``: no path, or the folder
     is provably not there. ``unknown``: anything else.
 
     The folder is listed with ``os.scandir``, because ``isdir`` and ``glob`` hide a permission error.
@@ -55,9 +56,23 @@ def folder_contents(stored: str | None, companies_root: str | os.PathLike[str]) 
         return "unknown"
     if any(_APPLIED_SNAPSHOT_RE.search(name) for name in names):
         return "sent"
+    names = [name for name in names if not _is_research_or_posting(name)]
     if _any_marked(names, DRAFT_MARKERS):
         return "drafts"
     return "interview" if _any_marked(names, INTERVIEW_MARKERS) else "none"
+
+
+def _is_research_or_posting(name: str) -> bool:
+    """Whether the file is the briefing or the saved posting (``prep_naming.build_prep_filenames``).
+
+    The company and the title stand in every name and can hold a marker, as in "Outreach to Veterans
+    Coordinator". The kind stands before them, so a name is the briefing's only when its marker comes first.
+    """
+    if name.startswith("JD - ") and name.endswith(".txt"):
+        return True
+    briefing = name.find(" Briefing - ")
+    others = [name.find(marker) for marker in (*DRAFT_MARKERS, *INTERVIEW_MARKERS) if marker in name]
+    return briefing >= 0 and all(briefing < other for other in others)
 
 
 def _any_marked(names: list[str], markers: tuple[str, ...]) -> bool:

@@ -98,7 +98,7 @@ def _job(
 
 def _enqueue(db: sqlite3.Connection, job_id: str, action: str) -> int:
     stage = _stage(db, job_id)
-    assert prep_queue.add(db, job_id, action, stage)
+    assert prep_queue.add(db, job_id, action, stage, "all" if action == "redo" else None)
     row = prep_queue.entry(db, job_id)
     assert row is not None
     return row.id

@@ -328,7 +328,7 @@ class Button:
     ``kind`` is the button style (``primary``, ``ghost``, ``danger`` or ``""``).
     ``sheet`` is the id of the sheet to open instead of posting at once; ``confirm`` is the
     sentence that sheet asks. The ``pass`` button opens the reason chips in
-    ``ActionPanel.pass_reasons`` instead of a sheet.
+    ``ActionPanel.pass_reasons`` instead of a sheet. ``agreed`` is sent along by the sheet's form.
     """
 
     label: str
@@ -336,6 +336,7 @@ class Button:
     kind: str = ""
     confirm: str | None = None
     sheet: str | None = None
+    agreed: str | None = None
 
 
 @dataclass
@@ -456,6 +457,7 @@ def build_panel(
     accepted: bool = False,
     redo_research: bool = False,
     redo_drafts: bool = True,
+    redo_scope_research: bool = False,
 ) -> ActionPanel:
     """The actions for one job, from its stage and a few facts about it.
 
@@ -472,6 +474,9 @@ def build_panel(
     ``redo_research`` is ``actions.research_redo_offered``. With the drafts ready it takes the place of
     "Redo my drafts…", because there are none. ``redo_drafts`` is false when a Redo at that stage would
     be refused and there are no drafts, so "Redo my drafts…" would promise what cannot happen (#1584).
+    ``redo_scope_research``: a Redo would do the research only. With the drafts ready and no
+    ``redo_research`` the folder holds neither, and the button is still "Redo the research…", on the route
+    that accepts a job without research.
 
     A job findajob is working on gets no buttons that start work or move the folder. A job
     before research (found but not yet looked at), a job being researched and a duplicate get
@@ -508,6 +513,16 @@ def build_panel(
         elif stage == "materials_drafted":
             if interrupted == "research":
                 panel.line = LINE_RESEARCH_STOPPED
+            if redo_scope_research and not redo:
+                redo = [
+                    Button(
+                        REDO_RESEARCH_LABEL,
+                        "redo-drafts",
+                        confirm=CONFIRM_REDO_RESEARCH,
+                        sheet=SHEET_REDO_RESEARCH,
+                        agreed="research",
+                    )
+                ]
             if redo_drafts and not redo:
                 redo = [Button("Redo my drafts…", "redo-drafts", confirm=CONFIRM_REDO, sheet=SHEET_REDO)]
             panel.buttons = [_applied_button(synthetic, "primary"), *redo, Button("Later", "later")]

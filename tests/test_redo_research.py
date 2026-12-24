@@ -23,7 +23,7 @@ from findajob.llm.openrouter import FreeModelsPaused, LLMSpendCeilingExceeded
 from findajob.prep import redo
 from findajob.prep.quarantine import quarantine_stale_prep_folders
 from findajob.prep.redo import DRAFT_MARKERS, INTERVIEW_MARKERS, folder_contents
-from findajob.prep_naming import build_outreach_filename, build_prep_filenames, prep_folder_prefix
+from findajob.prep_naming import build_outreach_filename, build_prep_filenames, prep_folder_prefix, safe_filename_part
 from findajob.web.routes import materials
 from tests.conftest import init_test_db
 
@@ -213,6 +213,54 @@ def test_interrupted_drafts_count_as_drafts(world: World, suffix: str) -> None:
         file.write_text("half")
         assert folder_contents(str(world.old), world.companies) == "drafts", name
         file.unlink()
+
+
+NASTY_COMPANIES = ["Acme", "Cover", "Briefing", "Resume", "Briefing - Press", "JD - Works", "Review Checklist - Co"]
+NASTY_TITLES = [
+    "Sr Ops",
+    "Outreach to Veterans Coordinator",
+    "Briefing - Editor",
+    "Editor, Resume",
+    "Author, Study Guide",
+    "JD - Clerk",
+    "Interview Prep - Coach",
+    "Cover - Critique - Resume Changes",
+    "Host of interview_prep_podcast_",
+]
+
+
+@pytest.mark.parametrize("prefix", ["Tester", "Briefing", "Resume", "JD"])
+@pytest.mark.parametrize("company", NASTY_COMPANIES)
+@pytest.mark.parametrize("title", NASTY_TITLES)
+def test_a_marker_in_the_company_or_the_title_does_not_change_the_kind(
+    world: World, company: str, title: str, prefix: str
+) -> None:
+    stamp = "20260102-030405"
+    named = build_prep_filenames(company, title, stamp, prefix)
+    world.old.mkdir()
+
+    def _alone(name: str) -> str:
+        file = world.old / name
+        file.write_text("x")
+        try:
+            return folder_contents(str(world.old), world.companies)
+        finally:
+            file.unlink()
+
+    for key in ("briefing_md", "briefing_docx", "jd_txt"):
+        assert _alone(named.pop(key)) == "none", key
+    drafts = [*named.values(), build_outreach_filename(title, company, stamp, prefix)]
+    assert len(drafts) == 8
+    for name in drafts:
+        assert _alone(name) == "drafts", name
+        assert _alone(f"{name}.bak") == "drafts", name
+    tail = f"{safe_filename_part(company, 40)} - {safe_filename_part(title, 60)} - {stamp}.md"
+    for kind in ("Interview Prep", "Study Guide", "Flashcards"):
+        # A drafts marker in the company or the title makes it unclear, and then it is drafts.
+        assert _alone(f"{prefix} {kind} - {tail}") in ("interview", "drafts"), kind
+    assert _alone(f"{prefix} Study Guide - Acme - Sr Ops - {stamp}.md") == "interview"
+    # A snapshot of what was sent counts under every name, the briefing's too.
+    assert _alone(f"{prefix} Briefing - {company} - {title} - {stamp}.applied-2026-01-03.md") == "sent"
 
 
 def test_draft_markers_match_the_document_rules() -> None:

@@ -29,6 +29,11 @@ def test_the_fixed_words() -> None:
         "findajob took this job's Redo out of the queue, "
         "because a Redo would remove its podcast episodes from this page."
     )
+    assert words.EPISODE_TOOK_OUT_RESEARCH == (
+        "findajob took this job's Redo out of the queue, "
+        "because findajob can't redo the research of a job that has a podcast."
+    )
+    assert words.EPISODE_TOOK_OUT_RESEARCH_CLASSIC == words.EPISODE_TOOK_OUT_RESEARCH.replace("Redo", "Regenerate")
     assert words.EPISODE_TOOK_OUT_CLASSIC == words.EPISODE_TOOK_OUT.replace("Redo", "Regenerate")
 
 

@@ -9,6 +9,7 @@
     confirm_target — hx-target for the confirm POST. Default 'closest tr' for
                      row-removal actions; pass 'closest td' for cell-only swaps.
     confirm_swap — hx-swap for the confirm POST (default 'outerHTML')
+    confirm_vals — optional dict of values the confirm POST sends (hx-vals)
     cancel_url   — URL the Cancel button GETs to restore the original cell
     modal_id     — optional unique token (callers pass the job fingerprint) used
                    to scope the copy/context element ids that the role="group"
@@ -36,6 +37,7 @@
               hx-post="{{ confirm_url }}"
               hx-target="{{ confirm_target | default('closest tr') }}"
               hx-swap="{{ confirm_swap | default('outerHTML') }}"
+              {% if confirm_vals %}hx-vals='{{ confirm_vals | tojson }}'{% endif %}
               class="px-2 py-0.5 bg-red-600 hover:bg-red-700 text-white rounded text-xs">
         Confirm
       </button>

@@ -86,7 +86,7 @@ The primitives (`handle_rejection`, `un_apply_job`, `resurface_briefing`, …) s
 |---|---|---|
 | `request_prep` | not found → already (`prep_in_progress`, `briefing_ready`, `materials_drafted`) → applied onward or a stage outside `PREP_FROM` → resurface a kept briefing → spend → free mode (`prep`) → queue → claim | same (no flag) |
 | `request_continue_prep` | not found → already → prep running → free mode (`prep_phase_b`) → resurface a kept briefing (only when the caller asks) → stage must be `briefing_ready` → spend → queue → claim | spend → free mode → not found → already → prep running → stage → queue → claim |
-| `request_regenerate` | not found → already (`prep_in_progress`) → prep running → applied onward → the scope: sent drafts, interview files, an unreadable folder → with `research_only`, a job that does not offer it (`redo_changed`) → an episode, study guide, flashcards or interview notes being made (`prep_running`) → no usable posting (`redo_no_posting`, or `redo_research_no_posting` when only the research would run) → spend → free mode (`prep`) → queue → claim, the scope again, delete the folder (a full Redo only), launch | spend → free mode → not found → already → prep running → applied onward → scope → being made → no posting → queue → claim, the scope again |
+| `request_regenerate` | not found → already (`prep_in_progress`) → prep running → applied onward → the scope: sent drafts, interview files, an unreadable folder → a full Redo that the user did not agree to, or with `research_only` a job that does not offer it (`redo_changed`) → an episode, study guide, flashcards or interview notes being made (`prep_running`) → no usable posting (`redo_no_posting`, or `redo_research_no_posting` when only the research would run) → spend → free mode (`prep`) → queue → claim, the scope again, delete the folder (a full Redo only), launch | spend → free mode → not found → already → prep running → applied onward → scope → agreed → being made → no posting → queue → claim, the scope again |
 | `request_interview` | not found → stage must be in `INTERVIEW_FROM` → spend (refuses everything) → move to `interview` → no company research, or it cannot be told, refuses only the launch → a missing posting (non-synthetic) refuses only the launch → free mode (`interview_prep`) refuses only the launch → launch | spend → not found → stage → the rest |
 | `request_interview_research` | not found → stage must be `interview` and the job not archived (`wrong_stage`) → a run is going (`already`) → the research is there, or approved for outreach (`already`) → it cannot be told (`folder_unreadable`) → no usable posting on a non-synthetic job (`posting_missing`) → spend → free mode (`interview_research`) → launch with `--research` (`already` when another click won) | no board route |
 
@@ -131,7 +131,9 @@ A Redo of a real job without drafts runs the research only and deletes nothing. 
 
 **The old research.** `prep_folder_path` points at the old folder for the whole run, so no clean-up moves that folder. Success points the job at the new folder, and the old one, untracked from then on, goes to `companies/.stale/`; one in a holding folder stays there. A failure, a pause, a launch that fails and a watchdog reset leave the folder and the path alone and return the job to its starting stage. If the old research is gone by then, the ordinary reset applies.
 
-**In the queue.** A queued Redo does not remember which button made it: the scope at its start decides.
+**What the user agreed to.** `request_regenerate(agreed=…)` is what the user was told: `research` (nothing is deleted) or `all`. After `research`, a scope that is `all` by now is refused with `redo_changed`, before the queue and again after the claim, so drafts that land meanwhile are never deleted. After `all`, a scope of `research` runs the research only. `research_only=True` implies `research`. The older pages' confirms send a hidden `agreed=research` when their text says that the research is replaced; a post without it is `all`, because a page from before the field always said that the materials are deleted. A post with an unknown value is `research`, which deletes nothing. At `materials_drafted` with neither drafts nor research in the folder, the job page shows **Redo the research…** too: that sheet posts `agreed=research` to `redo-drafts`, because `redo-research` needs research to replace.
+
+**In the queue.** The row remembers it in `prep_queue.agreed` (migration 0034), written by the insert itself; `prep_queue.add` raises for a Redo without a value. The start passes it back in, so a row with `research` never deletes: with drafts by then, or with its folder gone at `materials_drafted`, it leaves the queue as `redo_changed` with one notice. No value means a row from before the column, which is a full Redo as it was then. Any other value is refused as `redo_changed`. A second click on a job that has a row changes nothing, so a row that the user queued as a full Redo stays one.
 
 **Materials Redo has the budget check.** `POST /materials/{fp}/regenerate` calls `request_regenerate`, so a used-up monthly budget redirects to `/materials/?regen_error=spend_ceiling` (shown as "Your monthly budget is used up."), as the board's Redo answers 402.
 
@@ -147,7 +149,7 @@ The decide deck (`GET /decide/`, #1402) posts to `research`, `later`, `pass` and
 |---|---|---|
 | `research` | `request_prep` | `/prep` |
 | `write` | `request_continue_prep(resurface_kept_briefing=True)` | `/continue-prep`, `/materials/{fp}/continue-prep` |
-| `redo-drafts` | `request_regenerate` | `/regenerate`, `/materials/{fp}/regenerate` |
+| `redo-drafts` (field `agreed`) | `request_regenerate` | `/regenerate`, `/materials/{fp}/regenerate` |
 | `redo-research` | `request_regenerate(research_only=True)` ([Redo without drafts](#redo-without-drafts-1584)) | none |
 | `later` | `request_waitlist` | `/waitlist` |
 | `leave-queue` | `request_leave_prep_queue` (not a stage change; see [The prep queue](#the-prep-queue-1523)) | none |
@@ -247,7 +249,7 @@ A job can be marked applied, and reach its interview, without company research. 
 
 ## The prep queue (#1523)
 
-At most `actions.MAX_CONCURRENT_PREPS` (3) preps run at once. A research, write, redo or bring-back-and-research click past that limit puts the job in the `prep_queue` table (migration 0031, `findajob.prep_queue`) and answers `queued`; it starts by itself later. A row does not change the job's stage, folder or audit history. There is one row per job.
+At most `actions.MAX_CONCURRENT_PREPS` (3) preps run at once. A research, write, redo or bring-back-and-research click past that limit puts the job in the `prep_queue` table (migrations 0031 and 0034, `findajob.prep_queue`) and answers `queued`; it starts by itself later. A row does not change the job's stage, folder or audit history. There is one row per job.
 
 **Joining.** After every refusal of its gate, a direct click queues when another job is already in line, or when the claim finds every slot busy. A job that already has a row keeps its action, place and hold, whatever the new click asked for. A queued Redo deletes nothing until it starts, and is refused at the click (`redo_no_posting`, `redo_research_no_posting`) when there is no usable posting to write from. One on a real job without drafts deletes nothing when it starts either ([Redo without drafts](#redo-without-drafts-1584)).
 
@@ -266,7 +268,7 @@ At most `actions.MAX_CONCURRENT_PREPS` (3) preps run at once. A research, write,
 
 **Waiting jobs elsewhere.** The watchdog's briefing-window reset skips a job that has a row, so a queued Write is not lost.
 
-**Going back to an older version.** An older version ignores the queue: the waiting jobs stay in the table, and those still in line start by themselves at the next upgrade. So after going back to an older version, empty the table before you upgrade again: `DELETE FROM prep_queue;` on `data/pipeline.db`.
+**Going back to an older version.** An older version ignores the queue: the waiting jobs stay in the table, and those still in line start by themselves at the next upgrade. So after going back to an older version, empty the table before you upgrade again: `DELETE FROM prep_queue;` on `data/pipeline.db`. A version that has the queue but not migration 0034 starts a queued **Redo the research…** as a full Redo, which deletes the job's folder with the research and any drafts in it. Take such a job out of the queue before you go back.
 
 **Known limits.**
 

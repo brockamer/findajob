@@ -80,8 +80,16 @@ class World:
         )
         self.db.commit()
 
-    def enqueue(self, job_id: str, action: str = "research", *, hold: str | None = None) -> None:
-        assert prep_queue.add(self.db, job_id, action, self.stage(job_id))
+    def enqueue(
+        self,
+        job_id: str,
+        action: str = "research",
+        *,
+        hold: str | None = None,
+        agreed: prep_queue.Agreed = "all",
+    ) -> None:
+        """``agreed`` is for a Redo only."""
+        assert prep_queue.add(self.db, job_id, action, self.stage(job_id), agreed if action == "redo" else None)
         self.db.execute("UPDATE prep_queue SET hold_reason=? WHERE job_id=?", (hold, job_id))
         self.db.commit()
 

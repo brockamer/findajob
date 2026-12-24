@@ -9,6 +9,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -725,6 +726,45 @@ def test_a_queued_redo_that_hands_its_claim_back_is_reported_once(
     assert world.launched == ["b"]
     assert world.queue() == {}
     assert start_queued_preps(world.db) == QueuePass()
+
+
+def _bytes(folder: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in folder.iterdir()}
+
+
+def _agreed_in_the_row(w: World, value: object) -> None:
+    """What ``prep_queue.add`` cannot write, with the column's CHECK off."""
+    w.db.execute("PRAGMA ignore_check_constraints = ON")
+    w.db.execute("UPDATE prep_queue SET agreed=? WHERE job_id='a'", (value,))
+    w.db.commit()
+    w.db.execute("PRAGMA ignore_check_constraints = OFF")
+
+
+@pytest.mark.parametrize("agreed", ["all", None], ids=["agreed", "queued before the update"])
+def test_a_row_queued_as_a_full_redo_still_runs_as_one(world: World, agreed: str | None) -> None:
+    folder = Path(_redo_waits(world, "materials_drafted"))
+    (folder / DRAFT).write_text("draft")
+    _agreed_in_the_row(world, agreed)
+
+    assert start_queued_preps(world.db) == QueuePass(started=("a",))
+
+    assert not folder.exists() and _path(world) is None
+    assert actions.research_redo_origin(world.db, "a") is None
+
+
+@pytest.mark.parametrize("value", ["research", "RESEARCH", "", "yes", b"all", 0])
+def test_a_row_that_does_not_say_all_deletes_no_drafts(world: World, value: object) -> None:
+    """``research``, and any value this version does not know."""
+    folder = Path(_redo_waits(world, "materials_drafted"))
+    (folder / DRAFT).write_bytes(b"draft \xff")
+    _agreed_in_the_row(world, value)
+    files = _bytes(folder)
+
+    assert start_queued_preps(world.db) == QueuePass(dropped=(("a", "redo_changed"),))
+
+    assert _bytes(folder) == files
+    assert (world.stage("a"), _path(world)) == ("materials_drafted", str(folder))
+    assert world.launched == [] and world.queue() == {}
 
 
 @pytest.mark.parametrize("stage", ["scored", "briefing_ready", "materials_drafted"])

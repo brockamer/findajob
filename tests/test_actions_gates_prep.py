@@ -747,6 +747,68 @@ class TestResearchRedo:
         assert (_stage(db), _flag_and_folder(db)) == (stage, before)
         assert (_tasks(db), popen_calls, _stage_rows(db)) == ([], [], [])
 
+    @pytest.mark.parametrize("queue", ["free", "full", "others in line"])
+    @pytest.mark.parametrize("refusals_first", [False, True])
+    @pytest.mark.parametrize("change", ["drafts", "no folder"])
+    def test_a_click_agreed_as_research_never_starts_a_full_redo(
+        self, db, popen_calls, removed, tmp_path, change, refusals_first, queue
+    ):
+        """The older pages' confirm: the text said research only, and the scope is a full Redo by now."""
+        folder = self._researched(db, tmp_path, "materials_drafted")
+        if change == "drafts":
+            (folder / DRAFT).write_text("draft")
+        else:
+            db.execute("UPDATE jobs SET prep_folder_path=NULL WHERE id='id_fp'")
+            db.commit()
+        if queue == "full":
+            _fill_queue(db)
+        elif queue == "others in line":
+            _job(db, "scored", fp="first")
+            _in_line(db, "first")
+        files, before = _files(folder), _flag_and_folder(db)
+
+        r = actions.request_regenerate(db, "fp", agreed="research", refusals_first=refusals_first)
+
+        assert r == ActionResult("redo_changed")
+        assert _files(folder) == files and removed == []
+        assert prep_queue.entry(db, "id_fp") is None
+        assert (_stage(db), _flag_and_folder(db)) == ("materials_drafted", before)
+        assert (_tasks(db), popen_calls, _stage_rows(db)) == ([], [], [])
+
+    def test_drafts_that_land_after_the_check_undo_a_click_agreed_as_research(
+        self, db, popen_calls, removed, tmp_path, monkeypatch
+    ):
+        folder = self._researched(db, tmp_path, "materials_drafted")
+        _before_the_claim(monkeypatch, lambda: (folder / DRAFT).write_text("draft"))
+
+        assert actions.request_regenerate(db, "fp", agreed="research") == ActionResult("redo_changed")
+
+        assert (folder / DRAFT).read_text() == "draft"
+        self._assert_handed_back(db, popen_calls, removed, stage="materials_drafted", mark=actions.RESEARCH_REDO)
+
+    @pytest.mark.parametrize(
+        ("asked", "agreed"),
+        [({"research_only": True}, "research"), ({"agreed": "research"}, "research"), ({}, "all")],
+    )
+    @pytest.mark.parametrize("full", [True, False])
+    def test_the_row_remembers_what_the_user_agreed_to(self, db, popen_calls, tmp_path, asked, agreed, full):
+        """Whether a full cap or a job in line sent the click to the queue. A second click changes nothing."""
+        self._researched(db, tmp_path)
+        if full:
+            _fill_queue(db)
+        else:
+            _job(db, "scored", fp="first")
+            _in_line(db, "first")
+
+        assert actions.request_regenerate(db, "fp", **asked).outcome == "queued"
+        for again in ({"agreed": "research"}, {"agreed": "all"}):
+            assert actions.request_regenerate(db, "fp", **again).outcome == "queued"
+
+        row = prep_queue.entry(db, "id_fp")
+        assert row is not None and (row.action, row.agreed) == ("redo", agreed)
+        assert popen_calls == []
+        assert db.execute("SELECT COUNT(*) FROM audit_log WHERE job_id='id_fp'").fetchone()[0] == 0
+
     @pytest.mark.parametrize("research_only", [False, True])
     @pytest.mark.parametrize(
         ("refusal", "outcome"),
@@ -902,7 +964,7 @@ _CLICKS: dict[str, tuple[Callable[..., ActionResult], str]] = {
 
 def _in_line(db: sqlite3.Connection, fp: str, action: str = "research", *, hold: str | None = None) -> None:
     """Give the job a queue row, in line or held."""
-    assert prep_queue.add(db, f"id_{fp}", action, _stage(db, fp))
+    assert prep_queue.add(db, f"id_{fp}", action, _stage(db, fp), "all" if action == "redo" else None)
     db.execute("UPDATE prep_queue SET hold_reason=? WHERE job_id=?", (hold, f"id_{fp}"))
     db.commit()
 

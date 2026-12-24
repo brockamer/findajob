@@ -543,10 +543,25 @@ def test_the_episode_is_recorded_before_the_redo_leaves(_gen, folder_client, tmp
 
 
 @pytest.mark.classic_pages
-def test_both_pages_say_the_job_left_the_queue_only_while_it_is_out(folder_client, tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("drafts", "synthetic", "research_only"),
+    [(False, 0, True), (True, 0, False), (False, 1, False)],
+    ids=["research only", "drafts", "outreach"],
+)
+def test_both_pages_say_the_job_left_the_queue_only_while_it_is_out(
+    folder_client, tmp_path, monkeypatch, drafts, synthetic, research_only
+):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    client = folder_client(stage="materials_drafted")
-    pages = (("/materials/fp", queue_words.EPISODE_TOOK_OUT_CLASSIC), ("/jobs/fp/", queue_words.EPISODE_TOOK_OUT))
+    client = folder_client(stage="materials_drafted", synthetic=synthetic)
+    if drafts:
+        folder = tmp_path / "companies" / "Acme_Eng_2026-05-20_120000"
+        (folder / "Tester Resume - Acme - Sr Ops - 20260520-120000.md").write_text("draft")
+    deletes = (queue_words.EPISODE_TOOK_OUT_CLASSIC, queue_words.EPISODE_TOOK_OUT)
+    refused = (queue_words.EPISODE_TOOK_OUT_RESEARCH_CLASSIC, queue_words.EPISODE_TOOK_OUT_RESEARCH)
+    shown, hidden = (refused, deletes) if research_only else (deletes, refused)
+    pages = tuple(zip(("/materials/fp", "/jobs/fp/"), shown, strict=True))
+    for (url, _), words in zip(pages, hidden, strict=True):
+        assert words not in html.unescape(client.get(f"{url}?podcast_note=took_out").text)
 
     def _page(url: str, note: str) -> str:
         return html.unescape(client.get(f"{url}?podcast_note={note}").text)

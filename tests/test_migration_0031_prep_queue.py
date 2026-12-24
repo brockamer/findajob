@@ -53,6 +53,7 @@ def test_0028_database_gains_the_table_and_the_trigger(tmp_path: Path) -> None:
             "action",
             "queued_at",
             "hold_reason",
+            "agreed",  # 0034
         ]
         assert "prep_queue_leave" in _trigger_names(conn)
         assert int(conn.execute("SELECT value FROM _meta WHERE key='schema_version'").fetchone()[0]) >= 31

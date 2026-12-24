@@ -31,12 +31,13 @@ COULD_NOT_START = (
     "{title} at {company} couldn't start, so findajob took it out of the queue. "
     "Nothing you made was deleted. Open the job to try again."
 )
+_LEFT_QUEUE = "findajob took this job out of the queue."
 _TOLD_REASONS = {
     "redo_no_posting": COULD_NOT_START,
-    "redo_research_no_posting": REDO_RESEARCH_NO_POSTING,
+    "redo_research_no_posting": f"{REDO_RESEARCH_NO_POSTING} {_LEFT_QUEUE}",
     "redo_changed": COULD_NOT_START,
-    "redo_unreadable": REDO_FOLDER_UNREADABLE,
-    "redo_interview_files": REDO_INTERVIEW_FILES,
+    "redo_unreadable": f"{REDO_FOLDER_UNREADABLE} {_LEFT_QUEUE}",
+    "redo_interview_files": f"{REDO_INTERVIEW_FILES} {_LEFT_QUEUE}",
     "error": COULD_NOT_START,
 }
 """Why a job left the queue unstarted, when the user has to be told, and the notice that says so.

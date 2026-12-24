@@ -12,12 +12,16 @@ import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from findajob.audit import log_event
 from findajob.background_tasks import FOLDER_TASK_KINDS, PREP_TASK_KINDS, running_task_sql
 from findajob.db import connect
 
-_SELECT = "SELECT id, job_id, action, queued_at, hold_reason FROM prep_queue"
+_SELECT = "SELECT id, job_id, action, queued_at, hold_reason, agreed FROM prep_queue"
+
+Agreed = Literal["research", "all"]
+"""What the user was told a Redo does: the research again and nothing deleted, or everything again (#1584)."""
 
 
 @dataclass(frozen=True)
@@ -29,6 +33,8 @@ class QueueEntry:
     queued_at: str
     hold_reason: str | None
     """``budget``, ``credit``, or ``None`` for a row in line."""
+    agreed: str | None = None
+    """An :data:`Agreed` for a Redo. ``None`` for another action, or a Redo queued before migration 0034."""
 
 
 def queued_sql(job_ref: str) -> str:
@@ -54,21 +60,26 @@ def order_sql(job_ref: str) -> str:
     return f"COALESCE((SELECT 1 + (hold_reason IS NOT NULL) {row}), 0), (SELECT id {row})"
 
 
-def add(db: sqlite3.Connection, job_id: str, action: str, stage: str) -> bool:
+def add(db: sqlite3.Connection, job_id: str, action: str, stage: str, agreed: Agreed | None = None) -> bool:
     """Put a job at the back of the line and commit. ``True`` when a row was added.
 
     One statement requires the job to be at ``stage`` (the one the caller read), not archived
     and with no running prep task. A Redo deletes the job's folder, so it also needs no running
     task that writes there, such as a podcast. ``False`` means one of those no longer holds, or
-    the job already has a row, which keeps its action and place.
+    the job already has a row, which keeps its action, what was agreed and its place.
+
+    A Redo needs ``agreed``, written by the same statement, because its start may delete drafts only
+    when the user was told so (#1584). A Redo without it, or another action with it, raises.
     """
+    if (action == "redo") != (agreed is not None):
+        raise ValueError(f"prep_queue.add: action {action!r} with agreed={agreed!r}")
     blocked_by = (*PREP_TASK_KINDS, *FOLDER_TASK_KINDS) if action == "redo" else PREP_TASK_KINDS
     cur = db.execute(
-        "INSERT INTO prep_queue (job_id, action) "
-        "SELECT id, ? FROM jobs WHERE id = ? AND stage = ? AND archived_at IS NULL "
+        "INSERT INTO prep_queue (job_id, action, agreed) "
+        "SELECT id, ?, ? FROM jobs WHERE id = ? AND stage = ? AND archived_at IS NULL "
         f"AND NOT {running_task_sql('jobs.id', blocked_by)} "
         "ON CONFLICT(job_id) DO NOTHING",  # not OR IGNORE: that would also hide an unknown action
-        (action, job_id, stage),
+        (action, agreed, job_id, stage),
     )
     db.commit()
     return cur.rowcount == 1

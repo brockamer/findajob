@@ -278,7 +278,7 @@ The buttons depend on where the job is.
 | **New** | **Research it**, **Later**, **Pass ▾**; **I sent it** too for a speculative job; **Looks fine — keep it** when the job scored below the default cutoff |
 | **Check this one** | **Looks fine — keep it**, **Research it**, **Later**, **Pass ▾** |
 | **Briefing ready** | **Write my application** (Phase B: resume, cover letter, critique, outreach), **I applied**, **Redo the research…** (asks first), **Later**, **Pass ▾** |
-| **Drafts ready** | **I applied**, **Redo my drafts…** (asks first), **Later**, **Pass ▾** |
+| **Drafts ready** | **I applied**, **Redo my drafts…** (asks first; when there are no drafts, **Redo the research…** replaces it), **Later**, **Pass ▾** |
 | **Later** | **Bring back**, **Bring back and research**, **Pass ▾** |
 | **Applied** | **Interview scheduled**, **Got an offer**, **They passed**, **I withdrew**, **I withdrew — keep as a backup** |
 | **Interviewing** | **Got an offer**, **They passed**, **I withdrew**, **I withdrew — keep as a backup**, **Undo interview** |
@@ -369,9 +369,9 @@ findajob works on three jobs at a time. Ask for another and it waits in line, la
 
 If your monthly budget or your AI credit runs out, the jobs in line are labelled **Waiting** and do not start by themselves. (Without credit, a job that needs only free models may still start.) When there is budget or credit again, start them with the button on the job's page or above the Researching list.
 
-**Redo my drafts** in the queue keeps your current drafts until it starts. If you edit and save one of them meanwhile, findajob takes the job out of the queue so your changes are kept. Making a podcast episode for the job does the same, and a redo never starts while an episode is being made. **Redo the research** in the queue keeps your current research until the new research is ready.
+**Redo my drafts** in the queue keeps your current drafts until it starts. If you edit and save one of them meanwhile, findajob takes the job out of the queue so your changes are kept. Making a podcast episode for the job does the same, and a redo never starts while an episode is being made. **Redo the research** in the queue keeps your current research until the new research is ready. If there are drafts by the time it starts, findajob takes the job out of the queue instead and deletes nothing.
 
-If a waiting job can't start because its saved job description is unusable or something went wrong, findajob takes it out of the queue and sends a phone notice. It does the same with a redo when it can't open the job's folder, or when a job without drafts now has interview files. This happens before the job starts, so nothing you made is deleted. A **Redo my drafts** that fails while it is starting is different: your old drafts may already be gone, and you get the usual "Prep failed" notice.
+If a waiting job can't start because its saved job description is unusable or something went wrong, findajob takes it out of the queue and sends a phone notice. It does the same with a redo when it can't open the job's folder, when a job without drafts now has interview files, or when drafts have appeared on a job queued for **Redo the research**. This happens before the job starts, so nothing you made is deleted. A **Redo my drafts** that fails while it is starting is different: your old drafts may already be gone, and you get the usual "Prep failed" notice.
 
 **Output:** a folder under `companies/{Company}_{AbbrevTitle}_{YYYY-MM-DD}_{HHMMSS}/` containing the files below. `{Prefix}` is the name prefix onboarding set from your name, and `{stamp}` is `YYYYMMDD-HHMMSS`:
 

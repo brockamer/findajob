@@ -80,6 +80,7 @@ from findajob.web.routes.materials import (
     _latest_applied_date,
     _marked_content_warnings,
     _resolve_folder_with_speculative_fallback,
+    agreed_redo,
     get_db,
     podcast_note,
 )
@@ -506,6 +507,7 @@ def job_page(
         accepted=accepted,
         redo_research=actions.research_redo_offered(row),
         redo_drafts=redo_scope != "interview_files",
+        redo_scope_research=redo_scope == "research",
     )
     posting_note = job_actions.posting_note(
         stage=stage,
@@ -523,14 +525,16 @@ def job_page(
         posting_note = ""
     if queue_entry is not None:
         held = queue_entry.hold_reason is not None
+        # A Redo queued as research only is refused when there are drafts by now, so it deletes nothing (#1584).
+        deletes = redo_scope == "all" and queue_entry.agreed in (None, "all")
         panel = job_actions.queued_panel(
             panel,
             queue_words.waiting_rows(queue)[row["id"]],
             queue_entry.action,
             # A full Redo deletes the prep folder only, never an outreach job's own briefing folder. The
             # documents alone do not say which Redo it is: a folder that cannot be read shows none.
-            has_drafts=redo_scope == "all" and prep_folder is not None and job_documents.has_kind(docs, "drafts"),
-            has_research=redo_scope == "all" and prep_folder is not None and has_briefing,
+            has_drafts=deletes and prep_folder is not None and job_documents.has_kind(docs, "drafts"),
+            has_research=deletes and prep_folder is not None and has_briefing,
             research_only=redo_scope == "research" and research_state(row["prep_folder_path"], root) == "ready",
             limit_line="" if held else _daily_limit_line(queue_entry.action),
             # It can make a web request, so only for a held job. This connection has no open transaction.
@@ -927,8 +931,12 @@ def redo_drafts(
     fingerprint: str,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
     origin: Origin | None = Depends(_origin),  # noqa: B008
+    agreed: str = Form(""),
 ) -> RedirectResponse:
-    result = actions.request_regenerate(db, fingerprint, source_event="job_page_regen_dispatched")
+    """Redo my drafts. With ``agreed=research``, the research of a job that has neither drafts nor research (#1584)."""
+    result = actions.request_regenerate(
+        db, fingerprint, agreed=agreed_redo(agreed), source_event="job_page_regen_dispatched"
+    )
     _wake_if_queued(result)
     return _back(fingerprint, error=_error_code(result, "free_prep"), origin=origin)
 

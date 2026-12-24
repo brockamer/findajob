@@ -101,8 +101,9 @@ def can_save(stored: str | None, companies_root: str | os.PathLike[str], *, comp
 
     ``stored`` is ``jobs.prep_folder_path`` of a job whose research is ``"missing"``. A file without a
     name is written, so nothing is left behind, and the names the save would use must not be too long:
-    letters outside the Latin alphabet take several bytes each. Nor may they hold a slash, which the
-    user's own name can bring in. Never raises for a file or a path.
+    letters outside the Latin alphabet take several bytes each. Nor may they hold a slash. None should:
+    ``prep_naming`` takes it out of the job's names and ``findajob.profile`` out of the user's. It is checked
+    all the same, because the save comes after the research is paid for. Never raises for a file or a path.
     """
     root = os.fspath(companies_root)
     try:

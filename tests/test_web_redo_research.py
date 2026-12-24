@@ -7,6 +7,7 @@ the gate. ``subprocess.Popen`` is faked everywhere.
 from __future__ import annotations
 
 import html as html_lib
+import json
 import os
 import re
 import sqlite3
@@ -15,8 +16,11 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from findajob import actions, config_loader, prep_queue_worker
+from findajob.llm import free_mode
+from findajob.notifications import ntfy
 from findajob.web import decide, job_actions
 from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
 from findajob.web.return_to import DECIDE_PATH
@@ -451,6 +455,15 @@ def test_the_queue_sentence_is_true_for_each_kind_of_redo(
     assert [s for s in (UNTIL_READY, KEEPS_DRAFTS, KEEPS_RESEARCH) if s in text] == ([sentence] if sentence else [])
 
 
+def test_the_queue_sentence_does_not_say_that_a_research_redo_deletes_drafts(client: TestClient, base: Path) -> None:
+    """Queued as research only, and there are drafts now: its start will be refused."""
+    _job(base, "materials_drafted", DRAFTS)
+    _sql(base, "INSERT INTO prep_queue (job_id, action, agreed) VALUES ('id-fp', 'redo', 'research')")
+    text = visible_text(_block(_page(client)))
+    assert "Take out of the queue" in text
+    assert not [s for s in (UNTIL_READY, KEEPS_DRAFTS, KEEPS_RESEARCH) if s in text]
+
+
 def test_the_queue_sentence_promises_nothing_about_a_closed_folder(
     client: TestClient, base: Path, closed_folder: Path
 ) -> None:
@@ -571,3 +584,152 @@ def test_the_older_pages_say_what_will_happen(
     board = html_lib.unescape(r.text)
     expected = BOARD_DELETES if says == "deletes" else says
     assert [t for t in (SHEET_TEXT, BOARD_DELETES) if t in board] == [expected]
+
+
+# ── a confirm that said "research only" never deletes drafts ───────────────────
+
+LANDED = {"Pat Doe Resume - Lakeside.md": b"My own draft \xff\x00", "Pat Doe Cover - Lakeside.docx": b"PK\x03\x04"}
+
+
+def _bytes(folder: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in folder.iterdir()}
+
+
+def _confirm(client: TestClient, page: str) -> tuple[str, dict[str, str]]:
+    """Open the confirm of ``page``. Returns the address its button posts to and what it sends along."""
+    if page == "board":
+        r = client.get("/board/jobs/fp/regenerate/confirm", headers={"HX-Request": "true"})
+        assert r.status_code == 200
+        values = re.search(r"hx-vals='([^']*)'", r.text)
+        return "/board/jobs/fp/regenerate", json.loads(values[1]) if values else {}
+    url = "/materials/fp" if page == "materials" else "/jobs/fp/"
+    route = "/materials/fp/regenerate" if page == "materials" else "/jobs/fp/redo-drafts"
+    form = re.search(rf'<form[^>]*action="{route}[^"]*".*?</form>', client.get(url).text, re.DOTALL)
+    assert form is not None
+    return route, dict(re.findall(r'<input type="hidden" name="([^"]*)" value="([^"]*)">', form[0]))
+
+
+def _post(client: TestClient, route: str, values: dict[str, str]) -> Response:
+    return client.post(route, data=values, headers={"HX-Request": "true"} if route.startswith("/board") else {})
+
+
+@pytest.mark.classic_pages
+@pytest.mark.parametrize("page", ["board", "materials"])
+@pytest.mark.parametrize(
+    ("files", "synthetic", "sent"), [(BRIEFING, 0, {"agreed": "research"}), (DRAFTS, 0, {}), (BRIEFING, 1, {})]
+)
+def test_the_older_confirms_send_what_they_said(
+    client: TestClient, base: Path, page: str, files: dict[str, str], synthetic: int, sent: dict[str, str]
+) -> None:
+    _job(base, "materials_drafted", files, synthetic=synthetic)
+    assert _confirm(client, page)[1] == sent
+
+
+@pytest.mark.classic_pages
+@pytest.mark.parametrize("page", ["board", "materials"])
+def test_an_old_confirm_deletes_no_drafts_and_says_why(
+    client: TestClient, base: Path, popen_calls: list[list[str]], page: str
+) -> None:
+    """Drafts land between the confirm and the click."""
+    folder = _job(base, "materials_drafted")
+    route, values = _confirm(client, page)
+    for name, data in LANDED.items():
+        (folder / name).write_bytes(data)
+    files = _bytes(folder)
+    rows = [_sql(base, f"SELECT * FROM {t}") for t in ("jobs", "audit_log", "background_tasks", "prep_queue")]
+
+    r = _post(client, route, values)
+
+    if page == "board":
+        assert (r.status_code, r.json()["detail"]) == (409, BOARD_STALE)
+        assert r.headers[TOAST_DETAIL_HEADER] == "1"
+    else:
+        assert r.status_code == 303
+        landed_on = client.get(r.headers["location"])
+        assert landed_on.status_code == 200 and STALE in visible_text(html_lib.unescape(landed_on.text))
+    assert _bytes(folder) == files and set(LANDED) < set(files)
+    assert rows == [_sql(base, f"SELECT * FROM {t}") for t in ("jobs", "audit_log", "background_tasks", "prep_queue")]
+    assert popen_calls == []
+
+
+@pytest.mark.classic_pages
+@pytest.mark.parametrize("page", ["board", "materials"])
+def test_a_confirm_that_waited_in_the_queue_deletes_no_drafts(
+    client: TestClient, base: Path, popen_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch, page: str
+) -> None:
+    notices: list[tuple[str, str]] = []
+    monkeypatch.setattr(ntfy, "send", lambda title, body, *_a, **_kw: notices.append((title, body)))
+    monkeypatch.setattr(free_mode, "credit_used_up", lambda _kinds: False)
+    folder = _job(base, "materials_drafted")
+    for i in range(actions.MAX_CONCURRENT_PREPS):
+        seed_job(base, fingerprint=f"busy{i}", stage="prep_in_progress")
+    _post(client, *_confirm(client, page))
+    assert _sql(base, "SELECT job_id, action, agreed FROM prep_queue") == [("id-fp", "redo", "research")]
+    for name, data in LANDED.items():
+        (folder / name).write_bytes(data)
+    files = _bytes(folder)
+    _sql(base, "UPDATE jobs SET stage='briefing_ready' WHERE stage='prep_in_progress'")
+
+    for _ in range(2):
+        prep_queue_worker.run_once(base / "pipeline.db", base)
+
+    assert _bytes(folder) == files and popen_calls == []
+    assert _sql(base, "SELECT stage, prep_folder_path FROM jobs WHERE id='id-fp'") == [
+        ("materials_drafted", str(folder))
+    ]
+    assert _sql(base, "SELECT * FROM prep_queue") == []
+    assert notices == [
+        (
+            "Prep failed: Lakeside Supply — Operations Coordinator",
+            "Operations Coordinator at Lakeside Supply couldn't start, so findajob took it out of the queue. "
+            "Nothing you made was deleted. Open the job to try again.",
+        )
+    ]
+
+
+@pytest.mark.parametrize("values", [{}, {"agreed": "all"}])
+@pytest.mark.parametrize("route", ["/board/jobs/fp/regenerate", "/materials/fp/regenerate", "/jobs/fp/redo-drafts"])
+def test_a_click_that_was_told_deleted_is_a_full_redo(
+    client: TestClient, base: Path, popen_calls: list[list[str]], route: str, values: dict[str, str]
+) -> None:
+    folder = _job(base, "materials_drafted", DRAFTS)
+    _post(client, route, values)
+    assert not folder.exists()
+    assert len(popen_calls) == 1 and "--phase=a" not in popen_calls[0]
+
+
+@pytest.mark.parametrize("route", ["/board/jobs/fp/regenerate", "/materials/fp/regenerate", "/jobs/fp/redo-drafts"])
+def test_an_unknown_agreed_value_deletes_nothing(
+    client: TestClient, base: Path, popen_calls: list[list[str]], route: str
+) -> None:
+    folder = _job(base, "materials_drafted", DRAFTS)
+    files = _bytes(folder)
+    _post(client, route, {"agreed": "something"})
+    assert _bytes(folder) == files and popen_calls == []
+
+
+@pytest.mark.parametrize("files", [{"JD - Lakeside.txt": "The posting."}, {}, {"Pat Doe Briefing - Lakeside.md": ""}])
+@pytest.mark.parametrize("drafts_land", [False, True])
+def test_drafts_ready_with_an_empty_folder_offers_the_research(
+    client: TestClient, base: Path, popen_calls: list[list[str]], files: dict[str, str], drafts_land: bool
+) -> None:
+    """Neither drafts nor research: the sheet must not speak of drafts, and its click must not delete any."""
+    folder = _job(base, "materials_drafted", files)
+    html = _page(client)
+    assert LABEL in _block(html) and DRAFTS_LABEL not in _block(html)
+    assert SHEET_TEXT in html and job_actions.CONFIRM_REDO not in html
+    route, values = _confirm(client, "job")
+    assert values == {"agreed": "research"}
+    if drafts_land:
+        for name, data in LANDED.items():
+            (folder / name).write_bytes(data)
+    before = _bytes(folder)
+
+    r = client.post(route, data=values)
+
+    assert _bytes(folder) == before
+    if drafts_land:
+        assert r.headers["location"] == "/jobs/fp/?action_error=stale#actions" and popen_calls == []
+    else:
+        assert r.headers["location"] == "/jobs/fp/#actions"
+        assert len(popen_calls) == 1 and "--phase=a" in popen_calls[0]

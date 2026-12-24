@@ -1710,11 +1710,19 @@
           "notnull": 0,
           "pk": 0,
           "type": "TEXT"
+        },
+        {
+          "cid": 5,
+          "dflt_value": null,
+          "name": "agreed",
+          "notnull": 0,
+          "pk": 0,
+          "type": "TEXT"
         }
       ],
       "foreign_keys": [],
       "name": "prep_queue",
-      "sql": "CREATE TABLE prep_queue(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id TEXT NOT NULL UNIQUE,action TEXT NOT NULL CHECK(action IN('research','write','redo','bring_back')),queued_at TEXT NOT NULL DEFAULT(datetime('now')),hold_reason TEXT CHECK(hold_reason IN('budget','credit')))",
+      "sql": "CREATE TABLE prep_queue(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id TEXT NOT NULL UNIQUE,action TEXT NOT NULL CHECK(action IN('research','write','redo','bring_back')),queued_at TEXT NOT NULL DEFAULT(datetime('now')),hold_reason TEXT CHECK(hold_reason IN('budget','credit')),agreed TEXT CHECK(agreed IN('research','all')))",
       "tbl_name": "prep_queue",
       "type": "table"
     },

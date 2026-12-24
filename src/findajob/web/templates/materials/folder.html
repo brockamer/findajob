@@ -222,6 +222,7 @@
     </button>
     {% else %}
     <form method="POST" action="/materials/{{ fingerprint }}/regenerate" class="flex items-center gap-2">
+      {% if redo_research_confirm %}<input type="hidden" name="agreed" value="research">{% endif %}
       <button type="submit"
               class="inline-flex items-center px-3 py-1.5 rounded text-sm font-medium bg-amber-700 hover:bg-amber-800 text-white">
         Yes — replace and regenerate
