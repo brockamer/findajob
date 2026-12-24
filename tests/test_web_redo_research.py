@@ -450,9 +450,38 @@ def test_the_queue_sentence_is_true_for_each_kind_of_redo(
 ) -> None:
     monkeypatch.setattr(actions, "waiting_block", lambda _db: None)
     _job(base, stage, files, synthetic=synthetic)
-    _sql(base, "INSERT INTO prep_queue (job_id, action, hold_reason) VALUES ('id-fp', 'redo', ?)", hold)
+    agreed = "research" if sentence == UNTIL_READY else "all"
+    insert = "INSERT INTO prep_queue (job_id, action, agreed, hold_reason) VALUES ('id-fp', 'redo', ?, ?)"
+    _sql(base, insert, agreed, hold)
     text = visible_text(_block(_page(client)))
     assert [s for s in (UNTIL_READY, KEEPS_DRAFTS, KEEPS_RESEARCH) if s in text] == ([sentence] if sentence else [])
+
+
+def _queue_sentences(client: TestClient) -> list[str]:
+    text = visible_text(_block(_page(client)))
+    assert "Take out of the queue" in text
+    return [s for s in (UNTIL_READY, KEEPS_DRAFTS, KEEPS_RESEARCH) if s in text]
+
+
+def test_a_full_redo_whose_drafts_were_removed_does_not_promise_the_research(client: TestClient, base: Path) -> None:
+    """Put back, the drafts are deleted at the start, and the folder with them."""
+    folder = _job(base, "materials_drafted", DRAFTS)
+    _sql(base, "INSERT INTO prep_queue (job_id, action, agreed) VALUES ('id-fp', 'redo', 'all')")
+    assert _queue_sentences(client) == [KEEPS_DRAFTS]
+    draft = folder / "Pat Doe Resume - Lakeside.md"
+    draft.unlink()
+    assert _queue_sentences(client) == []
+    draft.write_text("Resume.")
+    assert _queue_sentences(client) == [KEEPS_DRAFTS]
+
+
+def test_a_redo_queued_before_the_update_does_not_promise_the_research(client: TestClient, base: Path) -> None:
+    """Such a row holds no agreement, and does a full Redo if draft files appear."""
+    folder = _job(base, "materials_drafted")
+    _sql(base, "INSERT INTO prep_queue (job_id, action) VALUES ('id-fp', 'redo')")
+    assert _queue_sentences(client) == []
+    (folder / "Pat Doe Resume - Lakeside.md").write_text("Resume.")
+    assert _queue_sentences(client) == [KEEPS_DRAFTS]
 
 
 def test_the_queue_sentence_does_not_say_that_a_research_redo_deletes_drafts(client: TestClient, base: Path) -> None:

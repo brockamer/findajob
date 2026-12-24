@@ -535,7 +535,10 @@ def job_page(
             # documents alone do not say which Redo it is: a folder that cannot be read shows none.
             has_drafts=deletes and prep_folder is not None and job_documents.has_kind(docs, "drafts"),
             has_research=deletes and prep_folder is not None and has_briefing,
-            research_only=redo_scope == "research" and research_state(row["prep_folder_path"], root) == "ready",
+            # Only for a row that can never delete: any other still does a full Redo if draft files appear.
+            research_only=queue_entry.agreed == "research"
+            and redo_scope == "research"
+            and research_state(row["prep_folder_path"], root) == "ready",
             limit_line="" if held else _daily_limit_line(queue_entry.action),
             # It can make a web request, so only for a held job. This connection has no open transaction.
             block=actions.waiting_block(db) if held else None,
