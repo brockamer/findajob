@@ -120,7 +120,7 @@ ENV PATH="/app/.venv/bin:$PATH"
 COPY src/ /app/src/
 
 # Compile what `uv sync` does not: the standard library, which the base image
-# ships without bytecode, and the editable findajob source. The app runs as a
+# ships mostly without bytecode, and the editable findajob source. The app runs as a
 # non-root user that cannot write to these directories, so without this step
 # every Python start compiles its modules again (#1593).
 RUN python3 -m compileall -q /usr/local/lib/python3.12 /app/src
