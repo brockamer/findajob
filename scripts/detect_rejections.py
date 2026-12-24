@@ -82,12 +82,13 @@ def main(since_days: int | None = None) -> int:
     historical message resurfaced (#804). The flag is bounded by
     ``_MAX_BACKLOG_WINDOW_DAYS`` to keep IMAP search cost predictable.
 
-    One-shot mode does NOT mutate ``rejection_backlog_scan_complete`` — that
-    sentinel governs the first-run automatic backlog scan, which is a
-    separate cycle the operator has presumably already crossed. The
-    ``rejection_last_uid`` checkpoint is governed by the existing
-    ``new_uid > current`` guard, so historical UIDs won't roll the
-    checkpoint backward.
+    One-shot mode changes no saved state: moving the position to an email it
+    matched could jump over ones the scheduled run has not read yet. That run
+    may read the same email again; ``gmail_message_id`` stops a repeat.
+
+    The scan is the bounded first-run one while no position is saved (0), also
+    when an earlier first scan was marked done, because reading on from 0
+    searches the whole mailbox (#1444).
     """
     with cron_event_span("detect-rejections"):
         config = load_config()
@@ -96,8 +97,10 @@ def main(since_days: int | None = None) -> int:
             return 0
 
         state = load_state()
-        is_backlog_run = not state.rejection_backlog_scan_complete
         is_oneshot_rescan = since_days is not None
+        is_backlog_run = not is_oneshot_rescan and (
+            not state.rejection_backlog_scan_complete or state.rejection_last_uid == 0
+        )
 
         if since_days is not None:
             window = min(since_days, _MAX_BACKLOG_WINDOW_DAYS)
@@ -107,7 +110,7 @@ def main(since_days: int | None = None) -> int:
             window = state.rejection_backlog_window_days or _DEFAULT_BACKLOG_WINDOW_DAYS
             window = min(window, _MAX_BACKLOG_WINDOW_DAYS)
             log_event("rejection_backlog_scan_started", days=window)
-            outcome = fetch_new_messages_for_rejection_scan(config, state, since_days=window)
+            outcome = fetch_new_messages_for_rejection_scan(config, state, since_days=window, first_scan=True)
         else:
             window = None
             outcome = fetch_new_messages_for_rejection_scan(config, state)
@@ -161,22 +164,18 @@ def main(since_days: int | None = None) -> int:
         finally:
             conn.close()
 
-        state_changed = False
-        if outcome.uid_reset and outcome.new_uid is not None:
-            # The mailbox's UIDs were renumbered (#1435): the new position may be lower.
-            state = dataclasses.replace(state, rejection_last_uid=outcome.new_uid)
-            state_changed = True
-        elif outcome.new_uid is not None and outcome.new_uid > state.rejection_last_uid:
-            state = dataclasses.replace(state, rejection_last_uid=outcome.new_uid)
-            state_changed = True
-        if outcome.new_uidvalidity is not None and outcome.new_uidvalidity != state.rejection_last_uidvalidity:
-            state = dataclasses.replace(state, rejection_last_uidvalidity=outcome.new_uidvalidity)
-            state_changed = True
-        if is_backlog_run and not state.rejection_backlog_scan_complete:
-            state = dataclasses.replace(state, rejection_backlog_scan_complete=True)
-            state_changed = True
-        if state_changed:
-            save_state(state)
+        # A manual rescan sets no position, and an unfinished first scan is done again on the next run.
+        if not is_oneshot_rescan and (outcome.finished or not is_backlog_run):
+            before = state
+            if outcome.new_uid is not None and (outcome.uid_reset or outcome.new_uid > state.rejection_last_uid):
+                # After a renumbering (#1435) the new position may be lower.
+                state = dataclasses.replace(state, rejection_last_uid=outcome.new_uid)
+            if outcome.new_uidvalidity is not None:
+                state = dataclasses.replace(state, rejection_last_uidvalidity=outcome.new_uidvalidity)
+            if is_backlog_run:
+                state = dataclasses.replace(state, rejection_backlog_scan_complete=True)
+            if state != before:
+                save_state(state)
 
         if suggestions_created > 0:
             if is_oneshot_rescan:

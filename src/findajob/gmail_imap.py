@@ -304,6 +304,8 @@ class FetchOutcome:
     # True when the rejection reader started over because the mailbox's UIDVALIDITY
     # changed (#1435): new_uid is then a fresh position and may be lower than the old.
     uid_reset: bool = False
+    # False when the server refused one of the rejection reader's searches.
+    finished: bool = True
 
 
 def _mailbox_end_uid(client: imaplib.IMAP4_SSL) -> int | None:
@@ -505,6 +507,8 @@ def fetch_new_messages_for_rejection_scan(
     config: GmailConfig,
     state: GmailState,
     since_days: int | None = None,
+    *,
+    first_scan: bool = False,
 ) -> FetchOutcome:
     """Fetch new messages for rejection classification via two passes.
 
@@ -520,8 +524,12 @@ def fetch_new_messages_for_rejection_scan(
     MOVE/CREATE/DELETE). Maintains a separate UID checkpoint at
     ``state.rejection_last_uid``.
 
-    Pass ``since_days`` for the one-shot first-run backlog scan; logs
-    ``rejection_scan_since_override``.
+    Pass ``since_days`` for a scan of the last N days; logs ``rejection_scan_since_override``.
+    ``first_scan`` marks the one that sets the position: it is then the end the mailbox had
+    before the first search, whatever matched, so the next run neither searches the whole
+    mailbox nor skips an email that arrived meanwhile (#1444). When the server refused a
+    search, ``finished`` is False and there is no new position. One email the server does not
+    give is logged and skipped.
     """
     client: imaplib.IMAP4_SSL | None = None
     try:
@@ -548,6 +556,7 @@ def fetch_new_messages_for_rejection_scan(
             if override_since_date is None:
                 override_since_date = (datetime.now(UTC) - timedelta(days=_COLDSTART_WINDOW_DAYS)).strftime("%d-%b-%Y")
 
+        finished = True
         all_messages: list[tuple[str, bytes]] = []
         seen_uids: set[int] = set()
         max_uid = 0 if uid_reset else state.rejection_last_uid
@@ -559,6 +568,7 @@ def fetch_new_messages_for_rejection_scan(
                 criteria = f'(UID {state.rejection_last_uid + 1}:* FROM "{sender}")'
             typ, search_resp = client.uid("SEARCH", criteria)
             if typ != "OK":
+                finished = False
                 continue
             uids = _parse_search_uids(search_resp)
             for uid in uids:
@@ -567,6 +577,8 @@ def fetch_new_messages_for_rejection_scan(
                 seen_uids.add(uid)
                 fetch_typ, fetch_resp = client.uid("FETCH", str(uid), "(BODY.PEEK[])")
                 if fetch_typ != "OK":
+                    # Skipped, not retried: an email Gmail always refuses would repeat a first scan forever.
+                    log_event("rejection_email_unreadable", uid=uid)
                     continue
                 for entry in fetch_resp:
                     if isinstance(entry, tuple) and len(entry) >= 2:
@@ -587,6 +599,7 @@ def fetch_new_messages_for_rejection_scan(
                 criteria = f'(UID {state.rejection_last_uid + 1}:* BODY "{marker}")'
             typ, search_resp = client.uid("SEARCH", criteria)
             if typ != "OK":
+                finished = False
                 continue
             uids = _parse_search_uids(search_resp)
             for uid in uids:
@@ -595,6 +608,8 @@ def fetch_new_messages_for_rejection_scan(
                 seen_uids.add(uid)
                 fetch_typ, fetch_resp = client.uid("FETCH", str(uid), "(BODY.PEEK[])")
                 if fetch_typ != "OK":
+                    # Skipped, not retried: an email Gmail always refuses would repeat a first scan forever.
+                    log_event("rejection_email_unreadable", uid=uid)
                     continue
                 for entry in fetch_resp:
                     if isinstance(entry, tuple) and len(entry) >= 2:
@@ -609,14 +624,17 @@ def fetch_new_messages_for_rejection_scan(
             # highest match: a 0 (nothing matched) would make the next run search
             # the mailbox's whole history with UID 1:*.
             max_uid = max(max_uid, mailbox_end_uid)
+        if first_scan and mailbox_end_uid is not None:
+            max_uid = mailbox_end_uid
 
         log_event("rejection_scan_completed", count=len(all_messages), max_uid=max_uid)
         return FetchOutcome(
             result=TestResult.SUCCESS,
             messages=all_messages,
-            new_uid=max_uid,
+            new_uid=max_uid if finished or not first_scan else None,
             new_uidvalidity=current_uidvalidity,
             uid_reset=uid_reset,
+            finished=finished,
         )
     except BaseException as exc:  # noqa: BLE001
         return FetchOutcome(result=_classify_error(exc))
