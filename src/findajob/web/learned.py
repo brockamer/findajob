@@ -374,6 +374,7 @@ def rules_card(
     wordless = any(key not in flagged and rule_phrase(key[1]) is None for key in others)
     checked = latest_checks(db) if wordless else {}
     setup: list[SetupRuleInUse] = []
+    titles: Sequence[str]
     for key in others:
         f = flagged.get(key)
         if f:
