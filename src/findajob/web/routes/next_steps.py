@@ -32,12 +32,12 @@ from __future__ import annotations
 import re
 import sqlite3
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import openrouter_credits, search_pause
+from findajob import actions, openrouter_credits, prep_queue, search_pause
 from findajob.config_loader import load_spend_ceiling
 from findajob.db import read_snapshot
 from findajob.timeutil import local_zoneinfo
@@ -60,6 +60,10 @@ def _now() -> datetime:
     return datetime.now(local_zoneinfo()).replace(tzinfo=None)
 
 
+def _any_held(db: sqlite3.Connection) -> bool:
+    return any(entry.hold_reason for entry in prep_queue.rows(db))
+
+
 def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Connection) -> next_steps.Home:
     """Everything the page shows, with each input read once.
 
@@ -71,7 +75,11 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
     The budget file and the credit lookup are read before the snapshot, once each, and handed to
     ``build``. Every database read of the page, the kept-briefing set and ``build``'s own, runs inside one
     ``read_snapshot``, so the counts, the cards and the poll flag agree even when a prep task finishes
-    mid-request. The snapshot covers the database only. Three other reads run inside the block and it
+    mid-request.
+
+    ``actions.waiting_block`` (#1523) is one more slow read before the snapshot, asked only when a job is
+    held. A job held between that look and the snapshot has the page built a second time, with the answer.
+    The snapshot covers the database only. Three other reads run inside the block and it
     does not cover them: the filesystem reads (briefing files, interview folders), and the two search
     facts read only for the empty state, whether a search is running (the events log) and when the
     next search runs (the schedule).
@@ -98,30 +106,40 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
     paused = search_pause.is_paused(base_root)  # a file read, before the snapshot
     # Configured and sendable: a token that cannot go in a header would only make the button fail.
     can_update = watchtower.watchtower_token_usable()
-    with read_snapshot(db):
-        return next_steps.build(
-            db,
-            kept=new_matches.kept_briefing_fingerprints(db),
-            today=now.date(),
-            tz=None,
-            now=now,
-            companies_root=request.app.state.companies_root,
-            update=update,
-            timezone=timezone,
-            budget=budget,
-            sources=sources,
-            when=lambda: decide.next_search_words(now),
-            search_enabled=search_enabled,
-            searching=lambda: is_currently_running("triage", base_root),
-            ceiling=ceiling,
-            credit=credit,
-            reasons=reasons,
-            email_targets=lambda: legal_reattribute_targets(db),
-            can_update=can_update,
-            sources_empty=sources_empty,
-            title_rules=title_rules,
-            paused=paused,
-        )
+    checked = _any_held(db)
+    block = actions.waiting_block(db) if checked else None
+
+    def page(block: Literal["budget", "credit"] | None) -> next_steps.Home:
+        with read_snapshot(db):
+            return next_steps.build(
+                db,
+                kept=new_matches.kept_briefing_fingerprints(db),
+                today=now.date(),
+                tz=None,
+                now=now,
+                companies_root=request.app.state.companies_root,
+                update=update,
+                timezone=timezone,
+                budget=budget,
+                sources=sources,
+                when=lambda: decide.next_search_words(now),
+                search_enabled=search_enabled,
+                searching=lambda: is_currently_running("triage", base_root),
+                ceiling=ceiling,
+                credit=credit,
+                reasons=reasons,
+                email_targets=lambda: legal_reattribute_targets(db),
+                can_update=can_update,
+                sources_empty=sources_empty,
+                title_rules=title_rules,
+                paused=paused,
+                block=block,
+            )
+
+    home = page(block)
+    if home.held and not checked:
+        home = page(actions.waiting_block(db))
+    return home
 
 
 def _context(home: next_steps.Home) -> dict[str, Any]:

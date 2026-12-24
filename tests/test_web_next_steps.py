@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import config_loader, openrouter_credits
+from findajob import actions, config_loader, openrouter_credits
 from findajob.fetchers.adapters import registry
 from findajob.openrouter_credits import CreditInfo, CreditLookup
 from findajob.web import decide, new_matches, next_steps, setup_reminders, update_check
@@ -1171,3 +1171,76 @@ def test_pausing_changes_the_poll_digest(base: Path, client: TestClient, monkeyp
         after.also,
     )
     assert before.digest == next_steps.digest(before) != after.digest == next_steps.digest(after)
+
+
+# ── Waiting preps (#1523) ─────────────────────────────────────────────────────
+
+
+def _queue(base: Path, fingerprint: str, hold: str | None = None) -> None:
+    job_id = seed_job(base, fingerprint=fingerprint, url=f"https://example.org/{fingerprint}")
+    _sql(base, "INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, 'research', ?)", job_id, hold)
+
+
+class _Block:
+    """What ``waiting_block`` answers, and whether each call was made outside a transaction."""
+
+    def __init__(self) -> None:
+        self.answer: str | None = None
+        self.outside: list[bool] = []
+
+    def __call__(self, db: sqlite3.Connection) -> str | None:
+        self.outside.append(not db.in_transaction)
+        return self.answer
+
+
+@pytest.fixture()
+def block(monkeypatch: pytest.MonkeyPatch) -> _Block:
+    fake = _Block()
+    monkeypatch.setattr(actions, "waiting_block", fake)
+    return fake
+
+
+def test_waiting_block_is_not_asked_with_no_job_held(base: Path, client: TestClient, block: _Block) -> None:
+    _queue(base, "q")
+    assert "1 job queued" in _text(client)
+    assert block.outside == []
+
+
+def test_waiting_block_is_asked_once_outside_the_snapshot_with_a_job_held(
+    base: Path, client: TestClient, block: _Block
+) -> None:
+    _queue(base, "h0", hold="budget")
+    _queue(base, "h1", hold="credit")
+    block.answer = "credit"
+    assert "2 jobs are waiting because your OpenRouter credit is used up" in _text(client)
+    assert block.outside == [True]
+
+
+def test_a_job_held_after_the_first_look_still_gets_the_block(
+    base: Path, client: TestClient, block: _Block, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 402 can hold the line between the route's look and its snapshot."""
+    _queue(base, "h", hold="credit")
+    monkeypatch.setattr(next_route, "_any_held", lambda db: False)
+    block.answer = "credit"
+    assert "1 job is waiting because your OpenRouter credit is used up" in _text(client)
+    assert block.outside == [True]
+
+
+def test_the_queue_card_links_to_the_researching_list(base: Path, client: TestClient, block: _Block) -> None:
+    _queue(base, "q")
+    links = [(a.get("href"), text.strip()) for a, text in _anchors(_page(client))]
+    assert ("/jobs/?view=researching", "See them") in links
+
+
+def test_the_page_polls_for_a_row_in_line_and_stops_when_it_is_held(
+    base: Path, client: TestClient, block: _Block
+) -> None:
+    _queue(base, "q")
+    url = _poll_url(client)
+    assert client.get(url, headers=HX).status_code == 204
+    _sql(base, "UPDATE prep_queue SET hold_reason='budget'")
+    held = client.get(url, headers=HX)
+    assert held.status_code == 200
+    assert "hx-get" not in _body_attrs(held.text)
+    assert "hx-get" not in _body_attrs(_page(client))

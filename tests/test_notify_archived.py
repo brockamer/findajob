@@ -164,3 +164,48 @@ def test_an_archived_null_score_review_row_still_counts_as_a_scorer_failure(
 ) -> None:
     _add(db_path, "arch-null", "manual_review", score=None, archived=True)
     assert "1 null-score jobs in manual_review" in _health_body(db_path, monkeypatch, tmp_path)
+
+
+def _queue(db_path: Path, job_id: str, hold: str | None = None) -> None:
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, 'research', ?)", (job_id, hold))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("hold", [None, "budget"], ids=["in-line", "held"])
+def test_the_apply_reminder_leaves_queued_jobs_out_of_the_waiting_counts(
+    db_path: Path, monkeypatch, hold: str | None
+) -> None:
+    """A waiting job (#1523) has no Research it or Pass to do, and its drafts may be about to be redone."""
+    for stage, score in (("scored", 8), ("materials_drafted", 8), ("manual_review", None)):
+        _add(db_path, f"live-{stage}", stage, score=score)
+        _add(db_path, f"queued-{stage}", stage, score=score)
+        _queue(db_path, f"queued-{stage}", hold)
+
+    body = _run(apply_reminder, "cmd_apply_reminder", monkeypatch, db_path)
+
+    assert "1 strong match waiting" in body
+    assert "1 application ready to send" in body
+    assert "1 job for you to check" in body
+
+
+def test_the_daily_stats_leave_queued_jobs_out_of_the_waiting_counts(db_path: Path, monkeypatch) -> None:
+    _add(db_path, "live-s", "scored")
+    _add(db_path, "queued-s", "scored", apply_flag=1)
+    _add(db_path, "live-d", "materials_drafted")
+    _add(db_path, "queued-d", "materials_drafted")
+    _add(db_path, "queued-r", "rejected")
+    for job_id in ("queued-s", "queued-d", "queued-r"):
+        _queue(db_path, job_id)
+
+    body = _run(daily_stats, "cmd_daily_stats", monkeypatch, db_path)
+
+    assert "1 strong match waiting for you" not in body  # one scored and one drafted are live
+    assert "2 strong matches waiting for you" in body
+    assert "0 jobs you've flagged but haven't started yet" in body
+    assert "1 application ready to send" in body
+    assert "1 job you've passed on" in body  # history
+    assert "5 jobs tracked in total" in body
