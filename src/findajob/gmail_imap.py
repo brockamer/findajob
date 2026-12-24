@@ -682,11 +682,12 @@ def fetch_new_messages_for_rejection_scan(
     ``state.rejection_last_uid``.
 
     Pass ``since_days`` for a scan of the last N days; logs ``rejection_scan_since_override``.
-    ``first_scan`` marks the one that sets the position: it is then the end the mailbox had
-    before the first search, whatever matched, so the next run neither searches the whole
-    mailbox nor skips an email that arrived meanwhile (#1444). It is 0, "not set yet", when
-    the server gave no mailbox end. When the server refused a search, ``finished`` is False
-    and there is no new position. An email the server does not give is logged and left out.
+    ``first_scan`` marks the one that sets the position. ``since_days`` without it is a manual
+    rescan: it reads everything it finds, a held stretch too, and nothing of it is saved.
+
+    A scheduled run reads only up to the end the mailbox had before the first search, and
+    :func:`apply_read` sets the position there when the server gave everything (#1444).
+    Otherwise the run is unfinished: the UIDs of a held stretch are not downloaded again.
     """
     client: imaplib.IMAP4_SSL | None = None
     try:
@@ -708,90 +709,56 @@ def fetch_new_messages_for_rejection_scan(
         # (#1435): start over from the last _COLDSTART_WINDOW_DAYS, as the job-alert
         # reader does. A stored 0 is "not recorded yet", so it is adopted, not a reset.
         uid_reset = state.rejection_last_uidvalidity not in (0, current_uidvalidity)
+        held = None if since_days is not None and not first_scan else _held(state, "rejection", current_uidvalidity)
         if uid_reset:
-            log_event("rejection_uidvalidity_reset", old=state.rejection_last_uidvalidity, new=current_uidvalidity)
+            if held is None:  # once, not on every run of a held stretch
+                log_event("rejection_uidvalidity_reset", old=state.rejection_last_uidvalidity, new=current_uidvalidity)
             if override_since_date is None:
                 override_since_date = (datetime.now(UTC) - timedelta(days=_COLDSTART_WINDOW_DAYS)).strftime("%d-%b-%Y")
 
-        finished = True
+        rescan = since_days is not None and not first_scan
+        fresh = not rescan and (first_scan or uid_reset)
+        stretch = _Stretch(
+            client,
+            read=held[1] if held else (),
+            after=None if override_since_date else state.rejection_last_uid,
+            end=None if rescan else mailbox_end_uid,
+        )
         all_messages: list[tuple[str, bytes]] = []
-        seen_uids: set[int] = set()
-        max_uid = 0 if uid_reset else state.rejection_last_uid
 
-        for sender in config.rejection_sender_allowlist:
-            if override_since_date:
-                criteria = f'(SINCE "{override_since_date}" FROM "{sender}")'
-            else:
-                criteria = f'(UID {state.rejection_last_uid + 1}:* FROM "{sender}")'
-            typ, search_resp = client.uid("SEARCH", criteria)
-            if typ != "OK":
-                finished = False
-                continue
-            uids = _parse_search_uids(search_resp)
-            for uid in uids:
-                if uid in seen_uids:
-                    continue
-                seen_uids.add(uid)
-                fetch_typ, fetch_resp = client.uid("FETCH", str(uid), "(BODY.PEEK[])")
-                if fetch_typ != "OK":
-                    # Does not count as unfinished: an email Gmail always refuses would repeat a first scan forever.
+        # Pass 1: one FROM search per sender. Pass 2: one BODY search per rejection marker
+        # phrase, for company-owned domains and unknown ATS. The stretch drops a UID an
+        # earlier search already gave, so nothing is downloaded twice.
+        searches = [(sender, f'FROM "{sender}"') for sender in config.rejection_sender_allowlist]
+        searches += [("_body_marker", f'BODY "{marker}"') for marker in REJECTION_IMAP_BODY_MARKERS]
+        for label, match in searches:
+            since = f'SINCE "{override_since_date}"' if override_since_date else f"UID {state.rejection_last_uid + 1}:*"
+            for uid in stretch.search(f"({since} {match})"):
+                raw = stretch.fetch(uid)
+                if raw is None:
                     log_event("rejection_email_unreadable", uid=uid)
                     continue
-                for entry in fetch_resp:
-                    if isinstance(entry, tuple) and len(entry) >= 2:
-                        all_messages.append((sender, entry[1]))
-                        if uid > max_uid:
-                            max_uid = uid
-                        log_event("rejection_email_scanned", uid=uid, sender=sender)
-                        break
+                all_messages.append((label, raw))
+                log_event("rejection_email_scanned", uid=uid, sender=label)
 
-        # Pass 2: IMAP BODY search for rejection marker phrases .
-        # Catches rejections from any sender — company-owned domains,
-        # unknown ATS, etc. — without per-company config. Deduped against
-        # Pass 1 via seen_uids so ATS-sourced messages aren't re-fetched.
-        for marker in REJECTION_IMAP_BODY_MARKERS:
-            if override_since_date:
-                criteria = f'(SINCE "{override_since_date}" BODY "{marker}")'
-            else:
-                criteria = f'(UID {state.rejection_last_uid + 1}:* BODY "{marker}")'
-            typ, search_resp = client.uid("SEARCH", criteria)
-            if typ != "OK":
-                finished = False
-                continue
-            uids = _parse_search_uids(search_resp)
-            for uid in uids:
-                if uid in seen_uids:
-                    continue
-                seen_uids.add(uid)
-                fetch_typ, fetch_resp = client.uid("FETCH", str(uid), "(BODY.PEEK[])")
-                if fetch_typ != "OK":
-                    # Does not count as unfinished: an email Gmail always refuses would repeat a first scan forever.
-                    log_event("rejection_email_unreadable", uid=uid)
-                    continue
-                for entry in fetch_resp:
-                    if isinstance(entry, tuple) and len(entry) >= 2:
-                        all_messages.append(("_body_marker", entry[1]))
-                        if uid > max_uid:
-                            max_uid = uid
-                        log_event("rejection_email_scanned", uid=uid, sender="_body_marker")
-                        break
-
-        if uid_reset and mailbox_end_uid is not None:
-            # After a bounded reset scan the position is the mailbox end, not the
-            # highest match: a 0 (nothing matched) would make the next run search
-            # the mailbox's whole history with UID 1:*.
-            max_uid = max(max_uid, mailbox_end_uid)
-        if first_scan:
-            max_uid = mailbox_end_uid or 0
+        before = 0 if uid_reset else state.rejection_last_uid
+        if rescan:
+            max_uid = stretch.position(before, mailbox_end_uid if uid_reset else None, fresh=False)
+        else:
+            max_uid = stretch.position(before, mailbox_end_uid, fresh=fresh)
 
         log_event("rejection_scan_completed", count=len(all_messages), max_uid=max_uid)
         return FetchOutcome(
             result=TestResult.SUCCESS,
             messages=all_messages,
-            new_uid=max_uid if finished or not first_scan else None,
-            new_uidvalidity=current_uidvalidity,
+            new_uid=max_uid,
+            # A fresh read without a mailbox end stores "not set": the next one starts over too.
+            new_uidvalidity=0 if fresh and mailbox_end_uid is None else current_uidvalidity,
             uid_reset=uid_reset,
-            finished=finished,
+            finished=not stretch.refused,
+            refused=stretch.refused,
+            uidvalidity=current_uidvalidity,
+            read_uids=tuple(sorted(stretch.read)),
         )
     except BaseException as exc:  # noqa: BLE001
         return FetchOutcome(result=_classify_error(exc))

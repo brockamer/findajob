@@ -16,9 +16,11 @@ Flow:
        ``rejection_email_corroborated`` and skip the review queue.
     5. Persist new suggestions to ``rejection_suggestions``; one ntfy
        per cycle (§4.6 throttle).
-    6. Advance ``state.rejection_last_uid`` so steady-state cycles are
-       incremental. A first scan with a refused search and a manual
-       ``--since-days`` rescan leave the state as it was.
+    6. ``apply_read`` sets the position, after the suggestions are stored, so a
+       crash in between reads the emails again. A run in which Gmail refused a
+       search or an email keeps the position and remembers what it read, for up
+       to 3 days (#1444). A first scan stays a first scan until then. A manual
+       ``--since-days`` rescan leaves the state as it was.
 
 Spec: the #362 design notes (maintainer-private) §4.1, §4.6, §4.7, §4.8.
 """
@@ -38,6 +40,7 @@ from findajob.audit import cron_event_span, log_event
 from findajob.db import connect
 from findajob.gmail_imap import (
     TestResult,
+    apply_read,
     fetch_new_messages_for_rejection_scan,
     load_config,
     load_state,
@@ -166,15 +169,12 @@ def main(since_days: int | None = None) -> int:
         finally:
             conn.close()
 
-        # A manual rescan sets no position, and an unfinished first scan is done again on the next run.
-        if not is_oneshot_rescan and (outcome.finished or not is_backlog_run):
+        # A manual rescan saves nothing.
+        if not is_oneshot_rescan:
             before = state
-            if outcome.new_uid is not None and (outcome.uid_reset or outcome.new_uid > state.rejection_last_uid):
-                # After a renumbering (#1435) the new position may be lower.
-                state = dataclasses.replace(state, rejection_last_uid=outcome.new_uid)
-            if outcome.new_uidvalidity is not None:
-                state = dataclasses.replace(state, rejection_last_uidvalidity=outcome.new_uidvalidity)
-            if is_backlog_run:
+            state = apply_read(state, outcome, "rejection")
+            # A first scan is done when nothing of it is held any more.
+            if is_backlog_run and state.rejection_held_since is None:
                 state = dataclasses.replace(state, rejection_backlog_scan_complete=True)
             if state != before:
                 save_state(state)
