@@ -23,7 +23,7 @@ from markupsafe import escape as html_escape
 import findajob.paths
 from findajob import audit, config_loader, openrouter_credits
 from findajob.llm import free_mode, model_resolver
-from findajob.llm.free_mode import D6_SENTENCE, KIND_ROLES, launch_refusal
+from findajob.llm.free_mode import D6_SENTENCE, KIND_ROLES, click_costs_money, launch_refusal
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
 
@@ -128,6 +128,53 @@ def test_every_kind_the_brief_names_exists():
     assert KIND_ROLES["onboarding_interview"] == frozenset({"onboarding_interviewer"})
     assert "outreach_drafter" in KIND_ROLES["prep_phase_b"]
     assert KIND_ROLES["prep_phase_b"] < KIND_ROLES["prep"]
+
+
+@pytest.mark.parametrize("free_role", ["company_researcher", "flashcard_generator"])
+def test_interview_research_covers_both_halves(tmp_path, cfg, free_role):
+    """A free role in the research or in the notes refuses the whole start while a pause is on (#1585)."""
+    research = {"company_researcher", "briefing_writer", "fit_analyst"}
+    assert KIND_ROLES["interview_research"] == research | KIND_ROLES["interview_prep"]
+    _free_on(cfg, roles=[free_role])
+    _pause(tmp_path)
+    assert launch_refusal("interview_research") == _cap_sentence()
+
+
+# ── click_costs_money (#1585) ─────────────────────────────────────────────────
+
+
+def _no_web(monkeypatch) -> MagicMock:
+    lookup = MagicMock(side_effect=AssertionError("a web request"))
+    monkeypatch.setattr(openrouter_credits, "check_key", lookup)
+    return lookup
+
+
+@pytest.mark.parametrize("kind", ["interview_prep", "interview_research"])
+def test_free_models_say_nothing_about_cost(cfg, monkeypatch, kind):
+    lookup = _no_web(monkeypatch)
+    assert click_costs_money(kind, podcast=False) is True  # free mode off
+    _free_on(cfg, roles=ALL_ROLES)
+    assert click_costs_money(kind, podcast=False) is False
+    assert click_costs_money(kind, podcast=True) is True  # the voice is always paid
+    _free_on(cfg, roles=[r for r in ALL_ROLES if r != "podcast_scriptwriter"])
+    assert click_costs_money(kind, podcast=False) is False  # no podcast, so its script is not written
+    _free_on(cfg, roles=[r for r in ALL_ROLES if r != "study_guide_generator"])
+    assert click_costs_money(kind, podcast=False) is True
+    lookup.assert_not_called()
+
+
+def test_a_paid_podcast_or_an_unknown_model_says_it_costs_money(cfg, monkeypatch):
+    _free_on(cfg, roles=ALL_ROLES)
+    (cfg / "roles" / "fit_analyst.md").unlink()
+    assert click_costs_money("interview_research", podcast=False) is True
+    assert click_costs_money("interview_prep", podcast=False) is False
+    assert click_costs_money("no_such_kind", podcast=False) is True
+
+    def _boom(*_a, **_kw):
+        raise OSError("no")
+
+    monkeypatch.setattr(free_mode, "resolve", _boom)
+    assert click_costs_money("interview_prep", podcast=False) is True
 
 
 def test_unknown_kind_is_a_programming_error():
@@ -377,12 +424,18 @@ def client(tmp_path: Path, monkeypatch) -> TestClient:
     _build_db(db_path)
     folder = tmp_path / "companies" / "Acme_prep"
     folder.mkdir(parents=True)
+    # Interview prep starts only for a job with its research (#1585).
+    researched = {}
+    for fp in ("fp_applied", "fp_interview"):
+        researched[fp] = tmp_path / "companies" / "_applied" / f"Acme_{fp}"
+        researched[fp].mkdir(parents=True)
+        (researched[fp] / "briefing.md").write_text("Notes.")
     conn = sqlite3.connect(str(db_path))
     _insert_job(conn, "fp_scored", "scored")
     _insert_job(conn, "fp_briefing", "briefing_ready", folder=str(folder))
     _insert_job(conn, "fp_wait", "waitlisted")
-    _insert_job(conn, "fp_applied", "applied")
-    _insert_job(conn, "fp_interview", "interview", folder=str(folder))
+    _insert_job(conn, "fp_applied", "applied", folder=str(researched["fp_applied"]))
+    _insert_job(conn, "fp_interview", "interview", folder=str(researched["fp_interview"]))
     conn.execute("INSERT INTO speculative_requests (id, company, status) VALUES (1, 'Acme Corp', 'ready_for_review')")
     conn.commit()
     conn.close()

@@ -152,6 +152,18 @@ def _fetch_audit(client: TestClient, fingerprint: str) -> list[tuple[str, str | 
     return [tuple(r) for r in rows]
 
 
+def _add_research(client: TestClient, *fingerprints: str) -> None:
+    """Give each job a folder with its company research: interview prep starts only then (#1585)."""
+    conn = sqlite3.connect(client._db_path)
+    for fingerprint in fingerprints:
+        folder = client._tmp_path / "companies" / "_applied" / f"Acme_{fingerprint}"
+        folder.mkdir(parents=True)
+        (folder / "briefing.md").write_text("Notes.")
+        conn.execute("UPDATE jobs SET prep_folder_path=? WHERE fingerprint=?", (str(folder), fingerprint))
+    conn.commit()
+    conn.close()
+
+
 # ── /prep handler ──────────────────────────────────────────────────────────
 
 
@@ -1671,6 +1683,10 @@ class TestApply:
 
 
 class TestInterview:
+    @pytest.fixture(autouse=True)
+    def _researched(self, client: TestClient) -> None:
+        _add_research(client, "fp_applied", "fp_interview")
+
     def test_happy_path_from_applied(self, client: TestClient, popen_calls):
         response = client.post("/board/jobs/fp_applied/interview")
 
@@ -1702,7 +1718,7 @@ class TestInterview:
         body = response.text.replace("&#39;", "'")
         sentence = (
             "We couldn't make your interview notes because the saved job description is missing or too short. "
-            "Prepare from the job posting on the company's site."
+            "Paste the job description on the job's page, then try again."
         )
         assert sentence in body
         assert ("Marked as interviewing. " + sentence in body) is lead
@@ -3397,6 +3413,7 @@ class TestStageChangeToastOOB:
     # --- /interview ----------------------------------------------------------
 
     def test_interview_response_includes_row_and_oob_toast(self, client: TestClient, popen_calls):
+        _add_research(client, "fp_applied")
         response = client.post("/board/jobs/fp_applied/interview")
         assert response.status_code == 200
         text = response.text

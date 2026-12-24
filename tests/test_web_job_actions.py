@@ -112,6 +112,11 @@ def _seed_task(base: Path, job_id: str, kind: str = "prep", status: str = "runni
         conn.close()
 
 
+def _research(base: Path) -> str:
+    """A folder with the company research, which interview prep needs to start (#1585)."""
+    return str(make_folder(base, "Lakeside_Ops", {"briefing.md": "Notes."}))
+
+
 # ── the prep-launching routes ──────────────────────────────────────────────────
 
 
@@ -212,7 +217,7 @@ def test_bring_back_and_research(client: TestClient, base: Path, popen_calls: li
 def test_interview_moves_the_job_and_starts_the_notes(
     client: TestClient, base: Path, popen_calls: list[list[str]]
 ) -> None:
-    seed_job(base, stage="applied")
+    seed_job(base, stage="applied", prep_folder_path=_research(base))
     r = _post(client, "interview")
     assert (r.status_code, r.headers["location"]) == (303, BACK)
     assert _stage(base) == "interview"
@@ -232,7 +237,7 @@ def test_interview_while_notes_are_being_written_has_no_notice(
 def test_redo_at_interview_launches_the_notes_again_and_comes_back_to_the_page(
     client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seed_job(base, stage="interview")
+    seed_job(base, stage="interview", prep_folder_path=_research(base))
     launched: list[str] = []
 
     def fake_launch(_db: sqlite3.Connection, job: sqlite3.Row) -> int:
@@ -658,7 +663,7 @@ def test_free_mode_refusal(
 def test_free_mode_refusal_on_interview_moves_the_job_but_not_the_notes(
     client: TestClient, base: Path, popen_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seed_job(base, stage="applied")
+    seed_job(base, stage="applied", prep_folder_path=_research(base))
     _free_refuses(monkeypatch)
     r = _post(client, "interview")
     assert r.headers["location"] == "/jobs/fp/?action_error=free_interview#actions"
@@ -672,15 +677,15 @@ _NO_NOTES = "We couldn't make your interview notes because the saved job descrip
 def test_interview_with_a_stand_in_posting_says_so_and_launches_nothing(
     client: TestClient, base: Path, popen_calls: list[list[str]], stage: str, moved: bool
 ) -> None:
-    seed_job(base, stage=stage, raw_jd_text="[ERROR fetching JD: URL not allowed]")
+    seed_job(base, stage=stage, raw_jd_text="[ERROR fetching JD: URL not allowed]", prep_folder_path=_research(base))
     r = _post(client, "interview")
-    code = "interview_no_posting_moved" if moved else "interview_no_posting"
+    code = "interview_paste_posting_moved" if moved else "interview_paste_posting"
     assert r.headers["location"] == f"/jobs/fp/?action_error={code}#actions"
     assert _stage(base) == "interview" and popen_calls == []
     page = client.get(r.headers["location"]).text
     text = visible_text(page)
     assert _NO_NOTES in text
-    assert "Prepare from the job posting on the company's site." in text
+    assert "Paste the job description on the job's page, then try again." in text
     assert ("Marked as interviewing. " + _NO_NOTES in text) is moved
     assert "free limit" not in text
 
@@ -688,7 +693,7 @@ def test_interview_with_a_stand_in_posting_says_so_and_launches_nothing(
 def test_interview_with_a_real_posting_has_no_missing_posting_notice(
     client: TestClient, base: Path, popen_calls: list[list[str]]
 ) -> None:
-    seed_job(base, stage="applied")
+    seed_job(base, stage="applied", prep_folder_path=_research(base))
     r = _post(client, "interview")
     assert "action_error" not in r.headers["location"]
     assert len(popen_calls) == 1

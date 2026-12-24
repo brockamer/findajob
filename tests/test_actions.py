@@ -684,6 +684,23 @@ class TestUnApplyJob:
         stage = db.execute("SELECT stage FROM jobs WHERE id=?", (job["id"],)).fetchone()[0]
         assert stage == "materials_drafted"
 
+    def test_a_folder_linked_after_the_read_stays_linked(self, db, monkeypatch):
+        """An interview run can save paid research between the read and the write (#1585)."""
+        job = insert_job(db, stage="applied", folder=None)
+        linked = "/x/companies/_applied/Acme_1"
+        real = actions._stage_before
+
+        def _link_then_read(conn, *args):
+            conn.execute("UPDATE jobs SET prep_folder_path=? WHERE id=?", (linked, job["id"]))
+            conn.commit()
+            return real(conn, *args)
+
+        monkeypatch.setattr(actions, "_stage_before", _link_then_read)
+        actions.un_apply_job(db, job)
+
+        row = db.execute("SELECT stage, prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
+        assert tuple(row) == ("materials_drafted", linked)
+
 
 # ── expect_stage: the guarded stage write (#1413) ────────────────────────────
 

@@ -77,6 +77,7 @@ __all__ = [
     "check_call_gate",
     "classify_free_429",
     "clear_pause",
+    "click_costs_money",
     "credit_used_up",
     "launch_refusal",
     "message_for",
@@ -305,6 +306,9 @@ _PREP_PHASE_A = frozenset({"company_researcher", "briefing_writer", "fit_analyst
 _PREP_PHASE_B = frozenset(
     {"resume_tailor", "resume_change_reviewer", "cover_letter_writer", "recruiter_critic", "outreach_drafter"}
 )
+# ``interview/orchestrator.py``: the interview prep subprocess runs the notes, then the
+# study guide, the flashcards and, when a voice is configured, the podcast script.
+_INTERVIEW_PREP = frozenset({"interview_prep", "study_guide_generator", "flashcard_generator", "podcast_scriptwriter"})
 
 KIND_ROLES: dict[str, frozenset[str]] = {
     # A launch that starts prep is refused for the whole chain, so a prep never stops
@@ -312,12 +316,10 @@ KIND_ROLES: dict[str, frozenset[str]] = {
     # reactivate-and-prep run both phases in one process.
     "prep": _PREP_PHASE_A | _PREP_PHASE_B,
     "prep_phase_b": _PREP_PHASE_B,
-    # ``interview/orchestrator.py``: the interview prep subprocess runs the notes
-    # (line 209), then the study guide (406), the flashcards (479) and, when a
-    # voice is configured, the podcast script (655).
-    "interview_prep": frozenset(
-        {"interview_prep", "study_guide_generator", "flashcard_generator", "podcast_scriptwriter"}
-    ),
+    "interview_prep": _INTERVIEW_PREP,
+    # The same subprocess with ``--research``: the company research first (#1585). A launch key
+    # only, not a task kind. It is refused for both halves, so the run never stops half-way.
+    "interview_research": _PREP_PHASE_A | _INTERVIEW_PREP,
     "study_guide": frozenset({"study_guide_generator"}),
     "flashcards": frozenset({"flashcard_generator"}),
     "podcast": frozenset({"podcast_scriptwriter"}),
@@ -413,6 +415,22 @@ def credit_used_up(kinds: Iterable[str], *, config_dir: Path | None = None) -> b
         return False
     answer = _credit_answer()
     return answer.no_credit is True or answer.limit_reached
+
+
+def click_costs_money(kind: str, *, podcast: bool) -> bool:
+    """False only when a click that starts ``kind`` is known to cost nothing (#1585).
+
+    That is: no podcast would be made (``podcast``: its voice is always paid), and every other role of
+    the kind resolves to a free model. A role whose model cannot be told counts as paid.
+    Never raises and makes no web request.
+    """
+    if podcast:
+        return True
+    try:
+        free_roles, _paid = _split_roles(kind, default_config_dir())
+        return not KIND_ROLES[kind] - {"podcast_scriptwriter"} <= set(free_roles)
+    except Exception:  # noqa: BLE001 - "cannot tell" must read as paid
+        return True
 
 
 def launch_refusal(

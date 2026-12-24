@@ -1,12 +1,12 @@
-"""The five prep-launching gate functions in ``findajob.actions`` (#1401, Task 2).
+"""The six prep-launching gate functions in ``findajob.actions`` (#1401, Task 2).
 
 ``request_prep``, ``request_continue_prep``, ``request_regenerate``,
-``request_reactivate_and_prep`` and ``request_interview`` run every gate in a
-fixed order, do the transition and return an ``ActionResult``. The board, the
-materials page and (later) the job page turn that result into their own
-responses. These tests run the functions directly on a migrated database with
-``subprocess.Popen`` faked, so a refusal that leaked a write or a launch shows
-up here and not only through a route.
+``request_reactivate_and_prep``, ``request_interview`` and
+``request_interview_research`` run every gate in a fixed order, do the
+transition and return an ``ActionResult``. The board, the materials page and
+the job page turn that result into their own responses. These tests run the
+functions directly on a migrated database with ``subprocess.Popen`` faked, so a
+refusal that leaked a write or a launch shows up here and not only through a route.
 """
 
 from __future__ import annotations
@@ -903,35 +903,44 @@ def _interview_popens(popen_calls: list[list[str]]) -> list[list[str]]:
     return [c for c in popen_calls if "interview_prep.py" in c[1]]
 
 
+@pytest.fixture()
+def researched(tmp_path: Path) -> Path:
+    """Where the job's folder goes; ``_job(..., folder=researched, briefing=True)`` puts the research in it."""
+    return tmp_path / "companies" / "_applied" / "Acme_1"
+
+
 class TestRequestInterview:
     def test_unknown_fingerprint(self, db):
         assert actions.request_interview(db, "nope").outcome == "not_found"
 
-    def test_from_applied_changes_stage_and_launches(self, db, popen_calls):
-        _job(db, "applied")
+    def test_from_applied_changes_stage_and_launches(self, db, popen_calls, researched):
+        _job(db, "applied", folder=researched, briefing=True)
         r = actions.request_interview(db, "fp")
         assert (r.outcome, r.stage, r.stage_changed, r.launch_note) == ("done", "interview", True, None)
         assert _stage(db) == "interview"
         assert _tasks(db) == [("interview_prep", "running")]
         assert len(_interview_popens(popen_calls)) == 1
+        assert "--research" not in popen_calls[0]
 
-    def test_reclick_at_interview_regenerates_without_a_stage_change(self, db, popen_calls):
-        _job(db, "interview")
+    def test_reclick_at_interview_regenerates_without_a_stage_change(self, db, popen_calls, researched):
+        _job(db, "interview", folder=researched, briefing=True)
         r = actions.request_interview(db, "fp")
         assert (r.outcome, r.stage_changed, r.launch_note) == ("done", False, None)
         assert _audit_rows(db, "id_fp") == 0
         assert len(_interview_popens(popen_calls)) == 1
 
-    def test_run_already_in_flight_launches_nothing(self, db, popen_calls):
-        _job(db, "interview")
+    @pytest.mark.parametrize("briefing", [True, False])
+    def test_run_already_in_flight_launches_nothing(self, db, popen_calls, researched, briefing):
+        _job(db, "interview", folder=researched, briefing=briefing)
         db.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('id_fp', 'interview_prep', 'running')")
         db.commit()
         r = actions.request_interview(db, "fp")
         assert (r.outcome, r.stage_changed, r.launch_note) == ("done", False, "already_running")
         assert _interview_popens(popen_calls) == []
 
-    def test_run_already_in_flight_with_a_stage_change(self, db, popen_calls):
-        _job(db, "applied")
+    @pytest.mark.parametrize("briefing", [True, False])
+    def test_run_already_in_flight_with_a_stage_change(self, db, popen_calls, researched, briefing):
+        _job(db, "applied", folder=researched, briefing=briefing)
         db.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('id_fp', 'interview_prep', 'running')")
         db.commit()
         r = actions.request_interview(db, "fp")
@@ -944,8 +953,8 @@ class TestRequestInterview:
         assert (r.outcome, r.spend) == ("spend_ceiling", SPEND)
         _assert_untouched(db, popen_calls, stage="applied")
 
-    def test_free_refusal_still_records_the_stage_but_does_not_launch(self, db, popen_calls, free_refuses):
-        _job(db, "applied")
+    def test_free_refusal_still_records_the_stage_but_does_not_launch(self, db, popen_calls, free_refuses, researched):
+        _job(db, "applied", folder=researched, briefing=True)
         r = actions.request_interview(db, "fp")
         assert (r.outcome, r.stage, r.stage_changed, r.launch_note, r.sentence) == (
             "done",
@@ -959,8 +968,8 @@ class TestRequestInterview:
         assert _tasks(db) == []
         assert popen_calls == []
 
-    def test_free_refusal_at_interview_changes_nothing(self, db, popen_calls, free_refuses):
-        _job(db, "interview")
+    def test_free_refusal_at_interview_changes_nothing(self, db, popen_calls, free_refuses, researched):
+        _job(db, "interview", folder=researched, briefing=True)
         r = actions.request_interview(db, "fp")
         assert (r.stage_changed, r.launch_note) == (False, "free_refused")
         assert _stage(db) == "interview"
@@ -968,34 +977,34 @@ class TestRequestInterview:
 
     @pytest.mark.parametrize("jd", [*FETCH_STAND_INS, "too short", "", None])
     @pytest.mark.parametrize("stage", ["applied", "interview"])
-    def test_missing_posting_records_the_stage_but_launches_nothing(self, db, popen_calls, jd, stage):
-        _job(db, stage, jd=jd)
+    def test_missing_posting_records_the_stage_but_launches_nothing(self, db, popen_calls, researched, jd, stage):
+        _job(db, stage, jd=jd, folder=researched, briefing=True)
         r = actions.request_interview(db, "fp")
         assert (r.outcome, r.stage, r.stage_changed, r.launch_note, r.sentence) == (
             "done",
             "interview",
             stage == "applied",
             "posting_missing",
-            actions.INTERVIEW_POSTING_MISSING,
+            actions.INTERVIEW_POSTING_PASTE,
         )
         assert _stage(db) == "interview"
         assert _tasks(db) == []
         assert popen_calls == []
 
-    def test_missing_posting_comes_before_the_free_refusal(self, db, popen_calls, free_refuses):
-        _job(db, "applied", jd="[No description available]")
+    def test_missing_posting_comes_before_the_free_refusal(self, db, popen_calls, free_refuses, researched):
+        _job(db, "applied", jd="[No description available]", folder=researched, briefing=True)
         r = actions.request_interview(db, "fp")
         assert r.launch_note == "posting_missing"
         assert free_refuses == []
 
-    def test_synthetic_job_with_a_short_posting_still_launches(self, db, popen_calls):
-        _job(db, "applied", jd="short", synthetic=1)
+    def test_synthetic_job_with_a_short_posting_still_launches(self, db, popen_calls, researched):
+        _job(db, "applied", jd="short", synthetic=1, folder=researched, briefing=True)
         r = actions.request_interview(db, "fp")
         assert (r.outcome, r.launch_note) == ("done", None)
         assert len(_interview_popens(popen_calls)) == 1
 
-    def test_free_refusal_still_applies_to_a_real_posting(self, db, popen_calls, free_refuses):
-        _job(db, "applied")
+    def test_free_refusal_still_applies_to_a_real_posting(self, db, popen_calls, free_refuses, researched):
+        _job(db, "applied", folder=researched, briefing=True)
         assert actions.request_interview(db, "fp").launch_note == "free_refused"
 
     def test_default_order_unknown_fingerprint_before_spend(self, db, spend_refuses):
@@ -1008,6 +1017,146 @@ class TestRequestInterview:
         assert actions.request_interview(db, "nope", refusals_first=True).outcome == "not_found"
         _job(db, "applied")
         assert actions.request_interview(db, "fp", refusals_first=True).outcome == "done"
+
+
+# ── interview prep without research (#1585) ───────────────────────────────────
+
+NO_RESEARCH = "findajob hasn't researched this company yet, so it hasn't started your interview notes."
+UNREADABLE = (
+    "findajob can't open this job's folder, so it can't tell whether the research is already done. "
+    "It started nothing, so you don't pay twice."
+)
+
+
+def _spoil_the_briefing(folder: Path) -> Path:
+    """A briefing that is not text: whether the research is there cannot be told."""
+    folder.mkdir(parents=True, exist_ok=True)
+    briefing = folder / "Tester Briefing - Acme.md"
+    briefing.write_bytes(b"\xff\xfe\x00bad")
+    return briefing
+
+
+@pytest.mark.parametrize(("stage", "lead"), [("applied", "Marked as interviewing. "), ("interview", "")])
+class TestInterviewWithoutResearch:
+    @pytest.mark.parametrize("jd", [REAL_POSTING, None])
+    def test_interview_without_research_records_the_stage_only(self, db, popen_calls, free_refuses, stage, lead, jd):
+        """The missing research is named before a missing posting and before the free-mode refusal."""
+        _job(db, stage, jd=jd)
+        assert actions.request_interview(db, "fp") == ActionResult(
+            "done",
+            stage="interview",
+            stage_changed=stage == "applied",
+            launch_note="no_research",
+            sentence=lead + NO_RESEARCH,
+        )
+        assert _stage(db) == "interview"
+        assert _tasks(db) == [] and popen_calls == [] and free_refuses == []
+
+    def test_interview_with_an_unreadable_folder_launches_nothing(self, db, popen_calls, researched, stage, lead):
+        _spoil_the_briefing(researched)
+        _job(db, stage, folder=researched)
+        assert actions.request_interview(db, "fp") == ActionResult(
+            "done",
+            stage="interview",
+            stage_changed=stage == "applied",
+            launch_note="folder_unreadable",
+            sentence=lead + UNREADABLE,
+        )
+        assert _stage(db) == "interview"
+        assert _tasks(db) == [] and popen_calls == []
+
+
+def test_outreach_with_approved_research_launches(db, popen_calls):
+    """The approved research is already paid for: the notes start, and it cannot be bought again."""
+    _job(db, "applied", jd=None, synthetic=1)
+    db.execute("UPDATE jobs SET speculative_briefing_folder='Acme_Outreach' WHERE id='id_fp'")
+    db.execute(
+        "INSERT INTO speculative_requests (company, status, briefing_folder, briefing_md) "
+        "VALUES ('Acme', 'approved', 'Acme_Outreach', 'What the company does.')"
+    )
+    db.commit()
+    r = actions.request_interview(db, "fp")
+    assert (r.outcome, r.launch_note) == ("done", None)
+    assert [c[2:] for c in popen_calls] == [["--", "Acme", "Sr Ops", "id_fp"]]
+
+    db.execute("UPDATE background_tasks SET status='failed'")
+    db.commit()
+    assert actions.request_interview_research(db, "fp").outcome == "already"
+    assert len(popen_calls) == 1
+
+
+def test_interview_research_gate_order(db, popen_calls, monkeypatch, researched):
+    """Everything is against the click; each step lifts the refusal that answered."""
+    asked: list[str] = []
+    monkeypatch.setattr("findajob.spend_ceiling.check_launch_gate", lambda _db: SPEND)
+    monkeypatch.setattr(
+        "findajob.llm.free_mode.launch_refusal", lambda kind, **_kw: asked.append(kind) or FREE_SENTENCE
+    )
+    briefing = _spoil_the_briefing(researched)
+    _job(db, "applied", folder=researched, jd=None)
+    db.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('id_fp', 'interview_prep', 'running')")
+    db.commit()
+
+    def _click(sql: str | None = None) -> ActionResult:
+        if sql is not None:
+            db.execute(sql)
+            db.commit()
+        return actions.request_interview_research(db, "fp")
+
+    assert actions.request_interview_research(db, "nope") == ActionResult("not_found")
+    assert _click() == ActionResult("wrong_stage", stage="applied")
+    archive = "UPDATE jobs SET stage='interview', archived_at='2026-03-20 10:00:00'"
+    assert _click(archive) == ActionResult("wrong_stage", stage="interview")
+    assert _click("UPDATE jobs SET archived_at=NULL") == ActionResult("already", stage="interview")
+    assert _click("UPDATE background_tasks SET status='failed'") == ActionResult(
+        "folder_unreadable", stage="interview", sentence=UNREADABLE
+    )
+    briefing.write_text("Notes.", encoding="utf-8")
+    assert _click() == ActionResult("already", stage="interview")
+    briefing.unlink()
+    assert _click() == ActionResult("posting_missing", stage="interview")
+    assert _click(f"UPDATE jobs SET raw_jd_text='{REAL_POSTING}'") == ActionResult("spend_ceiling", spend=SPEND)
+    assert asked == []
+    monkeypatch.setattr("findajob.spend_ceiling.check_launch_gate", lambda _db: None)
+    assert _click() == ActionResult("free_refused", sentence=FREE_SENTENCE)
+    assert asked == ["interview_research"]
+    assert popen_calls == [] and _tasks(db) == [("interview_prep", "failed")]
+
+    monkeypatch.setattr("findajob.llm.free_mode.launch_refusal", lambda _kind, **_kw: None)
+    before = dict(db.execute("SELECT * FROM jobs").fetchone())
+    assert _click() == ActionResult("done", stage="interview")
+    assert [c[2:] for c in popen_calls] == [["--research", "--", "Acme", "Sr Ops", "id_fp"]]
+    assert _tasks(db) == [("interview_prep", "failed"), ("interview_prep", "running")]
+    assert dict(db.execute("SELECT * FROM jobs").fetchone()) == before
+    assert _audit_rows(db, "id_fp") == 0
+
+
+def test_a_second_research_click_starts_nothing(db, popen_calls):
+    _job(db, "interview")
+    assert actions.request_interview_research(db, "fp").outcome == "done"
+    assert actions.request_interview_research(db, "fp") == ActionResult("already", stage="interview")
+    assert actions.request_interview(db, "fp").launch_note == "already_running"
+    assert len(popen_calls) == 1
+
+
+def test_two_connections_start_one_run(db, tmp_path, popen_calls, monkeypatch):
+    """The other click lands after this one passed every check: the task row lets one through."""
+    _job(db, "interview")
+    other = sqlite3.connect(tmp_path / "pipeline.db")
+    other.row_factory = sqlite3.Row
+    real = actions._free_refusal
+    answers: list[str] = []
+
+    def _the_other_click_first(kind: str) -> ActionResult | None:
+        monkeypatch.setattr(actions, "_free_refusal", real)
+        answers.append(actions.request_interview_research(other, "fp").outcome)
+        return real(kind)
+
+    monkeypatch.setattr(actions, "_free_refusal", _the_other_click_first)
+    answers.append(actions.request_interview_research(db, "fp").outcome)
+    other.close()
+    assert answers == ["done", "already"]
+    assert len(popen_calls) == 1 and _tasks(db) == [("interview_prep", "running")]
 
 
 # ── a running prep task of the job (#1413) ────────────────────────────────────
