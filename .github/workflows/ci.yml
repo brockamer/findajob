@@ -84,6 +84,11 @@ jobs:
             findajob:ci-smoke \
             python3 -c "import findajob; import findajob.paths; print(findajob.paths.BASE)"
 
+      - name: Smoke — the web app starts from compiled Python files (#1593)
+        run: |
+          docker run --rm -i -u 1000:1000 --entrypoint /app/.venv/bin/python findajob:ci-smoke - \
+            < scripts/check_compiled_modules.py
+
       - name: Smoke — the image reports its version (#1061)
         run: |
           expected=$(grep -m1 -oE '^## \[[0-9][^]]*\]' CHANGELOG.md | tr -d '#[] ')

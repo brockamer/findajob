@@ -994,6 +994,8 @@ _NOT_WRAPPED = {
     "find_contacts.py": "child of prep_application.py",
     "analyze_feedback.py": "shim; run inside notify.py feedback-review",
     "critique_review.py": "manual CLI; /tools/ renders its output within a request",
+    # Run by CI inside the built image, never on an instance.
+    "check_compiled_modules.py": "CI only; reads the image's code files, no state",
     # Manual maintenance commands an operator runs by hand.
     "read_env_value.py": "manual troubleshooting command; reads one .env value",
     "manual_prep.py": "manual command",

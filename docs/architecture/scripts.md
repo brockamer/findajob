@@ -213,6 +213,10 @@ Checks a tailored resume (or every folder under `companies/`) against the resume
 ### `cache_control_spike.py`
 A one-off check, run from a dev checkout with `OPENROUTER_API_KEY` set, that prompt-cache control reaches an Anthropic model through the OpenRouter wrapper (#470). Not part of normal operation.
 
+## Image check
+
+`check_compiled_modules.py` fails when a module that importing uvicorn and the web app loads has no up-to-date compiled file. The parts uvicorn loads only when it starts serving are not checked. CI pipes it into the built image as a non-root user (`.github/workflows/ci.yml`, `docker-build-smoke`). It takes no arguments and writes nothing.
+
 ## Container smoke test
 
 `scripts/test_container_integration.sh` starts a throwaway stack with empty mounts, one fixture profile and live API keys, runs triage once and checks that a scored job lands in the database. Run it on a host with Docker before cutting a release tag (see [`docs/maintainers/release-process.md`](../maintainers/release-process.md)).
