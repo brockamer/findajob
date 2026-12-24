@@ -17,7 +17,7 @@ regenerates a fresh artifact with a new timestamp.
 import sys
 
 from findajob.audit import log_event
-from findajob.background_tasks import PAUSED_EXIT_CODE
+from findajob.background_tasks import PAUSED_EXIT_CODE, record_own_pid
 from findajob.cliargs import positional_argv
 from findajob.interview.orchestrator import DB_PATH, main
 from findajob.llm.openrouter import FreeModelsPaused
@@ -29,6 +29,8 @@ if __name__ == "__main__":
     with state_job("interview-prep"):
         # Held until this process ends, so the watchdog can tell that it has (#1586).
         hold(DB_PATH)
+        # The launcher's own write of it can fail, and the watchdog needs it to spare a slow run (#1585).
+        record_own_pid(DB_PATH)
         try:
             main()
         except FreeModelsPaused:

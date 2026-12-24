@@ -659,6 +659,9 @@ def reap_interview_prep(conn: sqlite3.Connection) -> int:
                 log_event("watchdog_interview_prep_extended", job_id=job_id, task_id=row["id"], pid=pid)
                 continue
             _stop_group(pid, job_id)
+            if _group_has_live_member(pid):
+                # The task is failed all the same: left ``running``, it would block the job for ever.
+                log_event("watchdog_interview_prep_unstoppable", job_id=job_id, task_id=row["id"], pid=pid)
             message = f"watchdog: stopped after {INTERVIEW_PREP_HARD_CAP_MINUTES}min (PID {pid})"
         record_failed(conn, row["id"], error_message=message)
         log_event("interview_prep_watchdog_failed", task_id=row["id"], job_id=row["job_id"])

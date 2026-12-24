@@ -352,6 +352,19 @@ def test_an_unwritable_folder_stops_before_any_call(world: World, has_folder: bo
     assert [body for _t, body, _k in world.sent] == [N9]
 
 
+def test_a_name_too_long_to_save_stops_before_any_call(world: World) -> None:
+    folder = world.folder(SENT)
+    long = "\u6771" * 90  # three bytes a letter; a file name takes the first 40 and 60 letters
+    assert not can_save(str(folder), world.root, company=long, title=long)
+    assert can_save(str(folder), world.root, company=long, title=TITLE)
+    assert not can_save(None, world.root, company=long, title=TITLE)  # a folder name takes them all
+    assert can_save(None, world.root, company=COMPANY, title=TITLE)
+    world.seed(folder)
+    world.monkeypatch.setattr(research, "_NAME_MAX", 20)
+    assert world.run() == "succeeded"
+    assert (world.calls, [body for _t, body, _k in world.sent]) == ([], [N9])
+
+
 def test_the_write_check_leaves_nothing_behind(world: World) -> None:
     folder = world.folder(SENT)
     before = _tree(world.root)

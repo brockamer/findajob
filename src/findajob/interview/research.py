@@ -37,6 +37,7 @@ from findajob.profile import read_file_prefix
 
 _TRIES = 5
 _WAIT_SECONDS = 1.0
+_NAME_MAX = 255  # bytes in one file name
 
 _FileId = tuple[int, int]
 
@@ -95,20 +96,26 @@ def _approved_research(conn: sqlite3.Connection, folder_name: str, root: str) ->
     return ""
 
 
-def can_save(stored: str | None, companies_root: str | os.PathLike[str]) -> bool:
+def can_save(stored: str | None, companies_root: str | os.PathLike[str], *, company: str = "", title: str = "") -> bool:
     """Whether :func:`save_briefing` could write for this job now, asked before the research is paid for.
 
     ``stored`` is ``jobs.prep_folder_path`` of a job whose research is ``"missing"``. A file without a
-    name is written, so nothing is left behind. Never raises for a file or a path.
+    name is written, so nothing is left behind, and the names the save would use must not be too long:
+    letters outside the Latin alphabet take several bytes each. Never raises for a file or a path.
     """
     root = os.fspath(companies_root)
+    stamp = "00000000-000000"
+    names = [build_prep_filenames(company, title, stamp, read_file_prefix())["briefing_docx"]]
     try:
         folder = resolve_prep_folder(stored, root)
         if not folder or not os.path.isdir(folder):
+            names.append(f"{prep_folder_prefix(company, title)}0000-00-00_000000")
             _names_in_use(root)  # a new folder needs a name that is free in all of them
             folder = os.path.join(root, "_applied")
             if not os.path.isdir(folder):
                 folder = root
+        if any(len(os.fsencode(name)) > _NAME_MAX for name in names):
+            return False
         with tempfile.TemporaryFile(dir=folder, buffering=0) as f:
             f.write(b"x")
     except (OSError, ValueError):

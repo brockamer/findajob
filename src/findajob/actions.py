@@ -2221,7 +2221,7 @@ def _launch_interview_prep_subprocess(
     try:
         db.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
         db.commit()
-    except Exception as e:  # noqa: BLE001 — without it, the watchdog fails the task at 60 minutes even if the run lives
+    except Exception as e:  # noqa: BLE001 — the run also records its own pid
         log_event(
             "interview_prep_pid_backfill_failed", job_id=job["id"], task_id=task_id, error=f"{type(e).__name__}: {e}"
         )

@@ -114,6 +114,25 @@ def pause_reason_from_stderr(stderr: bytes | str | None) -> str | None:
     return None
 
 
+def record_own_pid(db_path: str) -> None:
+    """Put this process's id on its own task when the launcher could not. Never raises."""
+    task_id = task_id_from_env()
+    if task_id is None:
+        return
+    from findajob.audit import log_event
+    from findajob.db import connect
+
+    try:
+        conn = connect(db_path, timeout=30)
+        try:
+            conn.execute("UPDATE background_tasks SET pid=? WHERE id=? AND pid IS NULL", (os.getpid(), task_id))
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        log_event("task_pid_not_recorded", task_id=task_id, error=f"{type(exc).__name__}: {exc}")
+
+
 def task_id_from_env() -> int | None:
     """Read the task id the launcher set via :data:`TASK_ID_ENV_VAR`.
 

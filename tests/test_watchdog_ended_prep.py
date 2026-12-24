@@ -623,8 +623,7 @@ def test_a_slow_interview_run_is_stopped_before_its_task_is_failed(world, minute
     """A task failed while its run goes on would let a second click pay for the same research (#1585)."""
     job_id, task_id = world.seed(stage="interview", kind="interview_prep", minutes_ago=minutes)
     proc = world.start_interview(job_id, task_id)
-    world.db.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
-    world.db.commit()
+    assert world.task(task_id)["pid"] == proc.pid  # written by the run itself: nothing else recorded it here
 
     assert watchdog.reap_interview_prep(world.db) == int(stopped)
 
