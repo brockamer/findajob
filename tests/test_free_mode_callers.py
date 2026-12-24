@@ -25,6 +25,7 @@ LISTED_CALLS = frozenset(
         "complete",
         "complete_stream",
         "run_role",
+        "research_company",
         "score_job",
         "score_job_llm",
         "redact_voice_samples",
@@ -63,6 +64,9 @@ FREE_MODE_CALLERS: dict[str, str] = {
     # Prep
     "src/findajob/prep/orchestrator.py::_run_prep_phase_a": (
         "tests/test_prep_phase_split.py::test_phase_a_free_pause_resets_to_scored_without_failing"
+    ),
+    "src/findajob/prep/orchestrator.py::research_company": (
+        "tests/test_research_company.py::test_a_pause_or_a_used_up_budget_passes_through"
     ),
     "src/findajob/prep/orchestrator.py::_run_prep_phase_b": (
         "tests/test_prep_phase_split.py::test_phase_b_free_pause_resets_to_briefing_ready_without_failing"

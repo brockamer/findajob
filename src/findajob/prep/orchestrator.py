@@ -17,6 +17,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -344,6 +345,178 @@ def _run_prep() -> None:
         _run_prep_phase_b(company, title, url, job_id)
 
 
+@dataclass(frozen=True)
+class CompanyResearch:
+    """What :func:`research_company` returns.
+
+    ``text`` is the whole document: the briefing with the fit analysis placed before its
+    recommendation. ``briefing`` is the company part alone, so a caller can tell a document that
+    holds only a fit analysis. A score is ``None`` when the fit analysis did not give one.
+    """
+
+    text: str
+    briefing: str
+    fit_score: float | None
+    probability_score: float | None
+
+
+def research_company(
+    conn: sqlite3.Connection,
+    job_id: str,
+    company: str,
+    title: str,
+    *,
+    jd_text: str,
+    profile_text: str,
+    master_text: str,
+    approved_briefing: str = "",
+    keep_partial: bool = False,
+) -> CompanyResearch:
+    """company_researcher → briefing_writer → fit_analyst, merged into one briefing text (#1585).
+
+    Reads and writes no job file and no job row. ``conn`` is only handed to :func:`run_role`,
+    which writes the ``cost_log`` rows. With ``approved_briefing`` (an outreach job's approved
+    research) only the fit analyst runs.
+
+    An incomplete result is returned, not refused: the caller decides what it accepts. Phase A
+    refuses a missing recommendation or fit analysis. ``keep_partial`` is for a caller that keeps
+    such a briefing. An empty second answer of the writer then does not replace a first one that
+    lacked only its recommendation, and the run stops with ``text`` and ``briefing`` both ``""``
+    when there is nothing to work from: before the writer when the first answer is empty, and
+    before the fit analyst when the writer gave nothing twice.
+
+    ``FreeModelsPaused``, ``LLMSpendCeilingExceeded`` and ``sqlite3.OperationalError`` from a
+    call pass through. Any other failed call gives an empty answer, as :func:`run_role` does.
+    """
+    rec_re = RECOMMENDATION_HEADING_RE
+    nothing = CompanyResearch(text="", briefing="", fit_score=None, probability_score=None)
+    briefing = approved_briefing
+
+    if not briefing:
+        # ── Shared cached_prefix string for Opus stages ──
+        # Stable content shared across briefing_writer, resume_tailor, cover_letter_writer,
+        # and recruiter_critic. Placed as cache_control-marked blocks so Anthropic can
+        # serve a prompt-cache hit on the second+ call within a batch prep session.
+        # Cross-role caching within a single prep run is deferred to #478.
+        shared_candidate_jd = (
+            f"CANDIDATE PROFILE:\n{profile_text}\n\n"
+            f"MASTER RESUME:\n{master_text}\n\n"
+            f"Company: {company}\nTitle: {title}\n\n"
+            f"JD:\n{jd_text}\n\n"
+            f"---\n\n"
+        )
+        brief_prompt = f"Research {company} thoroughly.\nJob title: {title}\nJD:\n{jd_text}"
+        # Stage 1 — company_researcher (Perplexity, no caching)
+        raw_briefing = run_role("company_researcher", brief_prompt, conn=conn, job_id=job_id)
+        if keep_partial and not raw_briefing:
+            log_event("company_research_empty", job_id=job_id, company=company, role="company_researcher")
+            return nothing
+
+        # Pass raw research through briefing_writer with candidate context for stories.
+        # Stage 2 — briefing_writer (Opus, cached_prefix=shared_candidate_jd)
+        briefing_tail = (
+            f"Format the following company research into a structured briefing 1-pager "
+            f"for {company}. Job: {title}.\n\n"
+            f"RAW RESEARCH:\n{raw_briefing}"
+        )
+        briefing = run_role(
+            "briefing_writer",
+            briefing_tail,
+            cached_prefix=shared_candidate_jd,
+            pin_provider="anthropic",
+            conn=conn,
+            job_id=job_id,
+        )
+
+        # ── Validate: briefing must end with an Overall Recommendation section ──
+        # The role prompt requires this verdict heading; model sometimes drops it.
+        # Retry once; if still missing, the caller decides (Phase A fails prep cleanly).
+        if not briefing or not rec_re.search(briefing):
+            log_event("briefing_missing_recommendation", job_id=job_id, company=company, retry=1)
+            first_briefing = briefing
+            briefing = run_role(
+                "briefing_writer",
+                briefing_tail,
+                cached_prefix=shared_candidate_jd,
+                pin_provider="anthropic",
+                conn=conn,
+                job_id=job_id,
+            )
+            if keep_partial and not briefing:
+                briefing = first_briefing
+        if keep_partial and not briefing:
+            log_event("company_research_empty", job_id=job_id, company=company, role="briefing_writer")
+            return nothing
+
+    # Fit analysis: multi-dimensional assessment appended to briefing
+    # Stage 3 — fit_analyst (Perplexity, no caching)
+    fit_prompt = (
+        f"Analyze the fit between this candidate and this role.\n\n"
+        f"CANDIDATE PROFILE:\n{profile_text}\n\n"
+        f"MASTER RESUME:\n{master_text}\n\n"
+        f"Company: {company}\nTitle: {title}\n\n"
+        f"JD:\n{jd_text}\n\n"
+        f"COMPANY BRIEFING:\n{briefing}"
+    )
+    fit_analysis = run_role("fit_analyst", fit_prompt, conn=conn, job_id=job_id)
+
+    # Retry once when fit_analysis is empty or structurally incomplete.
+    if not _fit_analysis_is_complete(fit_analysis):
+        log_event("fit_analyst_retry", job_id=job_id, company=company, title=title, retry=1)
+        fit_analysis = run_role("fit_analyst", fit_prompt, conn=conn, job_id=job_id)
+
+    # Combine briefing and fit analysis into one document.
+    # The briefing ends with an Overall Recommendation verdict; fit analysis
+    # contains the Matrix/Probability/Strengths/Gaps detail that should sit
+    # BEFORE the verdict so the doc reads detail → synthesis → recommendation.
+    fit_score_avg = None
+    prob_score_avg = None
+    full_briefing = briefing
+    if fit_analysis:
+        rec_match = rec_re.search(briefing)
+        if approved_briefing:
+            # The approved text is fixed, so a missing recommendation would stop every try
+            # after paying for the fit analysis again. The job's copy says so instead (#1582).
+            briefing_pre, briefing_rec = split_recommendation(briefing)
+            if briefing_rec == NO_RECOMMENDATION:
+                log_event("speculative_briefing_no_recommendation", job_id=job_id, company=company)
+            full_briefing = f"{briefing_pre}\n\n---\n\n# Fit Analysis\n\n{fit_analysis}\n\n---\n\n{briefing_rec}"
+        elif rec_match:
+            briefing_pre = briefing[: rec_match.start()].rstrip()
+            briefing_rec = briefing[rec_match.start() :]
+            full_briefing = f"{briefing_pre}\n\n---\n\n# Fit Analysis\n\n{fit_analysis}\n\n---\n\n{briefing_rec}"
+        else:
+            full_briefing = f"{briefing}\n\n---\n\n# Fit Analysis\n\n{fit_analysis}"
+        # Parse scores from fit analysis for DB storage
+        # All scores are 0-100%. Fit Matrix section has 6 dimensions, Probability has 3.
+        try:
+            # Split on Probability Assessment heading to separate the two sections
+            parts = re.split(r"##\s*🎯\s*Probability Assessment", fit_analysis, maxsplit=1)
+            fit_section = parts[0] if parts else fit_analysis
+            prob_section = parts[1] if len(parts) > 1 else ""
+            fit_scores = [int(m.group(1)) for m in re.finditer(r":\s*(\d{1,3})%", fit_section)]
+            prob_scores = [int(m.group(1)) for m in re.finditer(r":\s*(\d{1,3})%", prob_section)]
+            if fit_scores:
+                fit_score_avg = round(sum(fit_scores) / len(fit_scores), 1)
+            if prob_scores:
+                prob_score_avg = round(sum(prob_scores) / len(prob_scores), 1)
+            log_event(
+                "fit_analysis",
+                company=company,
+                title=title,
+                fit_score=fit_score_avg,
+                probability_score=prob_score_avg,
+                fit_scores=fit_scores,
+                prob_scores=prob_scores,
+            )
+        except Exception:
+            pass
+
+    return CompanyResearch(
+        text=full_briefing, briefing=briefing, fit_score=fit_score_avg, probability_score=prob_score_avg
+    )
+
+
 def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_id: int | None = None) -> bool:
     """Phase A: company_researcher → briefing_writer → fit_analyst.
 
@@ -540,20 +713,9 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
         except Exception as e:  # noqa: BLE001 — projection is best-effort
             log_event("prep_cost_projection_failed", job_id=job_id, error=f"{type(e).__name__}: {e}")
 
-        # ── Build shared cached_prefix strings for Opus stages ──
-        # Stable content shared across briefing_writer, resume_tailor, cover_letter_writer,
-        # and recruiter_critic. Placed as cache_control-marked blocks so Anthropic can
-        # serve a prompt-cache hit on the second+ call within a batch prep session.
-        # Cross-role caching within a single prep run is deferred to #478.
+        # Logged only; the shared cached prefix itself is built in research_company().
         voice_samples = load_voice_samples()
         log_event("voice_samples_loaded", caller="prep_shared_prefix", chars=len(voice_samples))
-        shared_candidate_jd = (
-            f"CANDIDATE PROFILE:\n{profile_text}\n\n"
-            f"MASTER RESUME:\n{master_text}\n\n"
-            f"Company: {company}\nTitle: {title}\n\n"
-            f"JD:\n{jd_text}\n\n"
-            f"---\n\n"
-        )
 
         # ── Step 2: Company briefing FIRST — gives all downstream steps rich context ──
         # For synthetic rows (#131 speculative), the deep-research briefing was
@@ -628,108 +790,23 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
                     )
                     briefing = ""
 
-        if not briefing:
-            # Real-row flow OR synthetic-fallback when the speculative briefing is missing.
-            brief_prompt = f"Research {company} thoroughly.\nJob title: {title}\nJD:\n{jd_text}"
-            # Stage 1 — company_researcher (Perplexity, no caching)
-            raw_briefing = run_role("company_researcher", brief_prompt, conn=conn, job_id=job_id)
-
-            # Pass raw research through briefing_writer with candidate context for stories.
-            # Stage 2 — briefing_writer (Opus, cached_prefix=shared_candidate_jd)
-            briefing_tail = (
-                f"Format the following company research into a structured briefing 1-pager "
-                f"for {company}. Job: {title}.\n\n"
-                f"RAW RESEARCH:\n{raw_briefing}"
-            )
-            briefing = run_role(
-                "briefing_writer",
-                briefing_tail,
-                cached_prefix=shared_candidate_jd,
-                pin_provider="anthropic",
-                conn=conn,
-                job_id=job_id,
-            )
-
-            # ── Validate: briefing must end with an Overall Recommendation section ──
-            # The role prompt requires this verdict heading; model sometimes drops it.
-            # Retry once; if still missing, let downstream validator fail prep cleanly.
-            if not briefing or not rec_re.search(briefing):
-                log_event("briefing_missing_recommendation", job_id=job_id, company=company, retry=1)
-                briefing = run_role(
-                    "briefing_writer",
-                    briefing_tail,
-                    cached_prefix=shared_candidate_jd,
-                    pin_provider="anthropic",
-                    conn=conn,
-                    job_id=job_id,
-                )
-
-        # Fit analysis: multi-dimensional assessment appended to briefing
-        # Stage 3 — fit_analyst (Perplexity, no caching)
-        fit_prompt = (
-            f"Analyze the fit between this candidate and this role.\n\n"
-            f"CANDIDATE PROFILE:\n{profile_text}\n\n"
-            f"MASTER RESUME:\n{master_text}\n\n"
-            f"Company: {company}\nTitle: {title}\n\n"
-            f"JD:\n{jd_text}\n\n"
-            f"COMPANY BRIEFING:\n{briefing}"
+        # Empty for a real row, OR a synthetic one whose speculative briefing is missing: then the
+        # whole research runs. With the approved briefing, only the fit analysis does.
+        research = research_company(
+            conn,
+            job_id,
+            company,
+            title,
+            jd_text=jd_text,
+            profile_text=profile_text,
+            master_text=master_text,
+            approved_briefing=briefing,
         )
-        fit_analysis = run_role("fit_analyst", fit_prompt, conn=conn, job_id=job_id)
-
-        # Retry once when fit_analysis is empty or structurally incomplete.
-        if not _fit_analysis_is_complete(fit_analysis):
-            log_event("fit_analyst_retry", job_id=job_id, company=company, title=title, retry=1)
-            fit_analysis = run_role("fit_analyst", fit_prompt, conn=conn, job_id=job_id)
-
-        # Combine briefing and fit analysis into one document.
-        # The briefing ends with an Overall Recommendation verdict; fit analysis
-        # contains the Matrix/Probability/Strengths/Gaps detail that should sit
-        # BEFORE the verdict so the doc reads detail → synthesis → recommendation.
-        fit_score_avg = None
-        prob_score_avg = None
-        full_briefing = briefing
-        if fit_analysis:
-            rec_match = rec_re.search(briefing)
-            if reused_briefing:
-                # The approved text is fixed, so a missing recommendation would stop every try
-                # after paying for the fit analysis again. The job's copy says so instead (#1582).
-                briefing_pre, briefing_rec = split_recommendation(briefing)
-                if briefing_rec == NO_RECOMMENDATION:
-                    log_event("speculative_briefing_no_recommendation", job_id=job_id, company=company)
-                full_briefing = f"{briefing_pre}\n\n---\n\n# Fit Analysis\n\n{fit_analysis}\n\n---\n\n{briefing_rec}"
-            elif rec_match:
-                briefing_pre = briefing[: rec_match.start()].rstrip()
-                briefing_rec = briefing[rec_match.start() :]
-                full_briefing = f"{briefing_pre}\n\n---\n\n# Fit Analysis\n\n{fit_analysis}\n\n---\n\n{briefing_rec}"
-            else:
-                full_briefing = f"{briefing}\n\n---\n\n# Fit Analysis\n\n{fit_analysis}"
-            # Parse scores from fit analysis for DB storage
-            # All scores are 0-100%. Fit Matrix section has 6 dimensions, Probability has 3.
-            try:
-                # Split on Probability Assessment heading to separate the two sections
-                parts = re.split(r"##\s*🎯\s*Probability Assessment", fit_analysis, maxsplit=1)
-                fit_section = parts[0] if parts else fit_analysis
-                prob_section = parts[1] if len(parts) > 1 else ""
-                fit_scores = [int(m.group(1)) for m in re.finditer(r":\s*(\d{1,3})%", fit_section)]
-                prob_scores = [int(m.group(1)) for m in re.finditer(r":\s*(\d{1,3})%", prob_section)]
-                if fit_scores:
-                    fit_score_avg = round(sum(fit_scores) / len(fit_scores), 1)
-                if prob_scores:
-                    prob_score_avg = round(sum(prob_scores) / len(prob_scores), 1)
-                log_event(
-                    "fit_analysis",
-                    company=company,
-                    title=title,
-                    fit_score=fit_score_avg,
-                    probability_score=prob_score_avg,
-                    fit_scores=fit_scores,
-                    prob_scores=prob_scores,
-                )
-            except Exception:
-                pass
+        fit_score_avg = research.fit_score
+        prob_score_avg = research.probability_score
 
         with open(out["briefing_md"], "w") as f:
-            f.write(full_briefing)
+            f.write(research.text)
         render_md_to_docx(out["briefing_md"], out["briefing_docx"], has_yaml_frontmatter=True)
         _add_briefing_spacing(out["briefing_docx"])
 

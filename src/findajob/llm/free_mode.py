@@ -297,8 +297,8 @@ def message_for(
 # ── the launch gate (#1355) ──────────────────────────────────────────────
 
 # The roles each kind of launch calls, read off the real call sites. Phase A of
-# prep is ``prep/orchestrator.py`` lines 521-568 (the company researcher, the
-# briefing writer, the fit analyst); Phase B is lines 812-916 (tailor, change
+# prep is ``research_company`` in ``prep/orchestrator.py`` (the company researcher,
+# the briefing writer, the fit analyst); Phase B is lines 812-916 (tailor, change
 # reviewer, cover letter, critic) plus ``outreach_drafter``, which the
 # orchestrator's ``find_contacts`` subprocess calls at the tail (line 932).
 _PREP_PHASE_A = frozenset({"company_researcher", "briefing_writer", "fit_analyst"})

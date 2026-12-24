@@ -388,6 +388,7 @@ Each task: write the named tests, see them fail, implement, see them pass, commi
 | `docs/architecture/board-lifecycle.md` | Generator list (30/40-minute text, lock); Interviewing and re-run rows; gate list, order table and job-page route table; #1575 section (box also for unresearched jobs); new section on this run |
 | `docs/architecture/web-frontend.md` | Interviewing step states, new route |
 | `docs/architecture/file-map.md` | New module and test files |
+| `docs/architecture/find-prep-learn.md` | The company research step names `research_company()` |
 | `docs/usage.md` | "What you can do with a job"; "Interview prep" paragraph (line 437) |
 | `CHANGELOG.md` | New entry. Also correct the unreleased #1575 entry, which says such a job has no paste box |
 | Docstrings | `run_lock.py`, `scripts/watchdog.py`, `scripts/interview_prep.py`, `actions.py` |
