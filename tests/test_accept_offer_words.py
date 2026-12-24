@@ -573,8 +573,8 @@ def test_an_accepted_second_offer_is_listed_with_its_badge(base: Path, db: sqlit
 
 def test_the_queue_sentence_is_word_for_word() -> None:
     assert words.QUEUE_WONT_START == (
-        "1 job in the queue won't start. It goes back to how it was, and nothing you made is deleted.",
-        "{n} jobs in the queue won't start. They go back to how they were, and nothing you made is deleted.",
+        "1 job in the queue won't start. Nothing you made is deleted.",
+        "{n} jobs in the queue won't start. Nothing you made is deleted.",
     )
 
 

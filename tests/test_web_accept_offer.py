@@ -530,10 +530,10 @@ def test_the_sheet_says_nothing_about_an_empty_queue(client: TestClient, base: P
 @pytest.mark.parametrize(
     ("holds", "sentence"),
     [
-        ((None,), "1 job in the queue won't start. It goes back to how it was, and nothing you made is deleted."),
+        ((None,), "1 job in the queue won't start. Nothing you made is deleted."),
         (
             (None, "credit"),
-            "2 jobs in the queue won't start. They go back to how they were, and nothing you made is deleted.",
+            "2 jobs in the queue won't start. Nothing you made is deleted.",
         ),
     ],
 )

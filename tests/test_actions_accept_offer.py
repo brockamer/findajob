@@ -1176,6 +1176,24 @@ def test_the_queue_is_empty_before_the_first_step_runs(
     assert seen == [[]]  # committed: another connection already sees an empty queue
 
 
+def test_the_cleared_queue_is_logged_even_when_the_mark_then_fails(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _waiting_preps(db)
+    monkeypatch.setattr(actions, "_write_accept_mark", lambda *_: actions.ActionResult("busy"))
+
+    assert _accept(db, root).outcome == "busy"
+
+    [event] = _events(root, "offer_accept_queue_cleared")
+    assert (event["job_id"], event["count"]) == ("id_win", 3)
+
+
+def test_an_empty_queue_logs_no_clearing(root: Path, db: sqlite3.Connection) -> None:
+    _job(db, "offer", fp="win")
+    assert _accept(db, root).outcome == "done"
+    assert _events(root, "offer_accept_queue_cleared") == []
+
+
 @pytest.mark.parametrize("case", ["already", "wrong_stage", "not_found", "changed", "busy"])
 def test_a_refused_accept_keeps_the_queue(root: Path, db: sqlite3.Connection, case: str) -> None:
     _board(db)

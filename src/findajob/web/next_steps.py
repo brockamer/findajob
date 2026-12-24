@@ -630,22 +630,37 @@ def researching_steps(db: sqlite3.Connection, kept: frozenset[str], *, writing: 
 
 
 def queue_steps(
-    entries: Sequence[prep_queue.QueueEntry], block: Literal["budget", "credit"] | None = None
+    db: sqlite3.Connection,
+    entries: Sequence[prep_queue.QueueEntry],
+    block: Literal["budget", "credit"] | None = None,
 ) -> tuple[Step, ...]:
     """One card for the jobs in line, then one for the held jobs (#1523). No card per job.
 
     ``entries`` is one read of ``prep_queue.rows``. ``block`` is ``actions.waiting_block``, what stops a
-    held job from starting now; it words the held card only. Both cards open the Researching list, where
-    each job is named and the held ones can be started.
+    held job from starting now; it words the held card only. A card about one job opens that job's page,
+    and a card about several opens the Researching list, where each is named and the held ones can be
+    started. A one-job card carries its job in its key, so the poll sees when the job is another.
     """
-    held = sum(1 for entry in entries if entry.hold_reason)
-    in_line = len(entries) - held
-    button = Action(SEE_THEM, all_jobs.view_url("researching"), "ghost")
+    in_line = [entry.job_id for entry in entries if not entry.hold_reason]
+    held = [entry.job_id for entry in entries if entry.hold_reason]
+    singles = [ids[0] for ids in (in_line, held) if len(ids) == 1]
+    marks = ",".join("?" * len(singles))
+    found = db.execute(f"SELECT id, fingerprint FROM jobs WHERE id IN ({marks})", singles) if singles else ()
+    fingerprints = {row[0]: row[1] for row in found}
+
+    def card(name: str, job_ids: list[str], title: str) -> Step:
+        fingerprint = fingerprints.get(job_ids[0]) if len(job_ids) == 1 else None
+        if fingerprint is None:
+            button = Action(SEE_THEM, all_jobs.view_url("researching"), "ghost")
+            return _step(RESEARCHING, f"queue:{name}", title, "", button)
+        button = Action(OPEN, job_page_url(fingerprint) + NEXT_ORIGIN.query(), "ghost")
+        return _step(RESEARCHING, f"queue:{name}:{fingerprint}", title, "", button)
+
     cards: list[Step] = []
     if in_line:
-        cards.append(_step(RESEARCHING, "queue:in_line", queue_words.next_in_line(in_line), "", button))
+        cards.append(card("in_line", in_line, queue_words.next_in_line(len(in_line))))
     if held:
-        cards.append(_step(RESEARCHING, "queue:held", queue_words.next_held(block, held), "", button))
+        cards.append(card("held", held, queue_words.next_held(block, len(held))))
     return tuple(cards)
 
 
@@ -1180,7 +1195,7 @@ def build(
         *rejection_steps(db, email_targets),
     )
     waiting = prep_queue.rows(db)
-    researching = (*researching_steps(db, kept, writing=ready.writing), *queue_steps(waiting, block))
+    researching = (*researching_steps(db, kept, writing=ready.writing), *queue_steps(db, waiting, block))
     rules = rule_steps(db)
     zone = tz or local_tz()
     spent = (

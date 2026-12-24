@@ -26,6 +26,7 @@ from findajob.openrouter_credits import CreditInfo, CreditLookup
 from findajob.web import decide, new_matches, next_steps, setup_reminders, update_check
 from findajob.web.app import create_app
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG
+from findajob.web.return_to import NEXT_ORIGIN, job_page_url
 from findajob.web.routes import materials
 from findajob.web.routes import next_steps as next_route
 from tests.conftest import init_test_db
@@ -1211,8 +1212,8 @@ def test_waiting_block_is_asked_once_outside_the_snapshot_with_a_job_held(
 ) -> None:
     _queue(base, "h0", hold="budget")
     _queue(base, "h1", hold="credit")
-    block.answer = "credit"
-    assert "2 jobs are waiting because your OpenRouter credit is used up" in _text(client)
+    block.answer = "budget"
+    assert "2 jobs are waiting because your monthly budget is used up" in _text(client)
     assert block.outside == [True]
 
 
@@ -1222,15 +1223,50 @@ def test_a_job_held_after_the_first_look_still_gets_the_block(
     """A 402 can hold the line between the route's look and its snapshot."""
     _queue(base, "h", hold="credit")
     monkeypatch.setattr(next_route, "_any_held", lambda db: False)
-    block.answer = "credit"
-    assert "1 job is waiting because your OpenRouter credit is used up" in _text(client)
+    block.answer = "budget"
+    assert "1 job is waiting because your monthly budget is used up" in _text(client)
     assert block.outside == [True]
 
 
-def test_the_queue_card_links_to_the_researching_list(base: Path, client: TestClient, block: _Block) -> None:
-    _queue(base, "q")
+def _queue_links(client: TestClient) -> list[tuple[str | None, str]]:
+    """The queue cards' buttons: the links labelled "Open" or "See them"."""
     links = [(a.get("href"), text.strip()) for a, text in _anchors(_page(client))]
-    assert ("/jobs/?view=researching", "See them") in links
+    return [(href, label) for href, label in links if label in ("Open", "See them")]
+
+
+@pytest.mark.parametrize("hold", [None, "budget"], ids=["in_line", "held"])
+def test_a_card_about_one_waiting_job_opens_that_job(
+    base: Path, client: TestClient, block: _Block, hold: str | None
+) -> None:
+    _queue(base, "q", hold=hold)
+    assert _queue_links(client) == [(job_page_url("q") + NEXT_ORIGIN.query(), "Open")]
+
+
+@pytest.mark.parametrize("hold", [None, "budget"], ids=["in_line", "held"])
+def test_a_card_about_several_waiting_jobs_links_to_the_researching_list(
+    base: Path, client: TestClient, block: _Block, hold: str | None
+) -> None:
+    _queue(base, "q0", hold=hold)
+    _queue(base, "q1", hold=hold)
+    assert _queue_links(client) == [("/jobs/?view=researching", "See them")]
+
+
+def test_each_queue_card_opens_its_own_job(base: Path, client: TestClient, block: _Block) -> None:
+    _queue(base, "q0")
+    _queue(base, "h0", hold="budget")
+    assert _queue_links(client) == [
+        (job_page_url("q0") + NEXT_ORIGIN.query(), "Open"),
+        (job_page_url("h0") + NEXT_ORIGIN.query(), "Open"),
+    ]
+
+
+def test_the_digest_changes_when_the_one_waiting_job_is_another(base: Path, client: TestClient, block: _Block) -> None:
+    """The card's words are the same, so without the job in its key the poll would keep the old link."""
+    _queue(base, "q0")
+    other = seed_job(base, fingerprint="q1", url="https://example.org/q1")
+    before = _poll_url(client)
+    _sql(base, "UPDATE prep_queue SET job_id = ?", other)
+    assert _poll_url(client) != before
 
 
 def test_the_page_polls_for_a_row_in_line_and_stops_when_it_is_held(

@@ -19,6 +19,7 @@ from findajob import background_tasks, user_rules
 from findajob.openrouter_credits import CreditInfo, CreditLookup
 from findajob.title_rule_audit import FlaggedRule
 from findajob.web import all_jobs, decide, job_documents, new_matches, next_steps, return_to, update_check
+from findajob.web.return_to import NEXT_ORIGIN, job_page_url
 from tests.job_page_seed import add_stage, make_base, make_folder, seed_job
 
 TODAY = date(2026, 3, 30)
@@ -1620,8 +1621,12 @@ def test_jobs_in_line_are_one_summary_card_and_no_card_each(
     home = _build(base, db)
 
     [card] = home.researching
-    assert (card.kind, card.key, card.title, card.line) == (next_steps.RESEARCHING, "queue:in_line", title, "")
-    assert card.actions == (next_steps.Action("See them", all_jobs.view_url("researching"), "ghost"),)
+    if count == 1:
+        key, action = "queue:in_line:q0", next_steps.Action("Open", job_page_url("q0") + NEXT_ORIGIN.query(), "ghost")
+    else:
+        key, action = "queue:in_line", next_steps.Action("See them", all_jobs.view_url("researching"), "ghost")
+    assert (card.kind, card.key, card.title, card.line) == (next_steps.RESEARCHING, key, title, "")
+    assert card.actions == (action,)
     assert home.steps == ()  # a queued job is not in Decide
     assert home.empty is None  # something is still to be worked on
     assert home.held is False

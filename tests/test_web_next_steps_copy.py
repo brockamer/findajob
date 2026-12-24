@@ -395,7 +395,7 @@ VARIANTS: tuple[Variant, ...] = (
         "queue-one",
         _queue(None),
         _kinds("queue"),
-        ("1 job queued", "See them"),
+        ("1 job queued", "Open"),
         ("jobs queued", "waiting", "Decide on", "All done for today."),
     ),
     Variant(
@@ -418,20 +418,6 @@ VARIANTS: tuple[Variant, ...] = (
         _kinds("queue"),
         ("2 jobs are waiting because your monthly budget is used up",),
         ("job is waiting", "queued", "OpenRouter"),
-    ),
-    Variant(
-        "queue-held-credit-one",
-        _queue("credit", block="credit"),
-        _kinds("queue"),
-        ("1 job is waiting because your OpenRouter credit is used up",),
-        ("jobs are waiting", "queued", "monthly budget"),
-    ),
-    Variant(
-        "queue-held-credit-many",
-        _queue("credit", "credit", block="credit"),
-        _kinds("queue"),
-        ("2 jobs are waiting because your OpenRouter credit is used up",),
-        ("job is waiting", "queued", "monthly budget"),
     ),
     Variant(
         "queue-held-free-to-start-one",
@@ -919,6 +905,29 @@ def test_no_state_shows_money_versions_codes_or_internal_words(
     assert ZONE not in html and "Tokyo" not in html, variant.name
     for version in SEEDED_VERSIONS:
         assert version not in html, (variant.name, version)
+
+
+@pytest.mark.parametrize(
+    ("holds", "words"),
+    [
+        (("credit",), "1 job is waiting because your OpenRouter credit is used up"),
+        (("credit", "credit"), "2 jobs are waiting because your OpenRouter credit is used up"),
+    ],
+    ids=["one", "many"],
+)
+def test_the_credit_card_names_openrouter(
+    holds: tuple[str, ...],
+    words: str,
+    base: Path,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    _config: dict[str, Path],
+) -> None:
+    """Without :func:`_render`: these approved words name OpenRouter, which the plain-copy check refuses."""
+    _queue(*holds, block="credit")(base, monkeypatch, _config)
+    response = client.get("/next/")
+    assert response.status_code == 200
+    assert words in visible_text(response.text)
 
 
 def test_an_outreach_job_never_shows_its_prefix(base: Path, client: TestClient) -> None:

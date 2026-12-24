@@ -73,8 +73,8 @@ ARCHIVE_HELP = (
 NOTHING_WAITING = "No jobs are waiting for you."
 # Jobs in the prep queue, held ones included (#1523). Accepting empties it, whatever is ticked.
 QUEUE_WONT_START = (
-    "1 job in the queue won't start. It goes back to how it was, and nothing you made is deleted.",
-    "{n} jobs in the queue won't start. They go back to how they were, and nothing you made is deleted.",
+    "1 job in the queue won't start. Nothing you made is deleted.",
+    "{n} jobs in the queue won't start. Nothing you made is deleted.",
 )
 YES_BUTTON = "Yes, I accepted"
 CANCEL_BUTTON = "Cancel"
@@ -186,6 +186,7 @@ def steps_ran(result: actions.AcceptResult) -> bool:
 
     ``False`` for every answer of the gate's pre-check, which does nothing. Also ``False`` when the
     steps ran and found nothing to do (already paused, nothing to archive): nothing to report.
+    The prep queue is emptied before the steps and does not count here (#1523).
     """
     withdrew = result.withdrew
     return bool(

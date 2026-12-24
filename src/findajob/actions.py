@@ -4336,7 +4336,8 @@ def request_accept_offer(
     unmarked and a second run completes it. A step that fails is logged
     (``offer_accept_step_incomplete``) and the next one still runs; nothing is rolled back. If
     another request marked the job first the answer is still ``done``. ``busy`` or
-    ``wrong_stage`` from the mark itself mean the steps ran and the job is not marked.
+    ``wrong_stage`` from the mark itself mean the steps ran and the job is not marked; the queue
+    is already empty by then, and ``offer_accept_queue_cleared`` has recorded how many rows left it.
 
     ``base`` is where the pause file lives. The connection must have no open transaction.
     """
@@ -4371,6 +4372,8 @@ def request_accept_offer(
     if moved:
         return AcceptResult("changed")
     job_id = job["id"]
+    if queue_cleared:  # logged now, so a mark that fails later still leaves a record
+        _log_quietly("offer_accept_queue_cleared", job_id=job_id, count=queue_cleared)
 
     pause: Literal["off", "done", "already", "failed"] = _accept_pause(job_id, base) if pause_search else "off"
     withdrew, withdraw_error = _accept_withdraw(db, job_id, targets)

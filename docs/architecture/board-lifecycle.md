@@ -123,6 +123,7 @@ The decide deck (`GET /decide/`, #1402) posts to `research`, `later`, `pass` and
 | `write` | `request_continue_prep(resurface_kept_briefing=True)` | `/continue-prep`, `/materials/{fp}/continue-prep` |
 | `redo-drafts` | `request_regenerate` | `/regenerate`, `/materials/{fp}/regenerate` |
 | `later` | `request_waitlist` | `/waitlist` |
+| `leave-queue` | `request_leave_prep_queue` (not a stage change; see [The prep queue](#the-prep-queue-1523)) | none |
 | `pass` | `request_reject` | `/reject`, `/materials/{fp}/reject` |
 | `applied` | `request_apply` (redirects with `?done=applied`) | `/apply` |
 | `undo-applied` (HTMX) | `request_un_apply` | `/un-apply` |
@@ -303,7 +304,7 @@ Two jobs can both be accepted: a second offer accepted with Withdrew unticked ke
 
 It runs in this order. **The mark is written last.**
 
-1. **Pre-check** under `BEGIN IMMEDIATE`, then release: unknown fingerprint (`not_found`); not at Offer, archived or a duplicate (`wrong_stage`); already marked (`already`); with Withdrew ticked, `seen` differs from the digest of the open applications now (`changed`). A locked database is `busy`. None of these does anything. The list to withdraw is taken here, under the same lock as the digest. When every check passes, the same transaction empties [the prep queue](#the-prep-queue-1523), held jobs included, whatever is ticked.
+1. **Pre-check** under `BEGIN IMMEDIATE`, then release: unknown fingerprint (`not_found`); not at Offer, archived or a duplicate (`wrong_stage`); already marked (`already`); with Withdrew ticked, `seen` differs from the digest of the open applications now (`changed`). A locked database is `busy`. None of these does anything. The list to withdraw is taken here, under the same lock as the digest. When every check passes, the same transaction empties [the prep queue](#the-prep-queue-1523), held jobs included, whatever is ticked, and `offer_accept_queue_cleared` logs how many rows left it (when any did).
 2. **Pause** (`search_pause.pause`), so that no new scheduled search starts.
 3. **Withdraw** exactly the list from step 1, through `request_withdraw`, `BULK_CAP` at a time, with no notices. Each withdrawal is one conditional `UPDATE`: the application is unarchived and at the stage the page showed, and the accepted job is still at Offer, unarchived and not a duplicate. An application that fails this is `skipped`.
 4. **Sweep** the default lists (Waiting for you to decide, Ready for you) at any age. It does not run when the accepted job is no longer an open offer (`sweep` is `None`).
