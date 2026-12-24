@@ -60,13 +60,18 @@ window.jobPage = {
 
 // After an action the server redirects to ?done=<code> (the "Marked as applied" toast, the
 // "hidden" notice) or ?action_error=<code> (a refusal notice). Take both out of the address bar
-// so a reload or a shared link does not show them again. The page is the same, so the URL stays
-// the page's own (no hx-push-url, #1218).
+// so a reload or a shared link does not show them again. An accepted offer's result parameters
+// (acc_*, #1468) go too, so a reload does not replay the celebration. The page is the same, so
+// the URL stays the page's own (no hx-push-url, #1218).
 (function () {
   try {
     var url = new URL(window.location.href);
     var seen = false;
-    ['done', 'action_error'].forEach(function (name) {
+    var names = ['done', 'action_error'];
+    url.searchParams.forEach(function (value, name) {
+      if (name.indexOf('acc_') === 0) names.push(name);
+    });
+    names.forEach(function (name) {
       if (url.searchParams.has(name)) {
         url.searchParams.delete(name);
         seen = true;

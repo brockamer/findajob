@@ -1,0 +1,22 @@
+{#
+  What "I accepted this offer" did (#1468), at the top of the actions block.
+  Context: card (accept_offer.ResultCard), accept_words (the accept_offer module), withdrawn_url.
+  The celebration belongs to the title: a card with no title draws no pieces. The pieces are
+  decoration only, and ui.css draws them only where motion is allowed.
+#}
+{% from "ui/_components.html" import button %}
+<div class="accept-card card pad" role="status">
+  {% if card.title %}
+  <div class="confetti" aria-hidden="true">{% for _ in range(14) %}<span></span>{% endfor %}</div>
+  <h2>{{ card.title }}</h2>
+  {% endif %}
+  {% if card.lead %}<p>{{ card.lead }}</p>{% endif %}
+  {% for line in card.lines %}<p>{{ line }}</p>{% endfor %}
+  {% if card.resume or card.withdrawn_link or card.undo_batch %}
+  <div class="job-buttons">
+    {% if card.resume %}{{ button(accept_words.RESUME_LINK, "ghost", href="/settings/pause/") }}{% endif %}
+    {% if card.withdrawn_link %}{{ button(accept_words.WITHDRAWN_LINK, "ghost", href=withdrawn_url) }}{% endif %}
+    {% if card.undo_batch %}{{ button(accept_words.UNDO_SWEEP_BUTTON, "ghost", form="/settings/archive-old/undo/" ~ card.undo_batch) }}{% endif %}
+  </div>
+  {% endif %}
+</div>

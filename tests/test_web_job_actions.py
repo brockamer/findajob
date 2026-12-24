@@ -820,6 +820,7 @@ def _drafts_job(base: Path, stage: str = "materials_drafted", **cols: object) ->
             "interview",
             [("offer", "Got an offer"), ("they-passed", "They passed"), ("undo-interview", "Undo interview")],
         ),
+        # "I accepted this offer" opens a sheet, so it is pinned in test_web_accept_offer.py.
         ("offer", [("interview", "Interview scheduled"), ("they-passed", "They passed")]),
         ("not_selected", [("undo-they-passed", "Undo — they didn't pass")]),
         ("withdrawn", [("undo-withdrew", "Undo withdraw"), ("keep-as-backup", "Keep as a backup")]),

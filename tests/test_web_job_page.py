@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from findajob import cost_rollups
+from findajob import actions, cost_rollups
 from findajob.web import job_actions, job_documents, job_story
 from findajob.web.routes import jobs as jobs_route
 from tests.job_page_seed import (
@@ -1482,3 +1482,39 @@ def test_reading_a_closed_job_writes_nothing(base: Path) -> None:
     assert client.get("/jobs/fp/").status_code == 200
     assert client.get("/jobs/").status_code == 200
     assert dump() == before
+
+
+# ── "Offer accepted" (#1468) ──
+
+
+def _accept(base: Path, fp: str) -> None:
+    """Mark a seeded Offer job as accepted through the real gate, with every step off."""
+    conn = sqlite3.connect(base / "pipeline.db")
+    conn.row_factory = sqlite3.Row
+    try:
+        result = actions.request_accept_offer(
+            conn, fp, pause_search=False, withdraw=False, seen="", archive_waiting=False, base=base
+        )
+    finally:
+        conn.close()
+    assert result.outcome == "done"
+
+
+def test_the_job_page_says_offer_accepted(base: Path) -> None:
+    seed_job(base, stage="offer")
+    assert "Offer accepted" not in _page(base)
+    _accept(base, "fp")
+    assert re.search(r'class="pill[^"]*">\s*Offer accepted\s*<', _page(base))
+
+
+def test_the_job_page_of_an_archived_accepted_offer_keeps_the_badge(base: Path) -> None:
+    """The job page pill follows the job's stage; only the lists read "Archived" for it."""
+    seed_job(base, stage="offer")
+    _accept(base, "fp")
+    conn = sqlite3.connect(base / "pipeline.db")
+    conn.row_factory = sqlite3.Row
+    try:
+        actions.archive_jobs(conn, ["id-fp"])
+    finally:
+        conn.close()
+    assert re.search(r'class="pill[^"]*">\s*Offer accepted\s*<', _page(base))

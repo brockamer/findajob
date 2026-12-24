@@ -21,13 +21,13 @@ reload repeats it until the user navigates away (D8).
 
 from __future__ import annotations
 
-import hashlib
 import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from findajob import actions
+from findajob.list_digest import list_digest as list_digest  # the routes read it from here
 from findajob.web.job_actions import BRING_BACK_FROM_ARCHIVE
 from findajob.web.job_story import display_title
 from findajob.web.return_to import parse_fingerprint
@@ -97,11 +97,6 @@ VIEW_ACTIONS: dict[str, tuple[str, ...]] = {
 
 MAX_NAMED = 5
 RESULT_CODES = frozenset({*actions.BULK_ACTIONS, "over", "changed"})
-
-
-def list_digest(fingerprints: Sequence[str]) -> str:
-    """A short digest of a view's fingerprint set; "Select all" carries it so the server can tell the list moved."""
-    return hashlib.sha256("\n".join(sorted(fingerprints)).encode()).hexdigest()[:16]
 
 
 _NUMBER_RE = re.compile(r"^[0-9]{1,3}\Z")

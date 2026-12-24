@@ -1,0 +1,53 @@
+{#
+  The "I accepted this offer" sheet (#1468): three ticked steps and the names they touch.
+  Context: base, oq (from _sheets.html), accept_sheet (accept_offer.SheetView), accept_words
+  (the accept_offer module). A plain form; Cancel is its own dialog form outside it.
+  The sheet sits outside the #actions block, so it has its own second-click guard: after the first
+  submit it is inert until the page is shown again (pageshow, from the back/forward cache).
+#}
+{% from "ui/_components.html" import sheet, pill %}
+{% call sheet("accept-offer", accept_words.SHEET_TITLE) %}
+<div class="accept-offer" x-data="{ sent: false }" @pageshow.window="sent = false" :inert="sent">
+  <p>{{ accept_words.SHEET_INTRO }}</p>
+  <form id="accept-offer-form" method="post" action="{{ base }}/accepted{{ oq }}"
+        @submit="if (sent) $event.preventDefault(); sent = true">
+    <input type="hidden" name="{{ accept_words.FIELD_SEEN }}" value="{{ accept_sheet.seen }}">
+    <div class="accept-step">
+      {% if accept_sheet.paused %}
+      <p>{{ accept_words.ALREADY_PAUSED }}</p>
+      {% else %}
+      <label><input type="checkbox" name="{{ accept_words.FIELD_PAUSE }}" value="1" checked> {{ accept_words.PAUSE_LABEL }}</label>
+      <p class="muted small">{{ accept_words.PAUSE_HELP }}</p>
+      {% endif %}
+    </div>
+    <div class="accept-step">
+      {% if accept_sheet.withdraw_label %}
+      <label><input type="checkbox" name="{{ accept_words.FIELD_WITHDRAW }}" value="1" checked> {{ accept_sheet.withdraw_label }}</label>
+      <p class="muted small">{{ accept_words.WITHDRAW_HELP }}</p>
+      <details>
+        <summary>{{ accept_words.SHOW_THEM }}</summary>
+        <ul>
+          {% for a in accept_sheet.applications %}
+          <li>{{ a.title }}{% if a.company %} · {{ a.company }}{% endif %} {{ pill(a.status) }}</li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% else %}
+      <p>{{ accept_words.NO_APPLICATIONS }}</p>
+      {% endif %}
+    </div>
+    <div class="accept-step">
+      {% if accept_sheet.archive_label %}
+      <label><input type="checkbox" name="{{ accept_words.FIELD_ARCHIVE }}" value="1" checked> {{ accept_sheet.archive_label }}</label>
+      <p class="muted small">{{ accept_words.ARCHIVE_HELP }}</p>
+      {% else %}
+      <p>{{ accept_words.NOTHING_WAITING }}</p>
+      {% endif %}
+    </div>
+  </form>
+  <div class="sheet-actions">
+    <button class="btn primary" type="submit" form="accept-offer-form">{{ accept_words.YES_BUTTON }}</button>
+    <form class="inline-form" method="dialog"><button class="btn ghost" type="submit">{{ accept_words.CANCEL_BUTTON }}</button></form>
+  </div>
+</div>
+{% endcall %}

@@ -267,7 +267,7 @@ The buttons depend on where the job is.
 | **Later** | **Bring back**, **Bring back and research**, **Pass ▾** |
 | **Applied** | **Interview scheduled**, **Got an offer**, **They passed**, **I withdrew**, **I withdrew — keep as a backup** |
 | **Interviewing** | **Got an offer**, **They passed**, **I withdrew**, **I withdrew — keep as a backup**, **Undo interview** |
-| **Offer** | **Interview scheduled**, **They passed**, **I withdrew**, **I withdrew — keep as a backup** |
+| **Offer** | **I accepted this offer**, **Interview scheduled**, **They passed**, **I withdrew**, **I withdrew — keep as a backup**. See [When you accept an offer](#when-you-accept-an-offer) |
 | **You passed** | **Undo pass**, **Change reason** |
 | **They passed** | **Undo — they didn't pass**, **Change reason**, **This rejection was for a different job…** |
 | **Withdrew** | **Undo withdraw**, **Keep as a backup** |
@@ -278,6 +278,25 @@ A speculative job says **I sent it** where another job says **I applied**, and h
 **Pass** is a separate choice from the rest: it removes the job with a reason. findajob records the reason for the weekly rule suggestions and for the learning trial (see [Similar to jobs you turned down](#materials-on-the-job-page)); it does not change the next day's scores by itself. It is not offered while research runs.
 
 **Interview scheduled** also writes interview-prep materials in the job's folder. **They passed** records why in the reason list; the reason you record there doesn't count the way your own passes do: it never feeds rule suggestions or counts as a turned-down job. The buttons in the table that start with **Undo** take a move back.
+
+### When you accept an offer
+
+On a job at Offer, choose **I accepted this offer**. findajob shows three things it can do for you. All three are ticked. Untick anything you don't want.
+
+- **Pause my search.** findajob stops looking for new jobs and sending reminders until you resume. A search that is already running finishes first, so it can still add jobs. If your search is already paused, there is no box. See [Pausing your search](#pausing-your-search).
+- **Mark your other open applications as Withdrew.** Open applications are the ones at Applied, Interviewing or Offer. **Show them** lists each one before you decide. This only updates findajob. It does not tell the employers, so let them know yourself. Jobs in Backup are not changed.
+- **Archive the jobs still waiting.** These are the jobs waiting for you to decide and the jobs with research or drafts ready, however old they are. Their files stay saved. Jobs you saved for later stay where they are.
+
+Choose **Yes, I accepted**. The job now says **Offer accepted**, and its page shows what findajob did. findajob sends no phone notices for this.
+
+Sometimes not every step works. The page then says which one and how to finish it yourself. An application is left alone if it changed while findajob was working, or if findajob is still working on it. If the offer itself is moved or archived while findajob is working, findajob leaves the rest alone. If the offer could not be marked as accepted, the page says so.
+
+To take things back:
+
+- **Your search:** **Resume your search**.
+- **Withdrawn applications:** **Undo withdraw** on each job's page. There is no undo for all of them at once.
+- **Archived jobs:** **Undo this sweep**, on the result or on the Archived list in All jobs. You can also use **Bring back** on one job.
+- **The accepted mark:** **I didn't accept this offer**. It only removes the mark. Your search, your applications and your archived jobs stay as they are.
 
 ### Hide jobs like this
 
@@ -431,6 +450,8 @@ It counts the jobs you applied to that have an answer: an interview, an offer, a
 
 Under **Details**, one line per group of matches gives the jobs with an answer, and the interviews and offers among them. The groups are Weak or fair matches (score 6 or lower), Good matches (7), Strong matches (8) and Very strong matches (9–10). An offer also counts as an interview. A group with fewer than five answered jobs reads "not enough answers yet". When any are waiting, a last line says how many applications are still waiting to hear back.
 
+An application you withdraw before the company answers is no longer counted as "no reply", even if it was counted before. This matters when you [accept an offer](#when-you-accept-an-offer) and withdraw many applications at once.
+
 **When it has nothing to show:** the page says "Not enough answers yet" until you have at least 30 answered applications, at least five interviews, and at least two of the groups above with five answered jobs each. A new instance, or one with few applications, stays on that sentence; it fills in as more applications get a reply or go 30 days without one.
 
 ---
@@ -443,7 +464,7 @@ Spending shows what findajob's AI work has cost, each figure as your AI provider
 
 ## Pausing your search
 
-**Setup → Settings → Pause search** (`/settings/pause/`) stops findajob's scheduled work when you want a break or have found a job. While the search is paused, findajob doesn't look for new jobs or new companies and doesn't send reminders or summaries, so it spends nothing on its own. A search already running finishes first.
+**Setup → Settings → Pause search** (`/settings/pause/`) stops findajob's scheduled work when you want a break or have found a job. While the search is paused, findajob doesn't look for new jobs or new companies and doesn't send reminders or summaries, so it spends nothing on its own. A search already running finishes first, so it can still add jobs. You can also pause when you [accept an offer](#when-you-accept-an-offer).
 
 Some work keeps going. findajob still checks your email for rejections, and you can still research a job or prepare for an interview; those still count toward your monthly budget. **Search now** is not available while paused: the Decide page says the search is paused and offers **Resume search**.
 
@@ -454,6 +475,8 @@ Next steps shows **Search paused since <date>.** with a **Resume search** button
 **Setup** in the top bar holds everything that isn't a daily page: **Add a job** (`/ingest/`), **Your profile and search files** (`/config/`), **Settings**, **Archive old jobs**, **Spending**, **Tools**, **Help** (these docs) and **About**, which shows the version you run, what is new in it and a link to Help. The bell next to it lists notifications.
 
 **Archive old jobs** (`/settings/archive-old/`) clears out jobs that have waited a long time. Type a number of days (30 to start), and the page counts the jobs found that long ago in each of three lists: **Waiting for you to decide**, **Ready for you** and **Later**. The first two are ticked and Later is not. **Archive ticked jobs** archives them all as one sweep. An archived job keeps its documents and history, stays out of your lists and comes back with Bring back. **Undo this sweep** brings back the whole sweep, from the result on that page or from the Archived list on All jobs. findajob never archives a job it hasn't looked at yet, a job it's researching right now, or a job you've applied to, passed on or withdrawn from, or that the company turned down.
+
+When you [accept an offer](#when-you-accept-an-offer), findajob can archive the jobs in the first two lists for you, however old they are.
 
 ---
 

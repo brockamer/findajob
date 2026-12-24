@@ -38,6 +38,10 @@ from findajob.web.title_drafting import draft_title_pattern, draft_title_tokens
 PASS_LABEL = "Pass ▾"
 HIDE_LABEL = "Hide jobs like this…"
 DIFFERENT_JOB_LABEL = "This rejection was for a different job…"
+# The two buttons of an accepted offer (#1468). ``accept_offer`` reads them from here: it imports
+# this module (through ``all_jobs_bulk``), so the words cannot be imported the other way.
+ACCEPT_LABEL = "I accepted this offer"
+UNACCEPT_LABEL = "I didn't accept this offer"
 
 KEEP_LABEL = "Looks fine — keep it"
 HEADING_CHECK = "Check this one"
@@ -52,6 +56,7 @@ CONFIRM_UNDO_PASS = "findajob will forget why you passed. Undo?"
 SHEET_REDO = "redo-drafts"
 SHEET_UNDO_PASS = "undo-pass"
 SHEET_DIFFERENT_JOB = "different-job"
+SHEET_ACCEPT = "accept-offer"
 SHEET_HIDE = "hide-like-this"
 
 # The reason a company rejection moves with it when the source has none, and the board's own
@@ -370,6 +375,7 @@ def build_panel(
     current_reason: str = "",
     short_posting: bool = False,
     weak_match: bool = False,
+    accepted: bool = False,
 ) -> ActionPanel:
     """The actions for one job, from its stage and a few facts about it.
 
@@ -381,7 +387,8 @@ def build_panel(
     a closed job. ``short_posting`` is :func:`is_short_posting` of the stored posting.
     ``weak_match`` is ``actions.is_weak_match`` of the job's score: the board counts the job
     as a weak match, so a ``scored`` job offers "Looks fine — keep it" as the Archive tab's
-    Promote does.
+    Promote does. ``accepted`` is ``actions.offer_accepted``: at Offer it swaps the accept
+    button (which opens its own sheet, ``_accept_sheet.html``) for the one that takes it back.
 
     A job findajob is working on gets no buttons that start work or move the folder. A job
     before research (found but not yet looked at), a job being researched and a duplicate get
@@ -432,7 +439,7 @@ def build_panel(
         panel.buttons.append(Button(PASS_LABEL, "pass", "ghost"))
         panel.pass_reasons = chips
     elif stage in _APPLIED_GROUP:
-        panel.buttons = _applied_group_buttons(stage)
+        panel.buttons = _applied_group_buttons(stage, accepted)
     elif stage == "rejected":
         if set_aside:
             panel.buttons = [Button("Bring it back", "undo-pass", "primary")]
@@ -462,7 +469,7 @@ def build_panel(
     return panel
 
 
-def _applied_group_buttons(stage: str) -> list[Button]:
+def _applied_group_buttons(stage: str, accepted: bool = False) -> list[Button]:
     """Applied, Interviewing, Offer and a reply received: what the user can record next."""
     interview = Button("Interview scheduled", "interview", "primary")
     offer = Button("Got an offer", "offer")
@@ -470,7 +477,10 @@ def _applied_group_buttons(stage: str) -> list[Button]:
     withdrew = Button("I withdrew", "withdrew")
     backup = Button("I withdrew — keep as a backup", "withdrew-backup")
     if stage == "offer":
-        return [interview, passed, withdrew, backup]
+        rest = [Button("Interview scheduled", "interview"), passed, withdrew, backup]
+        if accepted:
+            return [*rest, Button(UNACCEPT_LABEL, "not-accepted", "ghost")]
+        return [Button(ACCEPT_LABEL, "accepted", "primary", sheet=SHEET_ACCEPT), *rest]
     # No "Interview scheduled" at interview: a second click re-runs the paid interview prep.
     # The redo is its own button with a confirm sheet, in the prep pack (_pack.html).
     if stage == "interview":

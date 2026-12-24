@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from findajob import classification
+from findajob import actions, classification
 from findajob.web import all_jobs, decide, job_actions, job_story, new_matches
 from findajob.web.company_history import fetch_company_history
 from findajob.web.filters.url import ParsedFilters
@@ -947,3 +947,53 @@ def test_the_row_carries_closed_only_once_the_posting_is_closed(base: Path) -> N
     add_posting_check(base, seed_job(base, fingerprint="once"), missed="2026-03-10 08:00:00")
     seed_job(base, fingerprint="none")
     assert [_rv(base, fp).posting_pill for fp in ("gone", "once", "none")] == ["Closed", "", ""]
+
+
+# ── "Offer accepted" (#1468) ──
+
+
+def _accept(base: Path, fp: str) -> None:
+    """Mark a seeded Offer job as accepted through the real gate, with every step off."""
+    conn = _conn(base)
+    try:
+        result = actions.request_accept_offer(
+            conn, fp, pause_search=False, withdraw=False, seen="", archive_waiting=False, base=base
+        )
+    finally:
+        conn.close()
+    assert result.outcome == "done"
+
+
+def test_an_accepted_offer_reads_offer_accepted_in_the_offer_and_all_lists(base: Path) -> None:
+    seed_job(base, fingerprint="acc", stage="offer")
+    seed_job(base, fingerprint="plain", stage="offer", company="Northfield Depot")
+    _accept(base, "acc")
+    for view in ("offer", "all"):
+        assert (_rv(base, "acc", view=view).pill, _rv(base, "acc", view=view).tone) == ("Offer accepted", "good")
+        assert _rv(base, "plain", view=view).pill == "Offer"
+
+
+def test_an_archived_accepted_offer_still_reads_archived(base: Path) -> None:
+    seed_job(base, fingerprint="acc", stage="offer")
+    _accept(base, "acc")
+    conn = _conn(base)
+    try:
+        actions.archive_jobs(conn, ["id-acc"])
+    finally:
+        conn.close()
+    assert _rv(base, "acc", view="archived").pill == "Archived"
+
+
+def test_accepting_an_offer_changes_no_chip_count(base: Path) -> None:
+    seed_job(base, fingerprint="acc", stage="offer")
+
+    def chip_counts() -> dict[str, int]:
+        conn = _conn(base)
+        try:
+            return {view: len(_fps(conn, view)) for view in ["all", *STATUS_VIEWS]}
+        finally:
+            conn.close()
+
+    before = chip_counts()
+    _accept(base, "acc")
+    assert chip_counts() == before
