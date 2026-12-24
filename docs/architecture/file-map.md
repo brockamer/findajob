@@ -248,6 +248,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_web_job_page.py, test_web_job_page_copy.py # the job page route (#1400): sections, no-folder jobs, documents, the interview pack and Listen; plain copy and no money across every job state
 <repo>/tests/test_research_state.py, test_research_company.py # the three-way research check, and the company research calls without a prep (#1585)
 <repo>/tests/test_interview_research_save.py, test_interview_research_run.py, test_web_interview_research.py # interview prep on a job without research: the save, the run, the job page (#1585)
+<repo>/tests/test_research_paid_once.py # company research is not bought by two runs at once (#1614): the ways back from an interview, the queue, two starts at the same moment, real runs with counted model calls
 <repo>/tests/test_paste_posting.py            # the pasted posting (#1575): the gate, the box, the route and the four steps after a save
 <repo>/tests/test_web_job_actions.py, test_job_actions.py, test_title_drafting.py # the job page's actions (#1401): every route, refusal code, notice, sheet and Hide check; the pure action model; title drafting
 <repo>/tests/test_redo_research.py           # redoing the research (#1584): the folder answers, the resets to the starting stage, Phase A beside the old folder and its notices

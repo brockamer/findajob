@@ -2182,7 +2182,8 @@ def claim_prep_slot(
     row another writer moved since the read is therefore never pulled into prep, and a run
     that still owns the job (Phase B under ``--phase=all`` runs at ``briefing_ready``) is
     never claimed over. The audit row's ``old_value`` is always true. ``blocked_by`` is the task
-    kinds that refuse the claim, from ``prep_queue.BLOCKED_BY``: Redo adds the ones that write into the
+    kinds that refuse the claim. Every caller that can buy research must pass its entry of
+    ``prep_queue.BLOCKED_BY``, because the default covers prep runs only: Redo adds the ones that write into the
     folder it deletes, and a start that would buy research adds the interview-prep run (#1614). The row must
     also not be archived (#1621): the user may have archived it since the caller read it, and an
     archived job offers only Bring back.
@@ -2774,7 +2775,7 @@ def _free_refusal(kind: str) -> ActionResult | None:
 def _claim_outcome(claim: str, db: sqlite3.Connection | None = None, job_id: str | None = None) -> ActionResult | None:
     """A missed :func:`claim_prep_slot` as a result; ``None`` when this caller won (``"claimed"``).
 
-    ``prep_running`` (a prep task of the job runs), ``queue_full`` and the outcomes of a claim that a Redo
+    ``prep_running`` (a task that refuses this start runs), ``queue_full`` and the outcomes of a claim that a Redo
     handed back map to the result of the same name.
     ``invalid_stage`` is ``lost_race`` (a concurrent caller claimed it first) unless the caller
     passes ``db`` and ``job_id`` and the job now sits at or after applying: then the claim missed
@@ -2800,14 +2801,18 @@ def _name_the_run(db: sqlite3.Connection, job_id: str, result: ActionResult) -> 
     """``prep_running`` as ``interview_running`` when it is an interview-prep run that goes (#1614).
 
     A page of a job with a running prep already shows that run. Nothing on the page of a job taken back from
-    its interview does, so the pages must say it. Any other result is returned as it is.
+    its interview does, so the pages must say it. Any other result is returned as it is. The run may have
+    ended since the refusal: then the job's newest one is the one that refused.
     """
     if result.outcome != "prep_running":
         return result
-    prep, interview = db.execute(
-        f"SELECT {running_prep_sql('?')}, {running_task_sql('?', ('interview_prep',))}", (job_id, job_id)
+    kinds = prep_queue.BLOCKED_BY["research"]
+    row = db.execute(
+        f"SELECT kind FROM background_tasks WHERE job_id = ? AND kind IN ({', '.join('?' * len(kinds))}) "
+        "ORDER BY status = 'running' DESC, status = 'running' AND kind != 'interview_prep' DESC, id DESC LIMIT 1",
+        (job_id, *kinds),
     ).fetchone()
-    return ActionResult("interview_running") if interview and not prep else result
+    return ActionResult("interview_running") if row is not None and row[0] == "interview_prep" else result
 
 
 def _already_queued(row: prep_queue.QueueEntry, stage: str) -> ActionResult:

@@ -142,10 +142,12 @@ def test_a_queued_job_keeps_its_place_and_starts_after_the_run(world: World, act
     world.waiting("a", action=action)
     world.waiting("b")
     world.task("a", "running", kind="interview_prep")
+    place = world.queue_id("a")
 
     assert actions.start_queued_preps(world.db).started == ("b",)
     assert world.launched == ["b"]
     assert world.queue() == {"a": None}
+    assert world.queue_id("a") == place
     assert world.stage("a") == STAGES[action]
 
     world.db.execute("UPDATE background_tasks SET status='failed' WHERE kind='interview_prep'")
@@ -210,6 +212,26 @@ def test_a_running_prep_keeps_its_own_answer(world: World, action: str) -> None:
     assert GATES[action](world.db, "fp_a").outcome == "prep_running"
 
 
+@BOTH
+def test_a_run_that_ends_right_after_the_refusal_is_still_named(
+    world: World, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    """The deck would say that the job had changed, and the old board would drop its row."""
+    world.job("a", STAGES[action])
+    world.task("a", "succeeded", kind="prep")
+    world.task("a", "running", kind="interview_prep")
+    real = actions.claim_prep_slot
+
+    def _claim_then_end(*args: object, **kwargs: object) -> str:
+        answer = real(*args, **kwargs)  # type: ignore[arg-type]
+        world.db.execute("UPDATE background_tasks SET status='succeeded'")
+        world.db.commit()
+        return answer
+
+    monkeypatch.setattr(actions, "claim_prep_slot", _claim_then_end)
+    assert GATES[action](world.db, "fp_a").outcome == "interview_running"
+
+
 # ── two starts at the same moment ────────────────────────────────────────────
 
 
@@ -237,13 +259,21 @@ def test_an_interview_run_that_starts_after_the_first_look_still_wins(
 
 
 @BOTH
-def test_a_claim_that_waits_for_the_launch_sees_it(world: World, action: str) -> None:
+def test_a_claim_that_waits_for_the_launch_sees_it(world: World, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
     """The launch holds the write lock, not yet committed, when the click's claim arrives."""
     world.job("a", STAGES[action])
     launching = connect(world.path)
     launching.execute("BEGIN IMMEDIATE")
     launching.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('a', 'interview_prep', 'running')")
     answers: list[str] = []
+    claiming = threading.Event()
+    real = actions.claim_prep_slot
+
+    def _claim(*args: object, **kwargs: object) -> str:
+        claiming.set()
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(actions, "claim_prep_slot", _claim)
 
     def _click() -> None:
         db = connect(world.path)
@@ -254,7 +284,8 @@ def test_a_claim_that_waits_for_the_launch_sees_it(world: World, action: str) ->
 
     click = threading.Thread(target=_click)
     click.start()
-    time.sleep(0.5)
+    assert claiming.wait(timeout=20)
+    time.sleep(0.3)
     assert answers == []  # it waits for the lock
     launching.commit()
     launching.close()
@@ -310,14 +341,24 @@ def test_research_saved_by_the_run_is_used_by_the_next_click(run: RunWorld, laun
     assert (run.calls, launched) == (RESEARCH_ROLES, [])
 
 
-def test_research_saved_by_the_run_is_used_by_the_queued_start(run: RunWorld, launched: list[str]) -> None:
+@BOTH
+def test_a_row_that_waited_through_the_run_uses_its_research(run: RunWorld, launched: list[str], action: str) -> None:
     run.seed()
-    clicks: list[str] = []
-    _taken_back_during_the_research(run, clicks, FIT)
-    assert run.run() == "succeeded"
-    db = connect(run.db_path)
-    assert prep_queue.add(db, run.job_id, "research", "scored")
+    waiting: list[actions.QueuePass] = []
 
+    def _taken_back_and_in_line() -> str:
+        run.sql("UPDATE jobs SET stage=? WHERE id=?", STAGES[action], run.job_id)
+        run.sql("INSERT INTO prep_queue (job_id, action) VALUES (?, ?)", run.job_id, action)
+        db = connect(run.db_path)
+        waiting.append(actions.start_queued_preps(db))
+        db.close()
+        return FIT
+
+    run.answers["fit_analyst"] = _taken_back_and_in_line
+    assert run.run() == "succeeded"
+    assert (waiting, launched) == ([actions.QueuePass()], [])
+
+    db = connect(run.db_path)
     assert actions.start_queued_preps(db).started == (run.job_id,)
     task = db.execute("SELECT id FROM background_tasks WHERE kind='prep'").fetchone()[0]
     db.close()
