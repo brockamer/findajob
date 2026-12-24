@@ -444,7 +444,8 @@ def _names_an_unknown_place(location: str) -> bool:
     """True when one of the places a posting offers is none the gate knows, such as a city alone.
 
     That is an alternative with no known place ("Seattle" in "Vancouver, Canada / Seattle"), or a name after
-    a complete "city, country" ("London, United Kingdom, Seattle").
+    a complete "city, country" ("London, United Kingdom, Seattle"). "San Francisco, London, UK" is not
+    caught: it has the form of "Bengaluru, Karnataka, India".
     """
     for alternative in _ALTERNATIVE_RE.split(location or ""):
         known = [

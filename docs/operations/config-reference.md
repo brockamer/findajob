@@ -219,12 +219,16 @@ passes to the scorer. Because of this:
 
 **With no places listed** (no file, an empty one, or only comments) the gate uses the
 United States, the same default as the searches (#1475). The list itself stays empty, so
-the scorer prompt names no target location. A posting that also names a place the gate does
-not know, such as `Vancouver, Canada / Seattle`, passes to the scorer. The gate stays off then when the search
-country is not surely `us`: `search.country` in
-[`search_settings.yaml`](#configsearch_settingsyaml) names another country or is not a
-country code, the file cannot be read, or it names no country and has a key findajob does
-not know. The page for this file at `/config/` says which of the two applies.
+the scorer prompt names no target location. A posting that offers another place the gate
+does not know, set apart by `/`, `;`, `|`, `&`, "or" or "and", passes to the scorer:
+`Vancouver, Canada / Seattle`. After a comma or a dash the gate cannot tell a second place
+from a part of the first, so `San Francisco, London, UK` counts as the United Kingdom.
+
+With no places listed, the gate stays off when the search country is not surely `us`:
+`search.country` in [`search_settings.yaml`](#configsearch_settingsyaml) names another
+country or is not a country code, the file cannot be read, its `search` part is not in the
+expected form, or it names no country and has a key findajob does not know. The page for
+this file at `/config/` says whether the gate runs.
 
 The gate is always off when `FINDAJOB_LOCATION_GATE=off` is
 set in `data/.env`. With the switch off, the scorer still gets the list and still
