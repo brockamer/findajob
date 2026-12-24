@@ -29,10 +29,10 @@ router = APIRouter()
 _PLACES_FILE = "config/target_locations.txt"
 NO_PLACES = "No places listed. List the places where you can work, one per line."
 NO_PLACES_US = (
-    "No places are listed, so findajob searches the whole United States. Jobs that are clearly in another "
-    "country go under Weak matches in All jobs, and judging them costs nothing. To look somewhere else, list "
-    "your places here, one per line. If you want jobs from every country, ask the person who runs your "
-    "findajob to turn the location check off."
+    "No places are listed, so findajob looks for jobs across the whole United States. Jobs that are clearly "
+    "in another country go under Weak matches in All jobs, and judging them costs nothing. To look somewhere "
+    "else, list your places here, one per line. If you want jobs from every country, ask the person who runs "
+    "your findajob to turn the location check off."
 )
 
 

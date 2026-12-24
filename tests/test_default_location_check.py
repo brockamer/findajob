@@ -25,10 +25,10 @@ from tests.plain_copy import assert_plain, visible_text
 
 # The agreed words, written out so a change to one of them fails here.
 RUNS = (
-    "No places are listed, so findajob searches the whole United States. Jobs that are clearly in another country "
-    "go under Weak matches in All jobs, and judging them costs nothing. To look somewhere else, list your places "
-    "here, one per line. If you want jobs from every country, ask the person who runs your findajob to turn the "
-    "location check off."
+    "No places are listed, so findajob looks for jobs across the whole United States. Jobs that are clearly in "
+    "another country go under Weak matches in All jobs, and judging them costs nothing. To look somewhere else, "
+    "list your places here, one per line. If you want jobs from every country, ask the person who runs your "
+    "findajob to turn the location check off."
 )
 NOT_RUNNING = "No places listed. List the places where you can work, one per line."
 JOB_NOTE = "This job is outside the United States, which findajob uses because no places are listed."
@@ -99,15 +99,22 @@ def test_us_and_unknown_places_go_on_to_the_model(base: Path, empty: Callable[[P
 
 MIXED = [
     "San Francisco or London, United Kingdom",
-    "Vancouver, Canada / Seattle",
+    "Vancouver, Canada / Springfield",
     "NYC / Toronto, Canada",
-    "Seattle and Berlin, Germany",
-    "Seattle & Berlin, Germany",
-    "Berlin, Germany; Seattle",
-    "Berlin, Germany | Seattle",
-    "Berlin, Germany\nSeattle",
+    "Springfield and Berlin, Germany",
+    "Springfield & Berlin, Germany",
+    "Berlin, Germany; Springfield",
+    "Berlin, Germany | Springfield",
+    "Berlin, Germany\nSpringfield",
     "London, United Kingdom + 2 more",
-    "London, United Kingdom, Seattle",
+    "London, United Kingdom, Springfield",
+    "Springfield or London, United Kingdom",
+    # A clear US city, whatever separates it from the foreign place.
+    "San Francisco, London, UK",
+    "Seattle - Vancouver, Canada",
+    "SF (or London, UK)",
+    "St. Louis, London, UK",
+    "Greater Chicago Area, Toronto, Canada",
     "New York or London, UK",
     "Austin, TX; London, UK",
 ]
@@ -128,6 +135,10 @@ def test_a_job_that_may_also_be_in_the_us_goes_on_to_the_model(base: Path, locat
         "Germany, Berlin",
         "India - Bangalore",
         "Toronto, Ontario, Canada",
+        "Bengaluru, Karnataka, India",
+        "Portland, Dorset, United Kingdom",
+        "Isfahan, Iran",
+        "Cambridge, England, United Kingdom",
         "London, England, United Kingdom (Hybrid)",
         "Seoul, South Korea",
     ],
@@ -139,8 +150,9 @@ def test_a_job_only_in_other_countries_does_not(base: Path, location: str) -> No
 
 def test_listed_places_judge_a_mixed_posting_as_before(base: Path) -> None:
     (base / "config" / "target_locations.txt").write_text("United States\n")
-    result, _ = prefilter_score("Product Manager", "Acme", True, location="Vancouver, Canada / Seattle")
-    assert result is not None and result["scored_by"] == "prefilter_location"
+    for location in ("Vancouver, Canada / Springfield", "San Francisco, London, UK"):
+        result, _ = prefilter_score("Product Manager", "Acme", True, location=location)
+        assert result is not None and result["scored_by"] == "prefilter_location"
 
 
 @pytest.mark.parametrize("off", OFF.values(), ids=OFF)

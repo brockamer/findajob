@@ -219,10 +219,12 @@ passes to the scorer. Because of this:
 
 **With no places listed** (no file, an empty one, or only comments) the gate uses the
 United States, the same default as the searches (#1475). The list itself stays empty, so
-the scorer prompt names no target location. A posting that offers another place the gate
-does not know, set apart by `/`, `;`, `|`, `&`, "or" or "and", passes to the scorer:
-`Vancouver, Canada / Seattle`. After a comma or a dash the gate cannot tell a second place
-from a part of the first, so `San Francisco, London, UK` counts as the United Kingdom.
+the scorer prompt names no target location. A posting that may also be in the US
+passes to the scorer: one that names a clear US city from a short built-in list, such as
+`San Francisco, London, UK`, or that offers another place the gate does not know, set apart
+by `/`, `;`, `|`, `&`, "or" or "and", such as `Vancouver, Canada / Springfield`. The list
+leaves out names shared with places abroad, such as Portland, and is never used to reject a
+posting or when places are listed.
 
 With no places listed, the gate stays off when the search country is not surely `us`:
 `search.country` in [`search_settings.yaml`](#configsearch_settingsyaml) names another

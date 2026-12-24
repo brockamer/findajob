@@ -7,8 +7,8 @@ place outside ``config/target_locations.txt`` is scored 2 with
 
 The gate is a recognizer, not a matcher. It compares only what it can name with
 confidence: a US state, a country, or a region such as ``EMEA``. City names are
-never compared, so a posting in a target state but another city passes to the
-scorer, whose role prompt caps it. A location the gate cannot classify
+never compared with the targets, so a posting in a target state but another
+city passes to the scorer, whose role prompt caps it. A location the gate cannot classify
 (``Dublin`` alone, ``See posting``, blank) passes too, because a Stage-1 reject
 is never seen by the LLM or the operator. Every doubtful reading resolves to a
 pass:
@@ -41,7 +41,9 @@ With no target lines (no file, an empty one, or only comments) the gate uses
 :data:`DEFAULT_TARGETS`, the place the paid searches use then too (#1475). It
 does so only while the search country is known to be the US
 (:func:`_default_targets`), and :func:`target_lines` stays empty, so the scorer
-prompt never carries a place the user did not list.
+prompt never carries a place the user did not list. A posting that may also be in
+the US then passes, and only for that a few US city names are read
+(:func:`_may_also_be_in_the_us`).
 
 The gate is off when ``FINDAJOB_LOCATION_GATE=off``, when the list is empty and
 the search country is another one or cannot be told, when no line names a state
@@ -253,6 +255,63 @@ _WORK_MODE_RE = re.compile(
 # What separates two places a posting offers: "Vancouver, Canada / Seattle". A country with "and" in its
 # name is split too; its second half is then a place the gate does not know, so the posting passes.
 _ALTERNATIVE_RE = re.compile(r"\s+(?:or|and)\s+|[;/|·•\n&+]", re.IGNORECASE)
+# US city names no well-known place abroad shares, so not Portland, San Jose, Birmingham, Cambridge or
+# Vancouver. The only cities this gate knows. They are read only while no places are listed, and only to
+# let a posting pass: "San Francisco, London, UK" has the form of "Bengaluru, Karnataka, India" (#1475).
+_CLEAR_US_CITIES: tuple[str, ...] = (
+    "Albuquerque",
+    "Atlanta",
+    "Austin",
+    "Baltimore",
+    "Bay Area",
+    "Boston",
+    "Brooklyn",
+    "Chicago",
+    "Cincinnati",
+    "Cleveland",
+    "Dallas",
+    "Denver",
+    "Detroit",
+    "Fort Worth",
+    "Honolulu",
+    "Houston",
+    "Indianapolis",
+    "Jacksonville",
+    "Kansas City",
+    "Las Vegas",
+    "Los Angeles",
+    "Manhattan",
+    "Miami",
+    "Milwaukee",
+    "Minneapolis",
+    "Mountain View",
+    "Nashville",
+    "New Orleans",
+    "New York City",
+    "NYC",
+    "Oklahoma City",
+    "Omaha",
+    "Orlando",
+    "Palo Alto",
+    "Philadelphia",
+    "Phoenix",
+    "Pittsburgh",
+    "Raleigh",
+    "Sacramento",
+    "Salt Lake City",
+    "San Antonio",
+    "San Diego",
+    "San Francisco",
+    "Seattle",
+    "SF",
+    "Silicon Valley",
+    "St Louis",
+    "St. Louis",
+    "Sunnyvale",
+    "Tampa",
+    "Tucson",
+)
+_CLEAR_US_CITY_RE = re.compile(rf"\b(?:{'|'.join(map(re.escape, _CLEAR_US_CITIES))})\b", re.IGNORECASE)
 _WORLD_WORD_RE = re.compile(r"\b(?:anywhere|worldwide|global)\b", re.IGNORECASE)
 
 
@@ -440,13 +499,15 @@ def load_targets(path: Path | None = None, *, switch: str | None = None) -> Loca
     return targets
 
 
-def _names_an_unknown_place(location: str) -> bool:
-    """True when one of the places a posting offers is none the gate knows, such as a city alone.
+def _may_also_be_in_the_us(location: str) -> bool:
+    """True when a posting that names a foreign place may offer a US one too.
 
-    That is an alternative with no known place ("Seattle" in "Vancouver, Canada / Seattle"), or a name after
-    a complete "city, country" ("London, United Kingdom, Seattle"). "San Francisco, London, UK" is not
-    caught: it has the form of "Bengaluru, Karnataka, India".
+    It names a clear US city; or one of the places it offers has no known place in it ("Springfield" in
+    "Vancouver, Canada / Springfield"); or a name follows a complete "city, country" ("London, United
+    Kingdom, Springfield").
     """
+    if _CLEAR_US_CITY_RE.search(location or ""):
+        return True
     for alternative in _ALTERNATIVE_RE.split(location or ""):
         known = [
             _classify(seg, posting=True, codes_are_states=True) is not None
@@ -485,7 +546,7 @@ def location_mismatch(location: str, targets: LocationTargets) -> str | None:
         return None
     if not states and not countries and not targets.countries <= {_US}:
         return None
-    if targets.assumed and _names_an_unknown_place(location):
+    if targets.assumed and _may_also_be_in_the_us(location):
         return None  # The user listed no places, so only a posting clearly in another country is rejected.
 
     def _inside(p: _Place) -> bool:
