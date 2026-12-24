@@ -7,13 +7,10 @@ each test so a test's config edits don't leak into the next test.
 
 from __future__ import annotations
 
-import atexit
 import copy
-import functools
 import os
 import shutil
 import sqlite3
-import tempfile
 from pathlib import Path
 
 import fastapi.routing
@@ -21,6 +18,7 @@ import pytest
 from fastapi.datastructures import DefaultPlaceholder
 
 from findajob import config_loader
+from tests.db_template import db_template, migrate
 
 FIXTURES = Path(__file__).parent / "fixtures" / "config"
 
@@ -43,29 +41,9 @@ def init_test_db(db_path: Path) -> None:
     migrated in place, so calling twice is harmless.
     """
     if db_path.exists():
-        _migrate(db_path)
-        return
-    template = _db_template()
-    shutil.copyfile(template, db_path)
-
-
-def _migrate(db_path: Path) -> None:
-    from findajob.db.migrate import apply_pending
-
-    conn = sqlite3.connect(db_path)
-    try:
-        apply_pending(conn)
-    finally:
-        conn.close()
-
-
-@functools.cache
-def _db_template() -> Path:
-    folder = Path(tempfile.mkdtemp(prefix="findajob-test-db-"))
-    atexit.register(shutil.rmtree, folder, ignore_errors=True)
-    path = folder / "pipeline.db"
-    _migrate(path)
-    return path
+        migrate(db_path)
+    else:
+        shutil.copyfile(db_template(), db_path)
 
 
 def _reuse_built_routes() -> None:
@@ -79,7 +57,10 @@ def _reuse_built_routes() -> None:
     include = fastapi.routing.APIRouter.include_router
     if include.__module__ != fastapi.routing.__name__:
         return  # some tests import this file as ``tests.conftest`` too, so it runs twice
-    changed = "FastAPI includes routers in a new way: update or remove _reuse_built_routes in tests/conftest.py"
+    changed = (
+        "A router changed after the first test app was built, or FastAPI includes routers in a new way: "
+        "see _reuse_built_routes in tests/conftest.py"
+    )
     built: dict[tuple[int, int], tuple[fastapi.routing.APIRouter, list[fastapi.routing.APIRoute]]] = {}
 
     def include_router(self, router, **options):
@@ -96,9 +77,14 @@ def _reuse_built_routes() -> None:
             return None
         ready = iter(built[key][1])
 
-        def add_api_route(path, endpoint, **_options):
+        def add_api_route(path, endpoint, **now):
             route = copy.copy(next(ready, None))
-            if route is None or (route.path, route.endpoint) != (path, endpoint):
+            same = ("dependencies", "methods", "name", "response_class", "responses", "status_code")
+            if (
+                route is None
+                or (route.path, route.endpoint) != (path, endpoint)
+                or any(getattr(route, k) != now[k] for k in same)
+            ):
                 raise RuntimeError(changed)
             route.dependency_overrides_provider = app
             route.app = fastapi.routing.request_response(route.get_route_handler())
@@ -120,7 +106,7 @@ _reuse_built_routes()
 
 @pytest.fixture(scope="session")
 def _quota_db_template() -> Path:
-    return _db_template()
+    return db_template()
 
 
 @pytest.fixture(autouse=True)

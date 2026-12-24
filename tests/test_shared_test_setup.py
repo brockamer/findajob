@@ -60,6 +60,29 @@ def test_each_app_has_its_own_routes_and_overrides(tmp_path: Path, monkeypatch: 
     assert "Job of second" in pages[1] and "Job of first" not in pages[1]
 
 
+def test_the_second_app_reuses_what_the_first_one_built(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without this, a FastAPI update could switch the reuse off and only make the suite slow."""
+    apps = [_app(tmp_path, name, monkeypatch) for name in ("first", "second")]
+    first, second = ([r for r in app.routes if isinstance(r, APIRoute)] for app in apps)
+
+    shared = [a for a, b in zip(first, second, strict=True) if a.dependant is b.dependant]
+
+    assert len(shared) > 200
+    assert not any(a is b or a.app is b.app for a, b in zip(first, second, strict=True))
+
+
+def test_a_router_changed_after_the_first_app_is_an_error() -> None:
+    router = fastapi.APIRouter()
+    router.add_api_route("/x", lambda: None, dependencies=[fastapi.Depends(lambda: None)])
+    fastapi.FastAPI().include_router(router)
+    route = router.routes[0]
+    assert isinstance(route, APIRoute)
+    route.dependencies = []
+
+    with pytest.raises(RuntimeError, match="A router changed"):
+        fastapi.FastAPI().include_router(router)
+
+
 def test_a_copied_database_is_the_migrated_one(tmp_path: Path) -> None:
     init_test_db(tmp_path / "copied.db")
     copied, migrated = sqlite3.connect(tmp_path / "copied.db"), sqlite3.connect(tmp_path / "migrated.db")
