@@ -29,6 +29,8 @@ _TARBALL_PREFIX = "state"
 _EXCLUDED_NAMES = frozenset(
     {
         ".stale",
+        # Locks of live prep runs (findajob.prep.run_lock): they mean nothing elsewhere.
+        ".prep-runs",
         # Short-lived Connect OpenRouter sign-in record (holds a PKCE verifier).
         "openrouter_connect.json",
         "pipeline.db-shm",
