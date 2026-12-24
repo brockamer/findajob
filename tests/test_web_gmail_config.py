@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import audit, gmail_imap, gmail_setup
+from findajob import audit, gmail_imap
 from findajob import gmail_credential_links as links
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
@@ -324,14 +324,25 @@ def test_a_save_keeps_rejection_senders_added_by_hand(client, result, changes):
     assert used == [*gmail_imap.DEFAULT_REJECTION_ALLOWLIST, "ats.example.org"]
 
 
-def test_a_used_setup_link_keeps_rejection_senders_added_by_hand(app):
+def test_a_first_save_writes_the_built_in_rejection_senders(client):
+    _save(client, gmail_imap.TestResult.SUCCESS, **{_PW: "ponmlkjihgfedcba"})
+    saved = json.loads(Path(gmail_imap.GMAIL_CONFIG_PATH).read_text())
+    assert saved["rejection_sender_allowlist"] == list(gmail_imap.DEFAULT_REJECTION_ALLOWLIST)
+
+
+def test_a_used_setup_link_keeps_rejection_senders_added_by_hand(auth_client, tmp_path):
     """The setup link saves through ``write_verified``, not through the card's route."""
     _write_config()
     path = Path(gmail_imap.GMAIL_CONFIG_PATH)
     path.write_text(json.dumps({**json.loads(path.read_text()), "rejection_sender_allowlist": ["ats.example.org"]}))
 
-    gmail_setup.write_verified("other@example.com", "ponmlkjihgfedcba", ["recruiter@example.com"])
+    conn = sqlite3.connect(tmp_path / "pipeline.db")
+    _, token = links.create_link(conn, sender_allowlist=["recruiter@example.com"], ttl_hours=72)
+    conn.close()
+    with patch("findajob.gmail_imap.test_login", return_value=gmail_imap.TestResult.SUCCESS):
+        used = auth_client.post(f"/gmail-link/{token}", data={"address": "other@example.com", _PW: "ponmlkjihgfedcba"})
 
+    assert used.status_code == 200
     saved = gmail_imap.load_config()
     assert (saved.address, saved.sender_allowlist) == ("other@example.com", ["recruiter@example.com"])
     assert saved.rejection_sender_allowlist == [*gmail_imap.DEFAULT_REJECTION_ALLOWLIST, "ats.example.org"]

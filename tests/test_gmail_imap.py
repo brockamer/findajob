@@ -90,6 +90,45 @@ def test_load_config_rejects_unknown_schema_version(cfg_path):
     assert gmail_imap.load_config() is None
 
 
+_GOOD = {
+    "_schema": 1,
+    "address": "user@example.com",
+    "app_" + "password": "abcdefghijklmnop",
+    "sender_allowlist": ["jobs@example.com"],
+    "configured_at": "2026-04-30T00:00:00Z",
+}
+
+
+@pytest.mark.parametrize("content", [b"[]", b"\xff\xfe", b'{"_schema": 1, "sender_allowlist": null}'])
+def test_load_config_of_a_damaged_file_returns_none(cfg_path, content):
+    cfg_path.write_bytes(content)
+    assert gmail_imap.load_config() is None
+
+
+@pytest.mark.parametrize("missing", ["sender_allowlist", "configured_at"])
+def test_load_config_reads_a_file_without_an_optional_entry(cfg_path, missing):
+    cfg_path.write_text(json.dumps({k: v for k, v in _GOOD.items() if k != missing}))
+    assert gmail_imap.load_config().address == "user@example.com"
+
+
+def test_load_config_reads_an_empty_rejection_list_as_the_built_in_one(cfg_path):
+    cfg_path.write_text(json.dumps({**_GOOD, "rejection_sender_allowlist": None}))
+    assert gmail_imap.load_config().rejection_sender_allowlist == list(gmail_imap.DEFAULT_REJECTION_ALLOWLIST)
+
+
+def test_the_longest_accepted_rejection_list_is_still_accepted_after_a_save(cfg_path):
+    """Reading adds the built-in senders, so a saved file is longer than the one it came from."""
+    added = [f"ats{n}.example.org" for n in range(50)]
+    cfg_path.write_text(json.dumps({**_GOOD, "rejection_sender_allowlist": added}))
+    first = gmail_imap.load_config()
+    gmail_imap.save_config(first)
+    assert gmail_imap.load_config() == first
+    assert set(added) < set(first.rejection_sender_allowlist)
+
+    cfg_path.write_text(json.dumps({**_GOOD, "rejection_sender_allowlist": [*added, "one-more.example.org"]}))
+    assert gmail_imap.load_config() is None
+
+
 def test_load_config_permission_denied_returns_none(cfg_path):
     gmail_imap.save_config(
         gmail_imap.GmailConfig(
