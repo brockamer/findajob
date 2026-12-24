@@ -203,6 +203,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_text_only_documents.py    # Word files have no images or raw formatting; job-page text conversion runs in pandoc's safe mode
 <repo>/tests/test_markdown_lists.py         # list indentation normalized for both renderers (2-/3-/4-space nesting, numbered items with sub-bullets, fences untouched, docs unchanged, pandoc) and drop_repeated_title (#1494)
 <repo>/tests/test_markdown_links.py         # every relative link and image in tracked Markdown resolves to a file (#1156); fenced code and code spans are skipped, anchors are not checked
+<repo>/tests/db_template.py                  # the migrated database that init_test_db copies, built once per test process (#1207)
 <repo>/tests/job_page_seed.py                # seeding helpers for the job page tests (#1400): app on a temp base, fictional jobs, stage history, prep folders, cost rows
 <repo>/tests/test_posting_text.py # `classification.is_fetch_placeholder` and `job_story.posting_text`: the four fetch placeholders read as no posting, real text is kept (#1512)
 <repo>/tests/test_posting_format.py, test_posting_guard.py, test_posting_render.py, test_posting_fixtures.py, test_posting_tidy.py, test_posting_formatter_role.py # the posting tidier (#1512): the plain layout, the word guard, the posting renderers, the synthetic fixtures, the claim/cache/call, the role file
