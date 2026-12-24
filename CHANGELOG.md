@@ -36,6 +36,8 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **Archiving a job stops research or drafts that were about to start.** A job archived just after you asked for its research or drafts could still be researched or written, and paid for. Now nothing starts. (#1621)
+- **An empty briefing no longer leads to an offer to write drafts.** When a research run was cut off and the briefing file was empty, the job could come back as "Briefing ready", and the drafts would have had no research behind them. The job now goes back to the start. (#1621)
 - **A slash in your name no longer loses paid research.** When the last word of your name held a slash, as in "she/her", findajob paid for the research or the interview notes and then couldn't save them. File names now get a hyphen there, as in "she-her". Ordinary names keep the file names they have. (#1616)
 - **Word files download whatever letters their name has.** When your name, the company or the job title had letters such as "山田", downloading the Word file failed. (#1619)
 - **A refused search or email no longer makes findajob skip mail.** When Gmail would not run one of the searches, or would not hand over one of the emails, findajob could move past mail it never read, so a rejection or a job alert was missed. It now keeps its place and tries again on later runs, without downloading again the emails it already has. After 3 days it moves on. No migration is required. (#1444)

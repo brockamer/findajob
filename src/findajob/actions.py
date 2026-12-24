@@ -1222,6 +1222,17 @@ def reset_prep_to_briefing_ready(
     return True
 
 
+def _only_an_empty_briefing(stored: str) -> bool:
+    """Whether the job's folder is known to hold no research and nothing else a reset could lose (#1621).
+
+    "Briefing ready" offers drafts, which are paid for and would have no research behind them. ``False`` when
+    the briefing cannot be read, and when the folder also holds drafts or interview files: a reset to
+    ``scored`` clears the path, which would take those off the job's page.
+    """
+    companies = os.path.join(BASE, "companies")
+    return research_state(stored, companies) == "missing" and folder_contents(stored, companies) in ("none", "gone")
+
+
 def reset_stranded_prep(
     conn: sqlite3.Connection,
     job_id: str,
@@ -1238,7 +1249,8 @@ def reset_stranded_prep(
 
     The target is ``briefing_ready`` (``prep_folder_path`` kept) only when the
     stored folder holds a briefing on disk (:func:`findajob.prep.briefing.find_briefing`);
-    otherwise ``scored`` with ``prep_folder_path`` cleared. The stage audit row
+    otherwise ``scored`` with ``prep_folder_path`` cleared. An empty briefing file with nothing else
+    beside it does not count (:func:`_only_an_empty_briefing`, #1621). The stage audit row
     commits with the ``UPDATE``.
 
     A briefing folder under a stage directory (``companies/_waitlisted/``,
@@ -1265,7 +1277,7 @@ def reset_stranded_prep(
     restored = _restore_research_redo(conn, job_id, guard, (seen_stage_updated, stored))
     if restored is not None:
         return restored or None
-    briefing = find_briefing(stored) if stored else None
+    briefing = find_briefing(stored) if stored and not _only_an_empty_briefing(stored) else None
     target = "briefing_ready" if briefing is not None else "scored"
     new_path: str | None = stored if target == "briefing_ready" else None
     move_from: str | None = None
@@ -2170,7 +2182,9 @@ def claim_prep_slot(
     row another writer moved since the read is therefore never pulled into prep, and a run
     that still owns the job (Phase B under ``--phase=all`` runs at ``briefing_ready``) is
     never claimed over. The audit row's ``old_value`` is always true. ``blocked_by`` is the task
-    kinds that refuse the claim: Redo adds the ones that write into the folder it deletes.
+    kinds that refuse the claim: Redo adds the ones that write into the folder it deletes. The row must
+    also not be archived (#1621): the user may have archived it since the caller read it, and an
+    archived job offers only Bring back.
 
     On a successful claim the stage audit row is written *inside the claim's
     transaction* (``audit_old_value`` → ``prep_in_progress``, attributed to
@@ -2181,13 +2195,13 @@ def claim_prep_slot(
     ``UPDATE`` until both land, then re-evaluates to 0 rows. Callers must therefore
     NOT write their own stage audit row — doing so would double it.
 
-    **The queue (#1523).** ``queue_id`` is the ``prep_queue`` row a queued start claims from;
-    a direct click passes none. With one, the same ``UPDATE`` also requires that row to still
-    be this job's and in line, so a row that was taken out, held or replaced claims nothing,
-    and the job not to be archived; and the cap counts jobs at ``prep_in_progress`` *or* with
-    a running prep task, because Redo and "Bring back and research" go on writing drafts after
-    the stage moves on. Every won claim, direct or queued, deletes the job's row in the claim's
-    transaction, so one row launches at most once even without the ``prep_queue_leave`` trigger.
+    **The queue (#1523).** ``queue_id`` is the ``prep_queue`` row a queued start claims from; a
+    direct click passes none. With one, the same ``UPDATE`` also requires that row to still be
+    this job's and in line, so a row that was taken out, held or replaced claims nothing; and the
+    cap counts jobs at ``prep_in_progress`` *or* with a running prep task, because Redo and "Bring
+    back and research" go on writing drafts after the stage moves on. Every won claim, direct or
+    queued, deletes the job's row in the claim's transaction, so one row launches at most once
+    even without the ``prep_queue_leave`` trigger.
 
     Returns one of:
       ``"claimed"``       — this caller won; stage is now ``prep_in_progress`` and
@@ -2196,7 +2210,7 @@ def claim_prep_slot(
       ``"queue_full"``    — claim missed and the concurrency cap is saturated.
       ``"invalid_stage"`` — claim missed because the stage was not claimable
                             (e.g. a concurrent caller already claimed it, or the row is
-                            no longer at the stage the caller read).
+                            no longer at the stage the caller read), or the job is archived.
 
     The miss disambiguation re-reads the in-flight count purely to pick the right
     response (queue the job vs an idempotent row); the claim itself is authoritative, so a
@@ -2212,14 +2226,11 @@ def claim_prep_slot(
         busy_sql = (
             f"SELECT COUNT(*) FROM jobs AS busy WHERE busy.stage='prep_in_progress' OR {running_prep_sql('busy.id')}"
         )
-        row_sql = (
-            " AND jobs.archived_at IS NULL"
-            " AND EXISTS (SELECT 1 FROM prep_queue WHERE id = ? AND job_id = jobs.id AND hold_reason IS NULL)"
-        )
+        row_sql = " AND EXISTS (SELECT 1 FROM prep_queue WHERE id = ? AND job_id = jobs.id AND hold_reason IS NULL)"
         row_params = (queue_id,)
     cur = db.execute(
         f"UPDATE jobs SET stage='prep_in_progress', stage_updated=?, updated_at=? "
-        f"WHERE id=? AND stage {op} ({placeholders}) AND stage=? "
+        f"WHERE id=? AND stage {op} ({placeholders}) AND stage=? AND jobs.archived_at IS NULL "
         f"AND NOT {running_task_sql('jobs.id', blocked_by)} "
         f"AND ({busy_sql}) < ?" + row_sql,
         (now, now, job_id, *from_stages, audit_old_value, MAX_CONCURRENT_PREPS, *row_params),
@@ -2258,7 +2269,9 @@ def _reset_after_launch_failure(db: sqlite3.Connection, job_id: str, kind: str, 
         keep_briefing = kind == "prep_phase_b"
         if not keep_briefing and research_redo_origin(db, job_id) is None:
             row = db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
-            keep_briefing = bool(row and row[0] and find_briefing(row[0]) is not None)
+            keep_briefing = bool(
+                row and row[0] and not _only_an_empty_briefing(row[0]) and find_briefing(row[0]) is not None
+            )
         if keep_briefing:
             reset_prep_to_briefing_ready(db, job_id, reason=reason, task_id=task_id, require_running=False)
         else:
