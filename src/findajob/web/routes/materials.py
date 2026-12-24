@@ -906,19 +906,20 @@ def generate_podcast_from_materials(
     master = Path(master_path).read_text(encoding="utf-8") if Path(master_path).is_file() else ""
     cached_prefix = f"CANDIDATE PROFILE:\n{profile}\n\nMASTER RESUME:\n{master}"
 
-    # A Redo in the queue would delete the new episode with the folder: take it out first, as a saved edit does (#1523).
-    # The task row comes next, so a Redo that has not claimed yet is refused; one that has is seen after it.
+    # A Redo would delete the new episode with the folder (#1523). With the task recorded, no Redo can be queued or
+    # claim the job any more. Then a waiting one is taken out, and one that claimed before is seen by the check below.
+    task_id = record_start(db, job_id=job["id"], kind="podcast")
     try:
         took_out = _take_out_waiting_redo(db, job["id"])
     except sqlite3.OperationalError as exc:
         db.rollback()
+        record_failed(db, task_id, error_message="the prep queue was locked")
         if not actions.is_locked_error(exc):
             raise
         return RedirectResponse(
             url=_back(fingerprint, next, param="podcast_error", code="generation_failed", job_anchor="listen"),
             status_code=303,
         )
-    task_id = record_start(db, job_id=job["id"], kind="podcast")
     stage = db.execute("SELECT stage FROM jobs WHERE id = ?", (job["id"],)).fetchone()["stage"]
     if actions.prep_is_running(db, job["id"], stage):
         record_failed(db, task_id, error_message="a prep run of the job started first")

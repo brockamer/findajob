@@ -349,7 +349,7 @@ Prep runs in two phases in the background. **Research it** runs Phase A (company
 
 findajob works on three jobs at a time. Ask for another and it waits in line, labelled **Queued**, then starts by itself. Its page and its row say how many are ahead of it. **Take out of the queue** removes it and changes nothing else.
 
-If your monthly budget or your AI credit runs out, the jobs in line are labelled **Waiting** and do not start by themselves. When there is budget or credit again, start them with the button on the job's page or above the Researching list.
+If your monthly budget or your AI credit runs out, the jobs in line are labelled **Waiting** and do not start by themselves. (Without credit, a job that needs only free models may still start.) When there is budget or credit again, start them with the button on the job's page or above the Researching list.
 
 **Redo my drafts** in the queue keeps your current drafts until it starts. If you edit and save one of them meanwhile, findajob takes the job out of the queue so your changes are kept. Making a podcast episode for the job does the same, and a redo never starts while an episode is being made.
 

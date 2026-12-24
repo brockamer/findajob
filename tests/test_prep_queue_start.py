@@ -650,6 +650,23 @@ def test_a_redo_waits_while_something_is_made_for_the_job(world: World, kind: st
     assert start_queued_preps(world.db).started == ("a",)
 
 
+def test_a_redo_is_not_queued_when_a_podcast_starts_after_the_gate(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another job is in line, so the click would queue: only the insert's own check can see the podcast."""
+    world.job("first", "scored")
+    world.enqueue("first", "research")
+    world.job("a", "materials_drafted", folder="a")
+
+    def _starts_now(_db: sqlite3.Connection) -> None:
+        world.task("a", "running", kind="podcast")
+
+    monkeypatch.setattr(actions, "_spend_refusal", _starts_now)
+
+    assert actions.request_regenerate(world.db, "fp_a").outcome == "prep_running"
+    assert world.queue() == {"first": None}
+
+
 def test_another_jobs_podcast_does_not_stop_a_redo(world: World) -> None:
     world.job("a", "materials_drafted", folder="a")
     world.job("b", "interview")

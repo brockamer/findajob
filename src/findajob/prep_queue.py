@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from findajob.audit import log_event
-from findajob.background_tasks import running_prep_sql
+from findajob.background_tasks import FOLDER_TASK_KINDS, PREP_TASK_KINDS, running_task_sql
 from findajob.db import connect
 
 _SELECT = "SELECT id, job_id, action, queued_at, hold_reason FROM prep_queue"
@@ -34,7 +34,7 @@ class QueueEntry:
 def queued_sql(job_ref: str) -> str:
     """SQL boolean: the job named by ``job_ref`` has a row, in line or held.
 
-    ``job_ref`` is a SQL fragment, as for :func:`running_prep_sql`: ``'?'`` or ``'jobs.id'``.
+    ``job_ref`` is a SQL fragment, as for :func:`findajob.background_tasks.running_prep_sql`: ``'?'`` or ``'jobs.id'``.
     A bare ``'id'`` would name the queue's own column.
     """
     return f"EXISTS (SELECT 1 FROM prep_queue WHERE job_id = {job_ref})"
@@ -58,13 +58,15 @@ def add(db: sqlite3.Connection, job_id: str, action: str, stage: str) -> bool:
     """Put a job at the back of the line and commit. ``True`` when a row was added.
 
     One statement requires the job to be at ``stage`` (the one the caller read), not archived
-    and with no running prep task. ``False`` means one of those no longer holds, or the job
-    already has a row, which keeps its action and place.
+    and with no running prep task. A Redo deletes the job's folder, so it also needs no running
+    task that writes there, such as a podcast. ``False`` means one of those no longer holds, or
+    the job already has a row, which keeps its action and place.
     """
+    blocked_by = (*PREP_TASK_KINDS, *FOLDER_TASK_KINDS) if action == "redo" else PREP_TASK_KINDS
     cur = db.execute(
         "INSERT INTO prep_queue (job_id, action) "
         "SELECT id, ? FROM jobs WHERE id = ? AND stage = ? AND archived_at IS NULL "
-        f"AND NOT {running_prep_sql('jobs.id')} "
+        f"AND NOT {running_task_sql('jobs.id', blocked_by)} "
         "ON CONFLICT(job_id) DO NOTHING",  # not OR IGNORE: that would also hide an unknown action
         (action, job_id, stage),
     )

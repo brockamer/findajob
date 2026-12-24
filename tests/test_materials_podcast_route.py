@@ -521,7 +521,25 @@ def test_a_locked_queue_makes_no_episode_and_keeps_the_row(mock_gen, folder_clie
     mock_gen.assert_not_called()
     assert resp.headers["location"] == "/materials/fp?podcast_error=generation_failed"
     assert _sql(tmp_path, "SELECT action FROM prep_queue") == [("redo",)]
-    assert _sql(tmp_path, "SELECT * FROM background_tasks") == []
+    assert _sql(tmp_path, "SELECT kind, status FROM background_tasks") == [("podcast", "failed")]
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_the_episode_is_recorded_before_the_redo_leaves(_gen, folder_client, tmp_path, wakes, monkeypatch):
+    """The other order leaves a moment in which a new Redo could be queued unseen."""
+    client = folder_client(stage="materials_drafted")
+    _enqueue(tmp_path)
+    seen: list[list[tuple]] = []
+    real = prep_queue.remove
+
+    def _remove(db, job_id, **kw):
+        seen.append(_sql(tmp_path, "SELECT kind, status FROM background_tasks"))
+        return real(db, job_id, **kw)
+
+    monkeypatch.setattr(prep_queue, "remove", _remove)
+    client.post("/materials/fp/podcast/brief", follow_redirects=False)
+
+    assert seen == [[("podcast", "running")]]
 
 
 @pytest.mark.classic_pages
