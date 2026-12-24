@@ -15,12 +15,14 @@ import pytest
 from findajob import actions, prep_queue
 from findajob.actions import ActionResult, QueuePass, start_queued_preps
 from findajob.llm import free_mode
-from findajob.prep.failure_words import _drafts_failed_body, _research_failed_body
+from findajob.prep.failure_words import _drafts_failed_body, _redo_failed_body, _research_failed_body
 from tests.prep_queue_seed import World, connect, world  # noqa: F401  # the fixture is used by name
 
 RESEARCH_FAILED = _research_failed_body("subprocess_failed")
 DRAFTS_FAILED = _drafts_failed_body("subprocess_failed")
 LOCKED = "database is locked"
+DRAFT = "Tester Resume - Acme - Sr Ops - 1.md"
+GUIDE = "Tester Study Guide - Acme - Sr Ops - 1.md"
 
 
 def _failed_notice(body: str) -> tuple[str, str, str]:
@@ -219,6 +221,30 @@ def _no_posting(w: World) -> None:
     w.db.execute("UPDATE jobs SET raw_jd_text=NULL WHERE id='a'")
 
 
+def _research_folder(w: World, *names: str) -> None:
+    folder = w.base / "companies" / "Acme_research"
+    folder.mkdir()
+    for name in ("briefing.md", *names):
+        (folder / name).write_text("x")
+    w.db.execute("UPDATE jobs SET prep_folder_path=? WHERE id='a'", (str(folder),))
+
+
+def _research_no_posting(w: World) -> None:
+    _research_folder(w)
+    _no_posting(w)
+
+
+def _interview_files(w: World) -> None:
+    _research_folder(w, GUIDE)
+
+
+def _unreadable(w: World) -> None:
+    """A file where the folder should be: it cannot be listed, for root either."""
+    path = w.base / "companies" / "Acme_file"
+    path.write_text("x")
+    w.db.execute("UPDATE jobs SET prep_folder_path=? WHERE id='a'", (str(path),))
+
+
 def _not_found(w: World) -> None:
     w.db.execute("DELETE FROM jobs WHERE id='a'")
 
@@ -230,6 +256,9 @@ def _not_found(w: World) -> None:
         ("wrong_stage", _wrong_stage),
         ("sent_kept", _sent_kept),
         ("redo_no_posting", _no_posting),
+        ("redo_research_no_posting", _research_no_posting),
+        ("redo_interview_files", _interview_files),
+        ("redo_unreadable", _unreadable),
         ("not_found", _not_found),
     ],
 )
@@ -439,6 +468,7 @@ def test_a_lock_after_the_claim_resets_the_job_and_says_so(
 
 def test_a_redo_whose_folder_cannot_be_deleted_is_reset(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     world.job("a", "materials_drafted", folder="Acme_1")
+    (world.base / "companies" / "Acme_1" / DRAFT).write_text("draft")
     world.enqueue("a", "redo")
 
     def _denied(_path: str) -> None:
@@ -640,6 +670,83 @@ def test_an_unwritable_log_does_not_lose_the_line(world: World, monkeypatch: pyt
     monkeypatch.setattr(actions, "log_event", _log)
 
     assert start_queued_preps(world.db) == QueuePass(started=("b",), dropped=(("a", "redo_no_posting"),))
+
+
+# ── a queued Redo on a job without drafts (#1584) ────────────────────────────
+
+
+def _redo_waits(w: World, stage: str = "briefing_ready") -> str:
+    """A job with research only and its Redo in line. Returns its folder."""
+    w.job("a", stage, folder="Acme_1")
+    w.enqueue("a", "redo")
+    return str(w.base / "companies" / "Acme_1")
+
+
+def _path(w: World) -> str | None:
+    return w.db.execute("SELECT prep_folder_path FROM jobs WHERE id='a'").fetchone()[0]
+
+
+@pytest.mark.parametrize("stage", ["scored", "briefing_ready", "materials_drafted"])
+def test_a_queued_redo_without_drafts_does_research_only(world: World, stage: str) -> None:
+    folder = _redo_waits(world, stage)
+
+    assert start_queued_preps(world.db) == QueuePass(started=("a",))
+
+    assert actions.research_redo_origin(world.db, "a") == stage
+    assert _path(world) == folder
+    assert (world.base / "companies" / "Acme_1").is_dir()
+
+
+@pytest.mark.parametrize(
+    ("lands", "reason"),
+    [(DRAFT, "redo_changed"), (GUIDE, "redo_interview_files"), ("Resume.applied-2026-05-13.md", "sent_kept")],
+)
+@pytest.mark.parametrize("trigger", [True, False])
+def test_a_queued_redo_that_hands_its_claim_back_is_reported_once(
+    world: World, monkeypatch: pytest.MonkeyPatch, lands: str, reason: str, trigger: bool
+) -> None:
+    """The claim deleted the row, so the row alone no longer says that the job left the line."""
+    if not trigger:
+        world.drop_trigger()
+    folder = _redo_waits(world)
+    world.waiting("b")
+    real_claim = actions.claim_prep_slot
+
+    def _claim(db: sqlite3.Connection, job_id: str, **kw) -> str:
+        if job_id == "a":
+            (world.base / "companies" / "Acme_1" / lands).write_text("x")
+        return real_claim(db, job_id, **kw)
+
+    monkeypatch.setattr(actions, "claim_prep_slot", _claim)
+
+    assert start_queued_preps(world.db) == QueuePass(started=("b",), dropped=(("a", reason),))
+
+    assert (world.stage("a"), _path(world)) == ("briefing_ready", folder)
+    assert world.launched == ["b"]
+    assert world.queue() == {}
+    assert start_queued_preps(world.db) == QueuePass()
+
+
+@pytest.mark.parametrize("stage", ["scored", "briefing_ready", "materials_drafted"])
+@pytest.mark.parametrize("fails", ["launch", "before the launch"])
+def test_a_failed_queued_redo_does_not_speak_of_drafts(
+    world: World, monkeypatch: pytest.MonkeyPatch, stage: str, fails: str
+) -> None:
+    folder = _redo_waits(world, stage)
+    if fails == "launch":
+        world.popen_error = OSError("no more processes")
+    else:
+
+        def _broken(*_a: object, **_kw: object) -> int:
+            raise ValueError("cannot launch")
+
+        monkeypatch.setattr(actions, "record_start", _broken)
+
+    assert start_queued_preps(world.db) == QueuePass(failed=True)
+
+    assert (world.stage("a"), _path(world)) == (stage, folder)
+    assert world.notices == [_failed_notice(_redo_failed_body("subprocess_failed", "offered"))]
+    assert "drafts" not in world.notices[0][2]
 
 
 # ── a Redo while something is written into the folder it deletes ─────────────

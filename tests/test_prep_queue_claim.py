@@ -19,6 +19,7 @@ from findajob.background_tasks import record_succeeded
 from tests.conftest import init_test_db
 
 REAL_POSTING = "Coordinate weekly deliveries across two warehouses and lead the operations team."
+DRAFT = "Tester Resume - Acme - Sr Ops - 20260513-120000.md"
 
 # action -> (gate, a stage it claims from)
 GATES: dict[str, tuple[Callable[..., ActionResult], str]] = {
@@ -482,6 +483,7 @@ def test_leave_an_unknown_job_is_not_found(db) -> None:
 def test_a_queued_redo_with_no_posting_keeps_its_folder(db, tmp_path, popen_calls, jd: str | None) -> None:
     folder = tmp_path / "companies" / "Acme_1"
     _job(db, "materials_drafted", folder=folder, jd=jd)
+    (folder / DRAFT).write_text("draft")
     queue_id = _enqueue(db, "j1", "redo")
 
     assert actions.request_regenerate(db, "fp_j1", queue_id=queue_id) == ActionResult("redo_no_posting")
@@ -501,6 +503,7 @@ def test_a_queued_outreach_redo_needs_no_posting(db, tmp_path, popen_calls) -> N
 def test_a_direct_redo_is_checked_for_a_posting_too(db, tmp_path, popen_calls) -> None:
     folder = tmp_path / "companies" / "Acme_1"
     _job(db, "materials_drafted", folder=folder, jd=None)
+    (folder / DRAFT).write_text("draft")
 
     assert actions.request_regenerate(db, "fp_j1") == ActionResult("redo_no_posting")
     assert folder.is_dir()

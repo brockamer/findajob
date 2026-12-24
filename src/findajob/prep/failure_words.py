@@ -104,6 +104,21 @@ def _redo_failed_body(reason: str, standing: RedoStanding) -> str:
     return _redo_body(stopped, what_next, standing)
 
 
+# ── a refused Redo (#1584): what the pages and the queue's notice say ──
+
+REDO_FOLDER_UNREADABLE = (
+    "findajob can't open this job's folder, so it can't tell what a redo would replace. Nothing was changed."
+)
+REDO_RESEARCH_NO_POSTING = (
+    "findajob can't redo this research because the saved job description is missing or too short. "
+    "Your research is unchanged."
+)
+REDO_INTERVIEW_FILES = (
+    "findajob can't redo this research because this job also has interview notes, a study guide, flashcards or a "
+    "podcast. Nothing was changed."
+)
+
+
 def _drafts_failed_body(reason: str) -> str:
     """The notice text for a Phase B failure. An unknown reason gets the general text."""
     return _DRAFTS_FAILED_BODIES.get(_reason_key(reason), _DRAFTS_FAILED_FALLBACK)

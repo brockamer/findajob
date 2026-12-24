@@ -753,11 +753,11 @@ def test_a_start_wakes_nothing(client: TestClient, base: Path, wakes: list[None]
 def test_redo_without_a_posting_says_so_and_keeps_the_drafts(
     client: TestClient, base: Path, popen_calls: list[list[str]], wakes: list[None]
 ) -> None:
-    folder = make_folder(base, "Lakeside_Supply_Operations_Coordinator", {"Resume.md": "Kept."})
+    folder = make_folder(base, "Lakeside_Supply_Operations_Coordinator", {"Pat Doe Resume - Lakeside.md": "Kept."})
     seed_job(base, stage="materials_drafted", prep_folder_path=str(folder), raw_jd_text=None)
     r = _post(client, "redo-drafts")
     assert r.headers["location"] == "/jobs/fp/?action_error=redo_no_posting#actions"
-    assert (folder / "Resume.md").read_text() == "Kept."
+    assert (folder / "Pat Doe Resume - Lakeside.md").read_text() == "Kept."
     assert _stage(base) == "materials_drafted" and popen_calls == [] and _queue(base) == [] and wakes == []
     assert (
         "findajob can't redo these drafts because the saved job description is missing or too short. "

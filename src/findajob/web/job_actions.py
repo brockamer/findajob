@@ -32,6 +32,7 @@ from findajob.actions import (
 from findajob.background_tasks import PREP_TASK_KINDS
 from findajob.classification import MIN_USABLE_JD_CHARS, is_fetch_placeholder, posting_missing
 from findajob.config_loader import REJECT_REASON_ALIASES, legacy_reject_labels, title_pattern_matches
+from findajob.prep.failure_words import REDO_FOLDER_UNREADABLE, REDO_INTERVIEW_FILES, REDO_RESEARCH_NO_POSTING
 from findajob.timeutil import parse_utc
 from findajob.web import job_story, queue_words, return_to
 from findajob.web.title_drafting import draft_title_pattern, draft_title_tokens
@@ -150,6 +151,9 @@ NOTICES: dict[str, str] = {
     "sent_kept": SENT_KEPT,
     "spend_ceiling": BUDGET_USED_UP,
     "redo_no_posting": REDO_NO_POSTING,
+    "redo_research_no_posting": REDO_RESEARCH_NO_POSTING,
+    "redo_unreadable": REDO_FOLDER_UNREADABLE,
+    "redo_interview_files": REDO_INTERVIEW_FILES,
     "prep_running": "findajob is still working on this job. Try again when it finishes.",
     "undo_expired": "It's too late to undo that here.",
     "save_busy": "findajob is busy right now. Try again in a minute.",

@@ -60,7 +60,7 @@ from findajob.classification import posting_missing
 from findajob.list_digest import list_digest
 from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
 from findajob.prep.briefing import research_state
-from findajob.prep.failure_words import RedoStanding, _drafts_failed_body, _research_failed_body
+from findajob.prep.failure_words import RedoStanding, _drafts_failed_body, _redo_failed_body, _research_failed_body
 from findajob.prep.redo import _APPLIED_SNAPSHOT_RE, folder_contents
 from findajob.score_basis import base_score
 from findajob.timeutil import day_window_start_utc
@@ -2436,19 +2436,6 @@ def _move_folder_to_applied(db: sqlite3.Connection, job: sqlite3.Row) -> bool:
     return True
 
 
-def _folder_holds_applied_snapshot(folder: str | None) -> bool:
-    """True when ``folder`` holds a ``*.applied-YYYY-MM-DD.md`` snapshot (#1401). Read-only.
-
-    ``snapshot_applied_md_files`` writes those at the apply transition and ``un_apply_job``
-    deletes them, so a folder that holds one is a folder whose drafts were sent and not undone.
-    A job can leave the applied stages by other doors (a backup, a pass and its undo) and still
-    hold such a folder, so Redo checks the folder and not the stage.
-    """
-    if not folder or not os.path.isdir(folder):
-        return False
-    return any(_APPLIED_SNAPSHOT_RE.search(name) for name in os.listdir(folder))
-
-
 RedoScope = Literal["all", "research", "sent", "interview_files", "unreadable"]
 
 
@@ -2462,6 +2449,10 @@ def redo_scope(job: Any) -> RedoScope:
     nothing. The other three refuse: ``sent`` (the folder holds sent drafts), ``interview_files`` (a real
     job without drafts has interview files, which new research would take off its page) and
     ``unreadable`` (findajob cannot tell what a Redo would replace).
+
+    ``sent`` comes from the ``*.applied-DATE.md`` snapshots, which apply writes and its undo deletes (#1401).
+    A job can leave the applied stages by other doors (a backup, a pass and its undo) and keep them, so
+    the stage alone does not say it.
     """
     contents = folder_contents(job["prep_folder_path"], os.path.join(BASE, "companies"))
     if contents == "unknown":
@@ -2521,11 +2512,11 @@ def failed_redo_standing(db: sqlite3.Connection, job_id: str) -> RedoStanding:
     return "gone" if state == "missing" and job["stage"] == "scored" else "unsure"
 
 
-def _undo_prep_claim(db: sqlite3.Connection, job: sqlite3.Row, restore_stage: str) -> None:
+def _undo_prep_claim(db: sqlite3.Connection, job: sqlite3.Row, restore_stage: str, reason: str) -> None:
     """Hand a just-won :func:`claim_prep_slot` back: ``prep_in_progress`` -> ``restore_stage``, with its audit row.
 
     Guards on ``stage='prep_in_progress'`` so it never overwrites a stage another writer set since.
-    The folder and ``prep_folder_path`` are not touched: the claim did not touch them.
+    The folder and ``prep_folder_path`` are not touched: the claim did not touch them. ``reason`` goes to the log.
     """
     now = datetime.now(UTC).isoformat()
     cur = db.execute(
@@ -2536,7 +2527,7 @@ def _undo_prep_claim(db: sqlite3.Connection, job: sqlite3.Row, restore_stage: st
         db.commit()
         return
     write_audit(db, job["id"], "stage", "prep_in_progress", restore_stage)  # commits with the UPDATE (#958)
-    _log_quietly("prep_claim_undone", job_id=job["id"], stage=restore_stage, reason="sent_materials_kept")
+    _log_quietly("prep_claim_undone", job_id=job["id"], stage=restore_stage, reason=reason)
 
 
 _REDO_BLOCKED_BY = (*PREP_TASK_KINDS, *FOLDER_TASK_KINDS)
@@ -2544,10 +2535,13 @@ _REDO_BLOCKED_BY = (*PREP_TASK_KINDS, *FOLDER_TASK_KINDS)
 
 
 def _execute_regenerate(
-    db: sqlite3.Connection, job: sqlite3.Row, *, source_event: str, queue_id: int | None = None
+    db: sqlite3.Connection, job: sqlite3.Row, *, scope: RedoScope, source_event: str, queue_id: int | None = None
 ) -> str:
-    """Claim a job for regeneration, then (on success) delete the old prep folder
-    and launch a fresh prep run.
+    """Claim a job for regeneration, then (on success) launch a fresh prep run.
+
+    ``scope`` is what the caller's :func:`redo_scope` answered: ``all`` deletes the old prep folder and
+    runs both phases; ``research`` runs Phase A only and touches neither the folder nor its path. The claim
+    of a research redo is marked :data:`RESEARCH_REDO`, which is how the run and its resets know it (#1584).
 
     The atomic claim is the FIRST mutation (#957): the destructive ``rmtree`` and
     the subprocess launch run only for the ``"claimed"`` winner, so two concurrent
@@ -2556,15 +2550,15 @@ def _execute_regenerate(
     already returned for live runs).
 
     The claim refuses a job at or after applying, so an apply that commits between the
-    caller's stage read and the claim is a missed claim, not a deletion. The ``rmtree`` then
-    uses the folder path read back AFTER the claim, never the caller's row: that row can be
-    stale. If the folder holds an applied snapshot (the drafts were sent, see
-    :func:`_folder_holds_applied_snapshot`) the claim is handed back and nothing is deleted.
+    caller's stage read and the claim is a missed claim, not a deletion. The scope is then
+    decided again from the row read back AFTER the claim, never from the caller's row: that row can be
+    stale, and a Phase B that failed meanwhile leaves the same stage with draft files. Any other answer
+    than ``scope`` hands the claim back, and nothing is deleted, launched or changed.
 
-    Returns the claim outcome (``"claimed" | "prep_running" | "queue_full" | "invalid_stage" | "sent_kept"``)
-    so the dashboard handler (HTMX row) and the materials-page handler (redirect) can
-    render their own response shapes. Shared by both so the side-effect sequence —
-    and now the claim — lives in one place.
+    Returns the claim outcome (``"claimed" | "prep_running" | "queue_full" | "invalid_stage"``), or a key of
+    :data:`_CLAIM_HANDED_BACK` for a claim handed back, so the dashboard handler (HTMX row) and the
+    materials-page handler (redirect) can render their own response shapes. Shared by both so the
+    side-effect sequence — and now the claim — lives in one place.
     """
     claim = claim_prep_slot(
         db,
@@ -2572,6 +2566,7 @@ def _execute_regenerate(
         from_stages=("prep_in_progress", *APPLIED_ONWARD_STAGES),
         exclude=True,
         audit_old_value=job["stage"],
+        changed_by=RESEARCH_REDO if scope == "research" else None,
         queue_id=queue_id,
         blocked_by=_REDO_BLOCKED_BY,
     )
@@ -2580,21 +2575,23 @@ def _execute_regenerate(
 
     # Stage change + its audit row were committed atomically inside the claim (#958).
     # Re-read the row: the one passed in was read before the claim and can be stale.
-    fresh = db.execute("SELECT stage, prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
+    fresh = db.execute("SELECT stage, synthetic, prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
     if fresh is None or fresh["stage"] != "prep_in_progress":
         return "invalid_stage"  # another writer moved the job after our claim: delete and launch nothing
-    folder = resolve_prep_folder(fresh["prep_folder_path"], os.path.join(BASE, "companies"))
-    if _folder_holds_applied_snapshot(folder):
-        _undo_prep_claim(db, job, job["stage"])
-        return "sent_kept"
-    if folder and os.path.isdir(folder):
-        shutil.rmtree(folder)
-        _log_quietly("folder_removed_for_regen", job_id=job["id"], folder=os.path.basename(folder))
+    # The stage from before the claim: every claimed job is at prep_in_progress.
+    scope_now = redo_scope({**dict(fresh), "stage": job["stage"]})
+    if scope_now != scope:
+        outcome = _SCOPE_REFUSALS.get(scope_now, _REDO_CHANGED).outcome
+        _undo_prep_claim(db, job, job["stage"], "sent_materials_kept" if outcome == "sent_kept" else outcome)
+        return outcome
 
-    db.execute(
-        "UPDATE jobs SET prep_folder_path=NULL, apply_flag=1 WHERE id=?",
-        (job["id"],),
-    )
+    if scope == "all" and scope_now == "all":  # the only way to the rmtree
+        folder = resolve_prep_folder(fresh["prep_folder_path"], os.path.join(BASE, "companies"))
+        if folder and os.path.isdir(folder):
+            shutil.rmtree(folder)
+            _log_quietly("folder_removed_for_regen", job_id=job["id"], folder=os.path.basename(folder))
+        db.execute("UPDATE jobs SET prep_folder_path=NULL WHERE id=?", (job["id"],))
+    db.execute("UPDATE jobs SET apply_flag=1 WHERE id=?", (job["id"],))
     db.commit()
     _log_quietly(
         source_event,
@@ -2603,7 +2600,7 @@ def _execute_regenerate(
         title=job["title"],
     )
 
-    _launch_prep_subprocess(db, job)
+    _launch_prep_subprocess(db, job, extra_args=("--phase=a",) if scope == "research" else ())
     return "claimed"
 
 
@@ -2684,6 +2681,10 @@ class ActionResult:
         "bad_target",
         "sent_kept",
         "redo_no_posting",
+        "redo_research_no_posting",
+        "redo_unreadable",
+        "redo_interview_files",
+        "redo_changed",
         "no_credit",
         "busy",
         "posting_exists",
@@ -2692,7 +2693,8 @@ class ActionResult:
         "folder_unreadable",
     ]
     """``posting_missing`` and ``folder_unreadable`` come from :func:`request_interview_research` only:
-    the research needs a posting first, or findajob cannot tell whether the research is there already."""
+    the research needs a posting first, or findajob cannot tell whether the research is there already.
+    The ``redo_*`` outcomes come from :func:`request_regenerate` only."""
     stage: str | None = None
     """The restored or new stage on ``done``; the current stage on ``wrong_stage``."""
     spend: "LaunchGateRefusal | None" = None
@@ -2718,6 +2720,17 @@ class ActionResult:
     ``source`` is the job being moved (or the rejection suggestion); ``target`` is the job it goes to."""
 
 
+_SCOPE_REFUSALS: dict[str, ActionResult] = {
+    "sent": ActionResult("sent_kept"),
+    "interview_files": ActionResult("redo_interview_files"),
+    "unreadable": ActionResult("redo_unreadable"),
+}
+""":func:`redo_scope` answers that refuse a Redo, before the claim and again after it (#1584)."""
+_REDO_CHANGED = ActionResult("redo_changed")
+_CLAIM_HANDED_BACK = {result.outcome: result for result in (*_SCOPE_REFUSALS.values(), _REDO_CHANGED)}
+"""What :func:`_execute_regenerate` answers when it handed its claim back."""
+
+
 def _spend_refusal(db: sqlite3.Connection) -> ActionResult | None:
     from findajob.spend_ceiling import check_launch_gate
 
@@ -2735,7 +2748,8 @@ def _free_refusal(kind: str) -> ActionResult | None:
 def _claim_outcome(claim: str, db: sqlite3.Connection | None = None, job_id: str | None = None) -> ActionResult | None:
     """A missed :func:`claim_prep_slot` as a result; ``None`` when this caller won (``"claimed"``).
 
-    ``prep_running`` (a prep task of the job runs) and ``queue_full`` map to the result of the same name.
+    ``prep_running`` (a prep task of the job runs), ``queue_full`` and the outcomes of a claim that a Redo
+    handed back map to the result of the same name.
     ``invalid_stage`` is ``lost_race`` (a concurrent caller claimed it first) unless the caller
     passes ``db`` and ``job_id`` and the job now sits at or after applying: then the claim missed
     because the job was applied since the caller read it, and the result is ``wrong_stage`` with
@@ -2745,8 +2759,8 @@ def _claim_outcome(claim: str, db: sqlite3.Connection | None = None, job_id: str
         return ActionResult("prep_running")
     if claim == "queue_full":
         return ActionResult("queue_full")
-    if claim == "sent_kept":
-        return ActionResult("sent_kept")
+    if claim in _CLAIM_HANDED_BACK:
+        return _CLAIM_HANDED_BACK[claim]
     if claim == "invalid_stage":
         if db is not None and job_id is not None:
             row = db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()
@@ -3002,34 +3016,44 @@ def request_regenerate(
     fingerprint: str,
     *,
     refusals_first: bool = False,
+    research_only: bool = False,
     source_event: str = "web_regen_dispatched",
     queue_id: int | None = None,
 ) -> ActionResult:
-    """Redo the drafts: delete the prep folder and run prep from scratch.
+    """Redo a job's prep. :func:`redo_scope` says how much of it.
+
+    With drafts, and on an outreach job: delete the prep folder and run prep from scratch. On a real job
+    without drafts: run the research only and delete nothing; the old research stays until the new one
+    is saved (#1584).
 
     Callers: board ``/regenerate`` (``refusals_first=True``), materials
-    ``/regenerate`` and the job page "Redo my drafts".
+    ``/regenerate`` and the job page "Redo my drafts". ``research_only`` is for the button that promises
+    new research and no more: it never starts a full Redo.
 
     Gate order, default (materials, job page): unknown fingerprint (``not_found``)
     -> ``prep_in_progress`` (``already``: never clobber a live run) -> a running prep
     task of the job (``prep_running``: the run writes into the folder Redo deletes) -> a stage at
-    or after applying (``wrong_stage``: never delete sent materials) -> a folder that holds
-    applied snapshots (``sent_kept``: the drafts were sent and the job left the applied
-    stages by another door; checked again after the claim) -> a podcast, study guide, flashcards or
-    interview notes being made (``prep_running``: they are written into that folder; the claim
+    or after applying (``wrong_stage``: never delete sent materials) -> the scope (``sent_kept``: the
+    folder holds applied snapshots, so the drafts were sent and the job left the applied stages by
+    another door; ``redo_interview_files``; ``redo_unreadable``; decided again after the claim) -> with
+    ``research_only``, a job that does not offer it any more (``redo_changed``) -> a podcast, study
+    guide, flashcards or interview notes being made (``prep_running``: they are written into that folder; the claim
     refuses them too) -> a real job with no usable posting
-    (``redo_no_posting``: Redo deletes the drafts first and the run could not replace them) -> spend
+    (``redo_no_posting``: Redo deletes the drafts first and the run could not replace them;
+    ``redo_research_no_posting`` when only the research would run) -> spend
     ceiling -> free mode (``prep``) -> the queue (``queued``: :func:`_wait_in_line`, nothing is
-    deleted) -> :func:`_execute_regenerate` (the claim first,
-    then the ``rmtree``, then the launch; ``prep_running`` when a run started meanwhile,
-    ``lost_race``, or ``queued`` when every slot is taken). A concurrent apply answers
+    deleted) -> :func:`_execute_regenerate` (the claim first, then the scope again, then for a full Redo
+    the ``rmtree``, then the launch; ``prep_running`` when a run started meanwhile,
+    ``lost_race``, ``queued`` when every slot is taken, or a scope refusal or ``redo_changed`` with the
+    claim handed back). A concurrent apply answers
     ``wrong_stage``, or ``lost_race`` when every slot is taken or another job is in line.
 
     With ``refusals_first=True`` (the board's order): spend ceiling -> free mode ->
-    unknown fingerprint -> already -> prep running -> applied onward -> sent snapshots ->
+    unknown fingerprint -> already -> prep running -> applied onward -> scope ->
     being made -> no posting -> queue -> execute.
 
-    ``queue_id`` claims from that ``prep_queue`` row (:func:`claim_prep_slot`).
+    ``queue_id`` claims from that ``prep_queue`` row (:func:`claim_prep_slot`). A row does not remember
+    ``research_only``: the scope at its start decides.
     """
     if refusals_first:
         refused = _spend_refusal(db) or _free_refusal("prep")
@@ -3037,7 +3061,8 @@ def request_regenerate(
             return refused
 
     job = db.execute(
-        "SELECT id, title, company, url, stage, prep_folder_path, raw_jd_text, synthetic FROM jobs WHERE fingerprint=?",
+        "SELECT id, title, company, url, stage, prep_folder_path, raw_jd_text, synthetic, dupe_of, archived_at "
+        "FROM jobs WHERE fingerprint=?",
         (fingerprint,),
     ).fetchone()
     if job is None:
@@ -3048,20 +3073,22 @@ def request_regenerate(
     # folder that Redo deletes.
     if prep_is_running(db, job["id"], job["stage"]):
         return ActionResult("prep_running", stage=job["stage"])
-    # Irreversible: _execute_regenerate deletes the prep folder. After applying,
+    # Irreversible: a full Redo deletes the prep folder. After applying,
     # that folder holds the materials actually sent, so a stale "Redo" click
     # must refuse before any write.
     if job["stage"] in APPLIED_ONWARD_STAGES:
         return ActionResult("wrong_stage", stage=job["stage"])
-    # The stage is not the whole story: a job can leave the applied stages (a backup, a pass
-    # and its undo) and keep the folder of drafts it sent. Snapshots mean "applied, not undone".
-    if _folder_holds_applied_snapshot(resolve_prep_folder(job["prep_folder_path"], os.path.join(BASE, "companies"))):
-        return ActionResult("sent_kept")
+    scope = redo_scope(job)
+    if scope in _SCOPE_REFUSALS:
+        return _SCOPE_REFUSALS[scope]
+    # Both, because the second reads the folder for itself: ``all`` must not pass on a later answer.
+    if research_only and (scope != "research" or not research_redo_offered(job)):
+        return _REDO_CHANGED
     # An episode, a study guide or flashcards being made would be lost with the folder. Checked again in the claim.
     if db.execute(f"SELECT {running_task_sql('?', FOLDER_TASK_KINDS)}", (job["id"],)).fetchone()[0]:
         return ActionResult("prep_running", stage=job["stage"])
     if not job["synthetic"] and posting_missing(job["raw_jd_text"]):
-        return ActionResult("redo_no_posting")
+        return ActionResult("redo_research_no_posting" if scope == "research" else "redo_no_posting")
 
     if not refusals_first:
         refused = _spend_refusal(db) or _free_refusal("prep")
@@ -3072,7 +3099,7 @@ def request_regenerate(
     if waits is not None:
         return waits
 
-    claim = _execute_regenerate(db, job, source_event=source_event, queue_id=queue_id)
+    claim = _execute_regenerate(db, job, scope=scope, source_event=source_event, queue_id=queue_id)
     missed = _claim_outcome(claim, db, job["id"])
     if missed is not None:
         return _queue_if_full(db, missed, job["id"], "redo", job["stage"], queue_id)
@@ -3180,7 +3207,9 @@ def request_leave_prep_queue(db: sqlite3.Connection, fingerprint: str) -> Action
 QUEUE_KINDS = {"research": "prep", "write": "prep_phase_b", "redo": "prep", "bring_back": "prep"}
 """Queue action -> the ``free_mode.KIND_ROLES`` kind its gate asks about."""
 
-_QUEUE_DROPS = frozenset({"already", "wrong_stage", "sent_kept", "redo_no_posting", "not_found"})
+_QUEUE_DROPS = frozenset(
+    {"already", "wrong_stage", "redo_no_posting", "redo_research_no_posting", "not_found", *_CLAIM_HANDED_BACK}
+)
 """Outcomes that mean this job can no longer start from its row, so the row goes."""
 
 
@@ -3191,8 +3220,7 @@ class QueuePass:
     started: tuple[str, ...] = ()
     """Job ids launched, in order."""
     dropped: tuple[tuple[str, str], ...] = ()
-    """``(job id, reason)`` for each row removed without starting: an outcome in
-    ``already``, ``wrong_stage``, ``sent_kept``, ``redo_no_posting``, ``not_found``, or ``error``."""
+    """``(job id, reason)`` for each row removed without starting: an outcome in :data:`_QUEUE_DROPS`, or ``error``."""
     failed: bool = False
     """An error other than a locked database stopped the pass; wait longer before the next one."""
 
@@ -3289,9 +3317,10 @@ def _after_failed_start(
     error removes it (``dropped``), so one broken job cannot block the line for good.
 
     Row gone and the claim landed: a job at ``prep_in_progress`` with a running prep task was
-    launched (``started``). Otherwise the job goes back to a stage the user can act on, unless the
-    launcher already put it there; its run is recorded as a failed prep task, so an error that
-    repeats makes the line wait (:func:`_recent_preps_stopped`) instead of emptying it; and one
+    launched (``started``). Otherwise the job goes back to a stage the user can act on (a research redo
+    to the one it started from), unless the launcher already put it there; its run is recorded as a
+    failed prep task, so an error that repeats makes the line wait (:func:`_recent_preps_stopped`)
+    instead of emptying it; and one
     "Prep failed" notice says so, because nobody is watching a request. A reset that raises is
     logged and left to the watchdog's stranded pass, with no notice. Row gone without a claim
     means the user took the job out meanwhile: nothing to do.
@@ -3316,6 +3345,7 @@ def _after_failed_start(
     stage: str | None = now["stage"]
     if stage == "prep_in_progress" and now["status"] == "running":
         return "started"
+    redo_from = research_redo_origin(db, row.job_id)
     # The failed task comes before the reset. After it the user can start a new run, and a newer
     # task row than that run's would make ``prep_run_guard`` throw away its paid result.
     message = f"Queued start failed: {type(exc).__name__}: {exc}"
@@ -3336,12 +3366,17 @@ def _after_failed_start(
             stage = None
             error = f"{type(reset_exc).__name__}: {reset_exc}"
             _log_quietly("prep_reset_failed", job_id=row.job_id, reason="queued_start_failed", error=error)
-    if stage not in ("scored", "briefing_ready"):
+    if stage not in ("scored", "briefing_ready" if redo_from is None else redo_from):
         return "gone"  # not reset, or the job moved on: no "try again" text
     from findajob.notifications import ntfy
 
-    words = _drafts_failed_body if stage == "briefing_ready" else _research_failed_body
-    ntfy.send(f"Prep failed: {job['company']} — {job['title']}", words("subprocess_failed"), kind="prep_failure")
+    if redo_from is not None:
+        words = _redo_failed_body("subprocess_failed", failed_redo_standing(db, row.job_id))
+    elif stage == "briefing_ready":
+        words = _drafts_failed_body("subprocess_failed")
+    else:
+        words = _research_failed_body("subprocess_failed")
+    ntfy.send(f"Prep failed: {job['company']} — {job['title']}", words, kind="prep_failure")
     return "gone"
 
 
@@ -3360,7 +3395,8 @@ def start_queued_preps(db: sqlite3.Connection) -> QueuePass:
       with the rest; otherwise it is the daily free limit, so the row stays and later rows of that
       kind are passed over.
     * ``prep_running``, ``lost_race`` (the row was held, taken out or replaced): keep, go on.
-    * an outcome in :data:`_QUEUE_DROPS`: remove the row by its id, go on.
+    * an outcome in :data:`_QUEUE_DROPS`: remove the row by its id, go on. When a Redo handed its claim
+      back, the claim already removed the row, and the job is reported all the same.
     * an exception: roll back, :func:`_after_failed_start`, stop.
 
     Never raises for the queue's own work: an error outside a gate is rolled back, logged and
@@ -3424,8 +3460,10 @@ def start_queued_preps(db: sqlite3.Connection) -> QueuePass:
                     passed_over |= no_credit
                 else:
                     passed_over.add(kind)
-            elif result.outcome in _QUEUE_DROPS and _drop_queue_row(db, row, result.outcome):
-                dropped.append((row.job_id, result.outcome))
+            elif result.outcome in _QUEUE_DROPS:
+                handed_back = result.outcome in _CLAIM_HANDED_BACK and _claimed_since(db, row.job_id, before[0])
+                if _drop_queue_row(db, row, result.outcome) or handed_back:
+                    dropped.append((row.job_id, result.outcome))
     except Exception as exc:  # noqa: BLE001 - see the docstring
         db.rollback()
         if not (isinstance(exc, sqlite3.OperationalError) and is_locked_error(exc)):

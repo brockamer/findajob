@@ -152,6 +152,77 @@ def test_a_redo_with_no_posting_is_told_once(world: World) -> None:
     assert world.notices == [NOTICE]
 
 
+CANNOT_OPEN = "findajob can't open this job's folder, so it can't tell what a redo would replace. Nothing was changed."
+INTERVIEW_FILES = (
+    "findajob can't redo this research because this job also has interview notes, a study guide, flashcards or a "
+    "podcast. Nothing was changed."
+)
+GUIDE = "Tester Study Guide - Acme - Sr Ops - 1.md"
+
+
+def test_a_queued_redo_refused_for_interview_files_says_so_and_leaves_the_queue(world: World) -> None:
+    world.job("a", "briefing_ready", folder="Acme_1")
+    world.enqueue("a", "redo")
+    (world.base / "companies" / "Acme_1" / GUIDE).write_text("x")
+
+    assert worker.run_once(world.path, world.base).dropped == (("a", "redo_interview_files"),)
+    worker.run_once(world.path, world.base)
+
+    assert world.notices == [(*NOTICE[:2], INTERVIEW_FILES)]
+    assert world.queue() == {} and world.launched == []
+    assert world.stage("a") == "briefing_ready"
+
+
+@pytest.mark.parametrize(
+    ("lands", "body"),
+    [("Tester Resume - Acme - Sr Ops - 1.md", COULD_NOT_START), (GUIDE, INTERVIEW_FILES)],
+)
+def test_a_handed_back_queued_redo_tells_the_user(
+    world: World, monkeypatch: pytest.MonkeyPatch, lands: str, body: str
+) -> None:
+    """The file lands between the gate's check and its claim, and the claim has already deleted the row."""
+    world.job("a", "briefing_ready", folder="Acme_1")
+    world.enqueue("a", "redo")
+    real_claim = actions.claim_prep_slot
+
+    def _claim(*args, **kwargs) -> str:
+        (world.base / "companies" / "Acme_1" / lands).write_text("x")
+        return real_claim(*args, **kwargs)
+
+    monkeypatch.setattr(actions, "claim_prep_slot", _claim)
+
+    worker.run_once(world.path, world.base)
+    worker.run_once(world.path, world.base)
+
+    assert world.notices == [(*NOTICE[:2], body)]
+    assert world.queue() == {} and world.launched == []
+    assert world.stage("a") == "briefing_ready"
+
+
+@pytest.mark.parametrize(
+    ("reason", "body"),
+    [
+        ("redo_unreadable", CANNOT_OPEN),
+        ("redo_interview_files", INTERVIEW_FILES),
+        ("redo_changed", COULD_NOT_START),
+        (
+            "redo_research_no_posting",
+            "findajob can't redo this research because the saved job description is missing or too short. "
+            "Your research is unchanged.",
+        ),
+    ],
+)
+def test_each_refused_redo_is_told_its_reason(
+    world: World, monkeypatch: pytest.MonkeyPatch, reason: str, body: str
+) -> None:
+    world.job("a")
+    monkeypatch.setattr(actions, "start_queued_preps", lambda _db: QueuePass(dropped=(("a", reason),)))
+
+    worker.run_once(world.path, world.base)
+
+    assert world.notices == [(*NOTICE[:2], body)]
+
+
 def test_an_error_before_the_claim_is_told(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     world.waiting("a")
 

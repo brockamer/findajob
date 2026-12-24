@@ -238,7 +238,7 @@ def test_execute_regenerate_with_a_stale_row_deletes_nothing_when_the_job_was_ap
     row_before, audit_before = tuple(_row(base)), _count(base, "audit_log")
     conn = _conn(base)
     try:
-        claim = actions._execute_regenerate(conn, _stale_row(conn, folder), source_event="test")
+        claim = actions._execute_regenerate(conn, _stale_row(conn, folder), scope="all", source_event="test")
     finally:
         conn.close()
     assert claim == "invalid_stage"  # the claim missed; the caller maps it to wrong_stage
@@ -258,7 +258,7 @@ def test_execute_regenerate_deletes_nothing_when_the_stage_is_not_ours_after_the
     row_before = tuple(_row(base))
     conn = _conn(base)
     try:
-        claim = actions._execute_regenerate(conn, _stale_row(conn, folder), source_event="test")
+        claim = actions._execute_regenerate(conn, _stale_row(conn, folder), scope="all", source_event="test")
     finally:
         conn.close()
     assert claim == "invalid_stage"
@@ -465,7 +465,8 @@ def test_a_snapshot_that_appears_after_the_first_check_is_caught_after_the_claim
 
 def test_a_job_with_no_snapshots_still_regenerates(base: Path, popen_calls: list[list[str]]) -> None:
     """The boundary: drafts that were never sent are still Redo's to delete."""
-    folder = make_folder(base, "Acme - Sr Ops", {**SENT, "Resume.applied-notes.md": "not a snapshot name\n"})
+    draft = {"Tester Resume - Acme - Sr Ops - 1.md": "a draft\n"}
+    folder = make_folder(base, "Acme - Sr Ops", {**draft, "Resume.applied-notes.md": "not a snapshot name\n"})
     seed_job(base, stage="materials_drafted", prep_folder_path=str(folder))
     conn = _conn(base)
     try:
@@ -487,7 +488,7 @@ def test_undo_prep_claim_leaves_a_job_that_is_no_longer_in_prep(base: Path) -> N
     try:
         job = conn.execute("SELECT * FROM jobs WHERE fingerprint='fp'").fetchone()
         audit_before = _count(base, "audit_log")
-        actions._undo_prep_claim(conn, job, "materials_drafted")
+        actions._undo_prep_claim(conn, job, "materials_drafted", "sent_materials_kept")
     finally:
         conn.close()
     assert _row(base)["stage"] == "interview"
