@@ -27,7 +27,15 @@ BOX_SHORT = (
     "The saved job description is missing or too short. Paste the full one here to use interview prep, "
     "the study guide, flashcards and the podcast."
 )
+BOX_NONE_UNRESEARCHED = (
+    "No job description saved. findajob needs it to research this company for an interview. Paste it here."
+)
+BOX_SHORT_UNRESEARCHED = (
+    "The saved job description is missing or too short. findajob needs the full one to research this company "
+    "for an interview. Paste it here."
+)
 SAVED = "Job description saved. You can now make your interview notes."
+SAVED_UNRESEARCHED = "Job description saved."
 TOO_SHORT = "That's too short to be the full job description, so nothing was saved. Paste the whole posting."
 EXISTS = "This job already has a description, so nothing was changed."
 STALE = "This job changed since the page loaded. Here's where it is now."
@@ -480,7 +488,8 @@ def test_the_box_shows_only_when_the_run_reaches_the_model(
         assert _post(client, GOOD).headers["location"] == "/jobs/fp/?action_error=stale#actions"
         assert _row(base)["raw_jd_text"] is None and _all(base, "audit_log") == []
         return
-    assert _post(client, GOOD).headers["location"].endswith("done=posting_saved#actions")
+    code = "posting_saved" if research == "ready" else "posting_saved_only"
+    assert _post(client, GOOD).headers["location"].endswith(f"done={code}#actions")
     if research == "ready":
         assert _first_model_calls(base, job_id, monkeypatch)[0] == ["interview_prep"]
         return
@@ -499,6 +508,43 @@ def test_a_folder_error_means_no_box_and_the_page_still_loads(
     monkeypatch.setattr(actions, "research_state", lambda *_a: "unknown")
     assert "Save description" not in _page(client)
     assert _save(base, GOOD).outcome == "wrong_stage"
+
+
+@pytest.mark.parametrize("stage", ["applied", "interview", "offer"])
+@pytest.mark.parametrize(
+    ("stored", "files", "words"),
+    [
+        (None, None, BOX_NONE_UNRESEARCHED),
+        (STAND_IN, {"Resume - x.md": "r"}, BOX_NONE_UNRESEARCHED),
+        ("Deliveries, two sites.", None, BOX_SHORT_UNRESEARCHED),
+        (None, {"JD - Lakeside Supply - Operations Coordinator.txt": GOOD}, BOX_SHORT_UNRESEARCHED),
+    ],
+)
+def test_the_box_and_its_answer_on_an_unresearched_job(
+    base: Path, client: TestClient, stage: str, stored: str | None, files: dict[str, str] | None, words: str
+) -> None:
+    """The box is for the research, so it does not promise interview notes (#1585)."""
+    folder = make_folder(base, "Lakeside_Run", files) if files else None
+    seed_job(base, stage=stage, raw_jd_text=stored, prep_folder_path=str(folder) if folder else None)
+    text = _text(_page(client))
+    all_words = (BOX_NONE, BOX_SHORT, BOX_NONE_UNRESEARCHED, BOX_SHORT_UNRESEARCHED)
+    assert [w for w in all_words if w in text] == [words]
+    where = _post(client, GOOD, "?from=next").headers["location"]
+    assert where == "/jobs/fp/?from=next&done=posting_saved_only#actions"
+    after = _text(_page(client, where))
+    assert SAVED_UNRESEARCHED in after and SAVED not in after
+
+
+def test_the_page_of_a_good_posting_does_not_ask_for_the_research(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(base, stage="applied", raw_jd_text=GOOD)
+
+    def _read(*_a: object) -> str:
+        raise AssertionError("the folder was read")
+
+    monkeypatch.setattr(actions, "interview_research_state", _read)
+    _page(client)
 
 
 def test_a_good_posting_reads_no_folder(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:

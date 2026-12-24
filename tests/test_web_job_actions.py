@@ -570,6 +570,7 @@ PLAIN_ROUTES = [
     "applied",
     "redo-drafts",
     "interview",
+    "interview-research",
     "offer",
     "they-passed",
     "withdrew",
@@ -618,6 +619,7 @@ def _free_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
         ("redo-drafts", "materials_drafted"),
         ("bring-back-research", "waitlisted"),
         ("interview", "applied"),
+        ("interview-research", "interview"),
     ],
 )
 def test_spend_ceiling_refusal(
@@ -642,6 +644,7 @@ def test_spend_ceiling_refusal(
         ("write", "briefing_ready", "free_drafts"),
         ("redo-drafts", "materials_drafted", "free_prep"),
         ("bring-back-research", "waitlisted", "free_prep"),
+        ("interview-research", "interview", "free_interview_research"),
     ],
 )
 def test_free_mode_refusal(
@@ -1239,12 +1242,34 @@ def test_every_code_a_route_can_send_has_a_sentence(monkeypatch: pytest.MonkeyPa
     codes |= {"interview_no_posting", "interview_no_posting_moved"}  # the interview route's own codes
     codes |= {"interview_paste_posting", "interview_paste_posting_moved"}
     assert {"stale", "prep_running", "redo_no_posting", "spend_ceiling", "undo_expired", "pick_job"} <= codes
-    assert {"missing_target", "free_prep", "free_drafts", "free_interview"} <= codes
+    codes |= {f"{code}_moved" for code in jobs_routes._MOVED_NOTICES} | {"interview_no_research"}
+    assert {"missing_target", "free_prep", "free_drafts", "free_interview", "free_interview_research"} <= codes
     for code in sorted(codes):
         assert jobs_routes._action_notice(code), f"no sentence for {code!r}"
     for code in ("hide_empty", "hide_pattern", "hide_failed"):
         assert jobs_routes._action_notice(code), code
     assert jobs_routes._action_notice("<b>x</b>") == ""
+
+
+# Outcomes ``_error_code`` gives no code, on purpose.
+_SAYS_NOTHING = {
+    "done",
+    "already",
+    "queued",
+    "lost_race",
+    "posting_missing",  # the Interviewing step says it (#1585)
+    "queue_full",  # a full queue answers "queued" to a click; only the queue worker sees this
+    "no_credit",  # request_start_waiting_preps only, which All jobs answers
+}
+
+
+def test_every_outcome_has_a_code_or_says_nothing_on_purpose() -> None:
+    """``_error_code`` skips an outcome it does not know, so a new one must be sorted here (#1585)."""
+    outcomes = set(typing.get_args(actions.ActionResult.__dataclass_fields__["outcome"].type))
+    in_code = {"not_found", "free_refused"}  # a 404, and the caller's own free-mode code
+    mapped = set(jobs_routes._OUTCOME_CODES)
+    assert not mapped & _SAYS_NOTHING
+    assert outcomes == mapped | in_code | _SAYS_NOTHING
 
 
 def test_a_free_refusal_without_a_free_code_is_an_error_not_an_assert() -> None:

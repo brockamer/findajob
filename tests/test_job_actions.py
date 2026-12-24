@@ -781,12 +781,16 @@ EXPECTED_CODES = {
     "interview_no_posting_moved",
     "interview_paste_posting",
     "interview_paste_posting_moved",
+    "interview_no_research",
+    "interview_no_research_moved",
+    "folder_unreadable",
+    "folder_unreadable_moved",
 }
 
 
 def test_the_notice_codes_are_the_fixed_list():
     assert set(ja.NOTICES) == EXPECTED_CODES
-    assert set(ja.FREE_KINDS) == {"free_prep", "free_drafts", "free_interview"}
+    assert set(ja.FREE_KINDS) == {"free_prep", "free_drafts", "free_interview", "free_interview_research"}
     assert not set(ja.NOTICES) & set(ja.FREE_KINDS)
 
 
@@ -807,6 +811,7 @@ def test_the_approved_sentences_are_used_as_written():
     assert ja.notice("hide_no_section") == "findajob couldn't save this to your profile. Add it in Setup instead."
     assert ja.done_notice("hidden") == "findajob will hide jobs like this from now on."
     assert ja.done_notice("posting_saved") == "Job description saved. You can now make your interview notes."
+    assert ja.done_notice("posting_saved_only") == "Job description saved."
     assert ja.notice("posting_exists") == "This job already has a description, so nothing was changed."
     assert ja.notice("posting_too_short") == (
         "That's too short to be the full job description, so nothing was saved. Paste the whole posting."
@@ -818,6 +823,7 @@ def test_free_kinds_name_the_task_kinds_of_each_refusal():
         "free_prep": ("prep",),
         "free_drafts": ("prep_phase_b",),
         "free_interview": ("interview_prep",),
+        "free_interview_research": ("interview_research",),
     }
 
 

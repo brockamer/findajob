@@ -15,14 +15,16 @@ to ``/jobs/{fp}/research``.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Literal
 
 from findajob import prep_queue
 from findajob.actions import (
+    INTERVIEW_FOLDER_UNREADABLE,
     INTERVIEW_MARKED,
+    INTERVIEW_NO_RESEARCH,
     INTERVIEW_POSTING_MISSING,
     INTERVIEW_POSTING_PASTE,
     POST_APPLICATION_STAGES,
@@ -79,8 +81,8 @@ TOAST_SENT = "Marked as sent."
 
 # Words for a fixed ``?action_error=<code>`` the job page's routes send back. Only these
 # codes turn into text; any other value shows nothing and is never echoed. The free-mode
-# codes (``free_prep``, ``free_drafts``, ``free_interview``) carry a live sentence the
-# route reads through ``FREE_KINDS``; they are not in this table.
+# codes (``free_prep``, ``free_drafts``, ``free_interview``, ``free_interview_research``) carry a
+# live sentence the route reads through ``FREE_KINDS``; they are not in this table.
 SENT_KEPT = "You already sent these drafts, so findajob kept them."
 """Redo refused: the job's folder holds the drafts it sent (the job page notice and the board's 409)."""
 
@@ -104,10 +106,45 @@ PASTE_BOX_SHORT_TEXT = (
     "The saved job description is missing or too short. Paste the full one here to use interview prep, "
     "the study guide, flashcards and the podcast."
 )
+# The same two on a job whose company was never researched (#1585): the research needs the posting first.
+PASTE_BOX_NO_TEXT_UNRESEARCHED = (
+    "No job description saved. findajob needs it to research this company for an interview. Paste it here."
+)
+PASTE_BOX_SHORT_TEXT_UNRESEARCHED = (
+    "The saved job description is missing or too short. findajob needs the full one to research this company "
+    "for an interview. Paste it here."
+)
 POSTING_NEEDED = "This needs the job description, and the saved one is missing or too short."
 """A paid step cannot run without the posting: a refused generate request, and :func:`posting_note`."""
 POSTING_TOO_SHORT = "That's too short to be the full job description, so nothing was saved. Paste the whole posting."
 POSTING_EXISTS = "This job already has a description, so nothing was changed."
+
+# The Interviewing step before the notes are there (#1585). These are the only sentences on the job page that
+# speak of cost, and only when the click is not known to cost nothing. None of them gives a figure.
+_RESEARCH_FIRST = "findajob has to research this company before it can prepare you for the interview."
+RESEARCH_OFFER = (
+    f"{_RESEARCH_FIRST} This costs money. One click pays for the research, your interview notes, "
+    "a study guide and flashcards."
+)
+RESEARCH_OFFER_PODCAST = (
+    f"{_RESEARCH_FIRST} This costs money. One click pays for the research, your interview notes, "
+    "a study guide, flashcards and a podcast episode."
+)
+RESEARCH_OFFER_FREE = (
+    f"{_RESEARCH_FIRST} One click does the research, your interview notes, a study guide and flashcards."
+)
+RESEARCH_NEEDS_POSTING = f"{_RESEARCH_FIRST} It needs the job description first. Paste it above."
+RESEARCH_RUNNING = "findajob is researching this company. After that, it writes your interview notes."
+RESEARCH_RETRY_FREE = "The last try stopped before it finished. A new try does the research from the start."
+RESEARCH_RETRY = (
+    "The last try stopped before it finished. A new try does the research from the start and costs money again."
+)
+NOTES_OFFER_FREE = "Your research is saved, but your interview notes aren't written yet."
+NOTES_OFFER = f"{NOTES_OFFER_FREE} Writing them costs money. You don't pay for the research again."
+RESEARCH_BUTTON = "Research the company and write my notes"
+NOTES_BUTTON = "Write my interview notes"
+STARTING = "Starting…"
+"""What either button reads after the click."""
 
 NOTICES: dict[str, str] = {
     "sent_kept": SENT_KEPT,
@@ -123,6 +160,10 @@ NOTICES: dict[str, str] = {
     "interview_no_posting_moved": INTERVIEW_MARKED + INTERVIEW_POSTING_MISSING,
     "interview_paste_posting": INTERVIEW_POSTING_PASTE,
     "interview_paste_posting_moved": INTERVIEW_MARKED + INTERVIEW_POSTING_PASTE,
+    "interview_no_research": INTERVIEW_NO_RESEARCH,
+    "interview_no_research_moved": INTERVIEW_MARKED + INTERVIEW_NO_RESEARCH,
+    "folder_unreadable": INTERVIEW_FOLDER_UNREADABLE,
+    "folder_unreadable_moved": INTERVIEW_MARKED + INTERVIEW_FOLDER_UNREADABLE,
     "posting_too_short": POSTING_TOO_SHORT,
     "posting_exists": POSTING_EXISTS,
     "hide_empty": "Write what to hide first.",
@@ -138,6 +179,7 @@ DONE_NOTICES: dict[str, str] = {
     "score_restored": "Back to how findajob first ranked it.",
     "brought_back": "Brought back. This job is in your lists again.",
     "posting_saved": "Job description saved. You can now make your interview notes.",
+    "posting_saved_only": "Job description saved.",  # the company was never researched (#1585)
     return_to.LEFT_QUEUE: queue_words.TAKEN_OUT,
 }
 
@@ -146,6 +188,7 @@ FREE_KINDS: dict[str, tuple[str, ...]] = {
     "free_prep": ("prep",),
     "free_drafts": ("prep_phase_b",),
     "free_interview": ("interview_prep",),
+    "free_interview_research": ("interview_research",),
 }
 
 
@@ -590,6 +633,76 @@ def _applied_group_buttons(stage: str, accepted: bool = False) -> list[Button]:
         return [interview, offer, withdrew]
     assert stage in POST_APPLICATION_STAGES
     return [interview, offer, passed, withdrew, backup]
+
+
+# ── the Interviewing step (#1585) ──────────────────────────────────────────────
+
+RESEARCHED = ("ready", "speculative")
+"""The answers of ``actions.interview_research_state`` that mean the notes can be written. An outreach job's
+approved research counts."""
+
+
+@dataclass(frozen=True)
+class InterviewStep:
+    """What the Interviewing step adds to its documents.
+
+    ``researching`` shows :data:`RESEARCH_RUNNING`. ``lines`` and ``button`` are what is missing and the
+    click that makes it. ``complete``: the research and the notes are both there, so the page offers to redo
+    the notes and to make the study guide, flashcards and episodes.
+    """
+
+    researching: bool = False
+    lines: tuple[str, ...] = ()
+    button: Button | None = None
+    complete: bool = False
+
+
+def interview_step(
+    *,
+    research: Literal["ready", "missing", "unknown", "speculative"],
+    running: bool,
+    has_notes: bool,
+    needs_posting: bool,
+    last_try_stopped: bool,
+    podcast: bool,
+    costs_money: Callable[[str], bool],
+) -> InterviewStep:
+    """The Interviewing step of a job at ``interview`` that is not archived. The first match wins.
+
+    ``research`` is ``actions.interview_research_state``. ``running``: an ``interview_prep`` task is going.
+    ``needs_posting``: a real job whose stored posting is missing. ``last_try_stopped`` is
+    :func:`last_interview_prep_stopped`. ``podcast``: the click would also make an episode. ``costs_money`` is
+    asked, with a launch kind of ``free_mode.KIND_ROLES``, only when a button shows.
+    """
+    researched = research in RESEARCHED
+    if running:
+        return InterviewStep(researching=not researched, complete=researched and has_notes)
+    if research == "unknown":
+        return InterviewStep(lines=(INTERVIEW_FOLDER_UNREADABLE,))
+    if researched:
+        if has_notes:
+            return InterviewStep(complete=True)
+        line = NOTES_OFFER if costs_money("interview_prep") else NOTES_OFFER_FREE
+        return InterviewStep(lines=(line,), button=Button(NOTES_BUTTON, "interview", "primary"))
+    if needs_posting:
+        return InterviewStep(lines=(RESEARCH_NEEDS_POSTING,))
+    if costs_money("interview_research"):
+        retry, offer = RESEARCH_RETRY, RESEARCH_OFFER_PODCAST if podcast else RESEARCH_OFFER
+    else:
+        retry, offer = RESEARCH_RETRY_FREE, RESEARCH_OFFER_FREE
+    return InterviewStep(
+        lines=(retry, offer) if last_try_stopped else (offer,),
+        button=Button(RESEARCH_BUTTON, "interview-research", "primary"),
+    )
+
+
+def last_interview_prep_stopped(db: sqlite3.Connection, job_id: str) -> bool:
+    """True when the job's newest ``interview_prep`` task failed or was paused."""
+    task = db.execute(
+        "SELECT status FROM background_tasks WHERE job_id=? AND kind='interview_prep' ORDER BY id DESC LIMIT 1",
+        (job_id,),
+    ).fetchone()
+    return task is not None and task[0] in ("failed", "paused")
 
 
 # ── interrupted prep ───────────────────────────────────────────────────────────

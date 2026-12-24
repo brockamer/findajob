@@ -108,6 +108,7 @@ PLAIN_FORM_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/jobs/{fingerprint}/applied"),
         ("POST", "/jobs/{fingerprint}/redo-drafts"),
         ("POST", "/jobs/{fingerprint}/interview"),
+        ("POST", "/jobs/{fingerprint}/interview-research"),
         ("POST", "/jobs/{fingerprint}/offer"),
         ("POST", "/jobs/{fingerprint}/score-fine"),
         ("POST", "/jobs/{fingerprint}/they-passed"),
