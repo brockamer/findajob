@@ -215,7 +215,7 @@ Step 5: scripts/find_contacts.py (subprocess.run, check=True)
 
 - **Stage 2 retry** — `briefing_writer` output is checked for `## Overall Recommendation`. If missing, the stage runs once more with the same prompt before continuing. Emits `briefing_missing_recommendation` (#636 family).
 - **Stage 3 retry** — `fit_analyst` output passes through `_fit_analysis_is_complete()`, which requires a `Fit Matrix` section, exactly one `## 🎯 Probability Assessment` heading, and at least one `:NN%` percent-score on each side of that heading. Retry once on failure. Mirrors the briefing retry. Emits `fit_analyst_retry`. Perplexity `sonar-reasoning-pro` intermittently returns `content=null` — the retry handles that gracefully.
-- **Step 7 validation** — after retries, if the merged briefing still lacks an Overall Recommendation, prep fails cleanly with stage rolled back to `scored` rather than shipping a malformed briefing.
+- **Step 7 validation** — after retries, if the merged briefing still lacks an Overall Recommendation, prep fails cleanly with stage rolled back to `scored` rather than shipping a malformed briefing. A reused cold-outreach briefing is the exception: its approved text cannot change on a retry, so a missing recommendation does not fail prep (missing fit scores still do). A recommendation under a slightly different heading counts; with none, the job's copy ends with "No recommendation" (`prep.briefing.split_recommendation`) and `speculative_briefing_no_recommendation` is logged (#1582).
 
 ### Per-stage model selection rationale
 
@@ -257,7 +257,12 @@ appears as its caption text.
 
 ### Failure handling
 
-`scripts/watchdog.py` (runs every 10 min): reaps any prep run older than 60 min.
+`scripts/watchdog.py` (runs every 10 min): a prep run whose process has ended
+without a result (a container restart, an out-of-memory kill) is returned in the
+next pass. Each run holds a lock for its whole life, so a lock that can be taken
+proves the end; a live run is never reset (#1586,
+[board-lifecycle](architecture/board-lifecycle.md)).
+The watchdog also reaps any prep run older than 60 min.
 It stops the run's process whatever the job's stage, except a live `--phase=all`
 run in its Phase B, which is left running until a 120-minute cap. A stuck Phase A
 prep returns to `scored` so the operator can re-flag; a stuck Phase B prep

@@ -24,7 +24,7 @@ One JSON object per line at `state/logs/pipeline.jsonl`. Every major pipeline ac
 jq -r '.event' state/logs/pipeline.jsonl | sort -u
 ```
 
-Lists every event type ever emitted. Common ones: `pipeline_complete`, `pipeline_started`, `jobs_fetched`, `adapter_failed`, `scoring_complete`, `manual_job_ingested`, `prep_started`, `prep_complete`, `prep_failed`, `prep_subprocess_failed`, `prep_validation_failed`, `prep_failed_reset`, `watchdog_run`, `watchdog_prep_signalled`, `watchdog_prep_killed`, `watchdog_prep_extended`, `watchdog_stranded_prep_reset`, `watchdog_prep_row_error`.
+Lists every event type ever emitted. Common ones: `pipeline_complete`, `pipeline_started`, `jobs_fetched`, `adapter_failed`, `scoring_complete`, `manual_job_ingested`, `prep_started`, `prep_complete`, `prep_failed`, `prep_subprocess_failed`, `prep_validation_failed`, `prep_failed_reset`, `watchdog_run`, `watchdog_prep_signalled`, `watchdog_prep_killed`, `watchdog_prep_extended`, `watchdog_stranded_prep_reset`, `watchdog_prep_row_error`, `watchdog_ended_prep`, `watchdog_ended_prep_unproven`, `prep_run_lock_unavailable`.
 
 To find events of one type, last 25 hours:
 
@@ -107,7 +107,7 @@ jq -c 'select(.event == "score_error" or .event == "score_validation_failed")' s
 
 ### "Prep is stuck in 'Prep in Progress'"
 
-Prep normally finishes in 3–5 minutes. If a job stays in `prep_in_progress` beyond 60 minutes, the watchdog rolls it back automatically. A stuck Phase A prep returns to `scored`; a stuck Phase B prep (after Write my application) returns to `briefing_ready` and keeps its briefing.
+Prep normally finishes in 3–5 minutes. A run that a restart or an out-of-memory kill stopped is returned by the next watchdog run, within about 10 minutes; queued jobs wait 10 minutes more when two or more runs stopped. Start the job again when you want it: findajob does not restart it. If a job stays in `prep_in_progress` beyond 60 minutes, the watchdog rolls it back automatically. A stuck Phase A prep returns to `scored`; a stuck Phase B prep (after Write my application) returns to `briefing_ready` and keeps its briefing.
 
 ```bash
 jq -c 'select(.event == "watchdog_run")' state/logs/pipeline.jsonl | tail -5

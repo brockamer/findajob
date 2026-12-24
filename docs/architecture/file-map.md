@@ -217,6 +217,10 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_prep_queue.py              # the `prep_queue` module (#1523): add, remove, clear, places, the SQL fragments
 <repo>/tests/test_prep_queue_claim.py        # a prep claimed from a queue row, and taking a job out of the queue (#1523)
 <repo>/tests/test_prep_queue_start.py        # one pass over the queue (#1523): order, slots, every gate outcome, errors before and after the claim
+<repo>/tests/test_prep_run_lock.py           # the prep run lock (#1586): real processes and locks, the real prep script
+<repo>/tests/test_watchdog_ended_prep.py     # the watchdog's pass over ended prep runs (#1586)
+<repo>/tests/prep_run_procs.py               # a temporary instance with real prep processes, for the two files above
+<repo>/tests/fixtures/prep_standin.py        # the real prep script with stand-in AI calls, parked at its first one; also mounted by scripts/test_prep_restart.sh
 <repo>/tests/test_prep_queue_holds.py        # budget and credit holds and the start click (#1523): only the click clears a hold
 <repo>/tests/test_prep_queue_worker.py       # the queue's worker (#1523): one pass, the restore lock, the notice for a job that could not start, the thread's life
 <repo>/tests/prep_queue_seed.py              # shared fixture for the three files above: a temporary instance with launches, notices and credit faked
@@ -276,6 +280,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_actions_archive_closed.py  # the closed-postings gates (#1485): which jobs, the digest check, undo by batch, the query plan
 <repo>/tests/test_web_archive_closed.py      # the /archive-closed/ posts and their notices on Next steps (#1485)
 <repo>/src/findajob/prep/orchestrator.py     # prep_application implementation (called by scripts/prep_application.py shim)
+<repo>/src/findajob/prep/run_lock.py         # the flock each prep run holds on data/.prep-runs/<task id>.lock for its whole life: how the watchdog proves a run has ended (#1586)
 <repo>/src/findajob/prep/failure_words.py    # the research and drafts "Prep failed" notice texts and their readers, shared by the orchestrator and `actions` (#1523)
 <repo>/src/findajob/prep/briefing.py         # canonical find_briefing()/read_briefing() resolver — single source of truth for the 4 briefing readers (podcast/study/interview-prep/Phase-B), handles Title-Cased + bare briefing.md (#1031); has_kept_briefing() is the drafts gate's test of a job's own folder, shared by resurface_briefing, the job page and new_matches (#1548)
 <repo>/src/findajob/prep/resume_markers.py   # split master-resume sections marked "not for submitted resumes"; find copied marked text in a tailored resume (#1098)
@@ -428,7 +433,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 # ── Entry point scripts (called by supercronic, the web app or the CLI) ──────────────────────────
 <repo>/scripts/triage.py                    # daily ingest → score → DB
 <repo>/scripts/check_compiled_modules.py    # CI only: fails when a module that importing uvicorn and the web app loads has no current compiled file in the image (#1593)
-<repo>/scripts/watchdog.py                  # resets stuck prep_in_progress jobs > 60 min and undecided briefings past the decision window (every 10 min cron)
+<repo>/scripts/watchdog.py                  # returns a prep whose process has ended (run lock), resets stuck prep_in_progress jobs > 60 min and undecided briefings past the decision window (every 10 min cron)
 <repo>/scripts/prep_application.py          # entry-point shim → findajob.prep.orchestrator
 <repo>/scripts/find_contacts.py             # entry-point shim → findajob.find_contacts
 <repo>/scripts/notify.py                    # ntfy push notifications — subcommands: daily-stats, health-check, apply-reminder, feedback-review, send-raw
@@ -456,6 +461,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/scripts/rescore_all.py                             # manual: re-scores jobs that have JD text after a scorer model or prompt change; not scheduled
 <repo>/scripts/run_speculative_research.py                # detached subprocess entry: runs speculative research for one request id
 <repo>/scripts/test_container_integration.sh              # fresh-install smoke test: a throwaway stack with empty mounts runs one triage and checks that a scored job lands in the DB; a pre-tag check
+<repo>/scripts/test_prep_restart.sh                       # CI, in the built image with no network: a container restart frees the prep it stopped and a live prep is untouched (#1586)
 
 # ── Candidate content (all gitignored — fill these in after cloning) ────────
 <repo>/candidate_context/profile.md         # candidate profile — injected into scoring, resume, CL, outreach
