@@ -397,6 +397,22 @@ def test_a_locked_database_keeps_the_row(world: World) -> None:
     assert start_queued_preps(world.db).started == ("a", "b")
 
 
+def test_a_lock_that_has_passed_keeps_the_row_too(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The database can be written again by the time the error is settled, and a lock is still no reason to drop."""
+    world.waiting("a")
+    real_prep = actions.request_prep
+
+    def _locked(*_a: object, **_kw: object) -> ActionResult:
+        raise sqlite3.OperationalError(LOCKED)
+
+    monkeypatch.setattr(actions, "request_prep", _locked)
+    assert start_queued_preps(world.db) == QueuePass()
+    assert world.queue() == {"a": None}
+
+    monkeypatch.setattr(actions, "request_prep", real_prep)
+    assert start_queued_preps(world.db).started == ("a",)
+
+
 @pytest.mark.parametrize("folder", [None, "Acme_1"])
 def test_a_lock_after_the_claim_resets_the_job_and_says_so(
     world: World, monkeypatch: pytest.MonkeyPatch, folder: str | None
