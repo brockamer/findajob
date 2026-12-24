@@ -51,7 +51,8 @@ def _refuse(
     real: Callable[..., Any] = getattr(target, name, open)
 
     def fake(asked: Any, *args: Any, **kwargs: Any) -> Any:
-        if os.fspath(asked) == str(path):
+        # pytest's own cleanup of the temporary folder asks by file descriptor
+        if not isinstance(asked, int) and os.fspath(asked) == str(path):
             raise error(str(path))
         return real(asked, *args, **kwargs)
 

@@ -125,8 +125,8 @@ def test_cached_prefix_includes_master_resume_label() -> None:
     full work history as authoritative input."""
     import inspect
 
-    from findajob.interview.orchestrator import _generate
+    from findajob.interview.orchestrator import _write_notes
 
-    source = inspect.getsource(_generate)
+    source = inspect.getsource(_write_notes)
     assert "MASTER RESUME" in source, "cached_prefix must include MASTER RESUME label; see #872"
     assert "CANDIDATE PROFILE" in source, "cached_prefix must include CANDIDATE PROFILE label; see #872"
