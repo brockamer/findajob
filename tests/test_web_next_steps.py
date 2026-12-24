@@ -1329,7 +1329,8 @@ def test_the_poll_answers_again_when_one_closed_job_replaces_another(base: Path,
     assert client.get(url, headers=HX).status_code == 204
 
     _sql(base, "DELETE FROM posting_checks WHERE job_id=?", first)
-    add_posting_check(base, other, missed="2026-03-11 08:00:00", closed="2026-03-11 08:00:00")
+    at = "2026-03-11 08:00:00"
+    _sql(base, "UPDATE posting_checks SET missed_at=?, closed_at=? WHERE job_id=?", at, at, other)
 
     response = client.get(url, headers=HX)
 
