@@ -36,6 +36,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **findajob no longer pays twice for the same company research.** If you take a job back from Interviewing while its research is still running, findajob now asks you to try **Research it** again when that run has finished. (#1614)
 - **Drafts are no longer written without research behind them.** When a job's saved research was empty, findajob still wrote the drafts and paid for them. It now stops before it pays for any draft and tells you to do the research again. **Bring back and research** on such a job now does the research first. (#1625)
 - **You can record an interview when your monthly budget is used up.** Interview scheduled used to be refused then. findajob now marks the job as Interviewing and leaves only the interview notes for later. (#1612)
 - **Archiving a job stops research or drafts that were about to start.** A job archived just after you asked for its research or drafts could still be researched or written, and paid for. Now nothing starts. (#1621)

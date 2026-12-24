@@ -2182,7 +2182,8 @@ def claim_prep_slot(
     row another writer moved since the read is therefore never pulled into prep, and a run
     that still owns the job (Phase B under ``--phase=all`` runs at ``briefing_ready``) is
     never claimed over. The audit row's ``old_value`` is always true. ``blocked_by`` is the task
-    kinds that refuse the claim: Redo adds the ones that write into the folder it deletes. The row must
+    kinds that refuse the claim, from ``prep_queue.BLOCKED_BY``: Redo adds the ones that write into the
+    folder it deletes, and a start that would buy research adds the interview-prep run (#1614). The row must
     also not be archived (#1621): the user may have archived it since the caller read it, and an
     archived job offers only Bring back.
 
@@ -2206,7 +2207,7 @@ def claim_prep_slot(
     Returns one of:
       ``"claimed"``       — this caller won; stage is now ``prep_in_progress`` and
                             its audit row is written.
-      ``"prep_running"``  — claim missed because a prep task of the job is running.
+      ``"prep_running"``  — claim missed because a task of ``blocked_by`` of the job is running.
       ``"queue_full"``    — claim missed and the concurrency cap is saturated.
       ``"invalid_stage"`` — claim missed because the stage was not claimable
                             (e.g. a concurrent caller already claimed it, or the row is
@@ -2551,7 +2552,7 @@ def _undo_prep_claim(db: sqlite3.Connection, job: sqlite3.Row, restore_stage: st
     _log_quietly("prep_claim_undone", job_id=job["id"], stage=restore_stage, reason=reason)
 
 
-_REDO_BLOCKED_BY = (*PREP_TASK_KINDS, *FOLDER_TASK_KINDS)
+_REDO_BLOCKED_BY = prep_queue.BLOCKED_BY["redo"]
 """Running tasks of the job that refuse a Redo: each writes into the folder that Redo deletes (#1523)."""
 
 
@@ -2693,6 +2694,7 @@ class ActionResult:
         "not_found",
         "wrong_stage",
         "prep_running",
+        "interview_running",
         "queue_full",
         "queued",
         "lost_race",
@@ -2713,7 +2715,9 @@ class ActionResult:
         "posting_missing",
         "folder_unreadable",
     ]
-    """``posting_missing`` and ``folder_unreadable`` come from :func:`request_interview_research` only:
+    """``interview_running`` comes from :func:`request_prep` and :func:`request_reactivate_and_prep` only: an
+    interview-prep run of the job is going, which can be buying the same research (#1614).
+    ``posting_missing`` and ``folder_unreadable`` come from :func:`request_interview_research` only:
     the research needs a posting first, or findajob cannot tell whether the research is there already.
     The ``redo_*`` outcomes come from :func:`request_regenerate` only."""
     stage: str | None = None
@@ -2792,6 +2796,20 @@ def _claim_outcome(claim: str, db: sqlite3.Connection | None = None, job_id: str
     return None
 
 
+def _name_the_run(db: sqlite3.Connection, job_id: str, result: ActionResult) -> ActionResult:
+    """``prep_running`` as ``interview_running`` when it is an interview-prep run that goes (#1614).
+
+    A page of a job with a running prep already shows that run. Nothing on the page of a job taken back from
+    its interview does, so the pages must say it. Any other result is returned as it is.
+    """
+    if result.outcome != "prep_running":
+        return result
+    prep, interview = db.execute(
+        f"SELECT {running_prep_sql('?')}, {running_task_sql('?', ('interview_prep',))}", (job_id, job_id)
+    ).fetchone()
+    return ActionResult("interview_running") if interview and not prep else result
+
+
 def _already_queued(row: prep_queue.QueueEntry, stage: str) -> ActionResult:
     return ActionResult("queued", stage=stage, held=row.hold_reason is not None)
 
@@ -2801,9 +2819,8 @@ def _add_to_queue(
 ) -> ActionResult:
     """Put a job at the back of the line. ``stage`` is the one the caller read, and it does not change.
 
-    Nothing added means: a row from another click (``queued``), a run of the job or, for a
-    Redo, a podcast or the like being made for it (``prep_running``), or a job that was moved
-    or archived since the read (``lost_race``).
+    Nothing added means: a row from another click (``queued``), a run of the job that refuses
+    this start (``prep_running``), or a job that was moved or archived since the read (``lost_race``).
     """
     if prep_queue.add(db, job_id, action, stage, agreed):
         _log_quietly("prep_queued", job_id=job_id, action=action)
@@ -2811,9 +2828,8 @@ def _add_to_queue(
     row = prep_queue.entry(db, job_id)
     if row is not None:
         return _already_queued(row, stage)
-    being_made = (
-        action == "redo" and db.execute(f"SELECT {running_task_sql('?', FOLDER_TASK_KINDS)}", (job_id,)).fetchone()[0]
-    )
+    blocked_by = running_task_sql("?", prep_queue.BLOCKED_BY[action])
+    being_made = db.execute(f"SELECT {blocked_by}", (job_id,)).fetchone()[0]
     return ActionResult("prep_running" if being_made or prep_is_running(db, job_id, stage) else "lost_race")
 
 
@@ -2897,8 +2913,9 @@ def request_prep(
     or outside :data:`PREP_FROM` (``wrong_stage``) -> a kept briefing (#1222: resurface it to
     ``briefing_ready``, flag it, no spend, no launch; ``done`` with
     ``stage='briefing_ready'``; a direct click only) -> spend ceiling -> free mode (``prep``) -> the
-    queue (``queued``: :func:`_wait_in_line`) -> the atomic claim (``prep_running``, ``lost_race``,
-    or ``queued`` when every slot is taken) -> flag, log, launch ``--phase=a``. A concurrent apply
+    queue (``queued``: :func:`_wait_in_line`) -> the atomic claim (``prep_running``, ``interview_running``,
+    ``lost_race``, or ``queued`` when every slot is taken) -> flag, log, launch ``--phase=a``. The queue
+    and the claim both refuse while an interview-prep run of the job goes (#1614). A concurrent apply
     answers ``wrong_stage``, or ``lost_race`` when every slot is taken or another job is in line.
     A job with a queue row is not resurfaced: the stage change would delete the row.
 
@@ -2930,7 +2947,7 @@ def request_prep(
 
     waits = _wait_in_line(db, job["id"], "research", job["stage"], queue_id)
     if waits is not None:
-        return waits
+        return _name_the_run(db, job["id"], waits)
 
     # The claim is the first mutation (#957): a double-click wins at most one slot.
     missed = _claim_outcome(
@@ -2940,12 +2957,14 @@ def request_prep(
             from_stages=PREP_FROM,
             audit_old_value=job["stage"],
             queue_id=queue_id,
+            blocked_by=prep_queue.BLOCKED_BY["research"],
         ),
         db,
         job["id"],
     )
     if missed is not None:
-        return _queue_if_full(db, missed, job["id"], "research", job["stage"], queue_id)
+        missed = _queue_if_full(db, missed, job["id"], "research", job["stage"], queue_id)
+        return _name_the_run(db, job["id"], missed)
 
     # Stage change and its audit row were committed atomically inside the claim (#958).
     db.execute("UPDATE jobs SET apply_flag=1 WHERE id=?", (job["id"],))
@@ -3037,7 +3056,14 @@ def request_continue_prep(
     if waits is not None:
         return waits
 
-    claim = claim_prep_slot(db, job["id"], from_stages=("briefing_ready",), audit_old_value=stage, queue_id=queue_id)
+    claim = claim_prep_slot(
+        db,
+        job["id"],
+        from_stages=("briefing_ready",),
+        audit_old_value=stage,
+        queue_id=queue_id,
+        blocked_by=prep_queue.BLOCKED_BY["write"],
+    )
     missed = _claim_outcome(claim)
     if missed is not None:
         return _queue_if_full(db, missed, job["id"], "write", stage, queue_id)
@@ -3167,7 +3193,8 @@ def request_reactivate_and_prep(
     ``materials_drafted`` (``already``) -> stage must be ``waitlisted``
     (``wrong_stage``) -> spend ceiling -> free mode (``prep``) -> the queue (``queued``:
     :func:`_wait_in_line`) -> the atomic claim straight from ``waitlisted`` (``prep_running``,
-    ``lost_race``, or ``queued`` when every slot is taken) -> the folder
+    ``interview_running`` as for :func:`request_prep`, ``lost_race``, or ``queued`` when every slot is
+    taken) -> the folder
     moves back out of ``companies/_waitlisted/``, flag, log, launch. A tripped
     gate, and a job that waits in line, leave the row at ``waitlisted`` with its folder in place.
 
@@ -3189,14 +3216,22 @@ def request_reactivate_and_prep(
 
     waits = _wait_in_line(db, job["id"], "bring_back", "waitlisted", queue_id)
     if waits is not None:
-        return waits
+        return _name_the_run(db, job["id"], waits)
 
     # Claiming straight from waitlisted (#957) collapses the audit trail to one
     # waitlisted -> prep_in_progress row, written by the claim (#958).
-    claim = claim_prep_slot(db, job["id"], from_stages=("waitlisted",), audit_old_value="waitlisted", queue_id=queue_id)
+    claim = claim_prep_slot(
+        db,
+        job["id"],
+        from_stages=("waitlisted",),
+        audit_old_value="waitlisted",
+        queue_id=queue_id,
+        blocked_by=prep_queue.BLOCKED_BY["bring_back"],
+    )
     missed = _claim_outcome(claim)
     if missed is not None:
-        return _queue_if_full(db, missed, job["id"], "bring_back", "waitlisted", queue_id)
+        missed = _queue_if_full(db, missed, job["id"], "bring_back", "waitlisted", queue_id)
+        return _name_the_run(db, job["id"], missed)
 
     # Minimal duplication of handle_reactivate's folder move, which stays
     # canonical for the plain reactivate route and keeps its own audit semantics.
@@ -3450,7 +3485,8 @@ def start_queued_preps(db: sqlite3.Connection) -> QueuePass:
     * ``free_refused``: with no credit, hold the rows that need a paid model for ``credit`` and go on
       with the rest; otherwise it is the daily free limit, so the row stays and later rows of that
       kind are passed over.
-    * ``prep_running``, ``lost_race`` (the row was held, taken out or replaced): keep, go on.
+    * ``prep_running``, ``interview_running``, ``lost_race`` (the row was held, taken out or replaced):
+      keep, go on. A row kept behind an interview-prep run starts after it (#1614).
     * an outcome in :data:`_QUEUE_DROPS`: remove the row by its id, go on. When a Redo handed its claim
       back, the claim already removed the row, and the job is reported all the same.
     * an exception: roll back, :func:`_after_failed_start`, stop.

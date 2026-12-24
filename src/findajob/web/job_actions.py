@@ -155,6 +155,8 @@ NOTES_BUTTON = "Write my interview notes"
 STARTING = "Starting…"
 """What either button reads after the click."""
 
+STILL_WORKING = "findajob is still working on this job. Try again when it finishes."
+
 NOTICES: dict[str, str] = {
     "sent_kept": SENT_KEPT,
     "spend_ceiling": BUDGET_USED_UP,
@@ -162,7 +164,8 @@ NOTICES: dict[str, str] = {
     "redo_research_no_posting": REDO_RESEARCH_NO_POSTING,
     "redo_unreadable": REDO_FOLDER_UNREADABLE,
     "redo_interview_files": REDO_INTERVIEW_FILES,
-    "prep_running": "findajob is still working on this job. Try again when it finishes.",
+    "prep_running": STILL_WORKING,
+    "interview_running": STILL_WORKING,
     "undo_expired": "It's too late to undo that here.",
     "save_busy": "findajob is busy right now. Try again in a minute.",
     "stale": "This job changed since the page loaded. Here's where it is now.",

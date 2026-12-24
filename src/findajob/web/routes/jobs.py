@@ -677,6 +677,7 @@ _OUTCOME_CODES = {
     "wrong_stage": "stale",
     "sent_kept": "sent_kept",
     "prep_running": "prep_running",
+    "interview_running": "interview_running",
     "redo_no_posting": "redo_no_posting",
     "redo_research_no_posting": "redo_research_no_posting",
     "redo_unreadable": "redo_unreadable",

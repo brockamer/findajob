@@ -76,7 +76,8 @@ def _refusal_error(result: actions_module.ActionResult) -> HTTPException | None:
     """The board's error for a gate function's refusal, or ``None`` when it did not refuse.
 
     404 for an unknown fingerprint, 402 with the amounts for the spend ceiling,
-    and the free-mode 409 for a free-mode refusal. The 409 stage detail differs per
+    the free-mode 409 for a free-mode refusal, and a 409 with its sentence while an
+    interview-prep run of the job goes. The 409 stage detail differs per
     route, so each route maps that itself.
     """
     if result.outcome == "not_found":
@@ -93,6 +94,9 @@ def _refusal_error(result: actions_module.ActionResult) -> HTTPException | None:
     if result.outcome == "free_refused":
         assert result.sentence is not None
         return free_mode_refusal(result.sentence)
+    if result.outcome == "interview_running":
+        # The row shows nothing of this run, so the toast says it (#1614).
+        return HTTPException(status_code=409, detail=NOTICES["interview_running"], headers={TOAST_DETAIL_HEADER: "1"})
     return None
 
 
