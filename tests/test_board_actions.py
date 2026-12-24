@@ -1682,6 +1682,37 @@ class TestApply:
 # ── /interview handler ────────────────────────────────────────────────────
 
 
+_NOT_STARTED = "findajob hasn't researched this company yet, so it hasn't started your interview notes."
+_CANNOT_TELL = (
+    "findajob can't open this job's folder, so it can't tell whether the research is already done. "
+    "It started nothing, so you don't pay twice."
+)
+
+
+@pytest.mark.parametrize(("fp", "lead"), [("fp_applied", "Marked as interviewing. "), ("fp_interview", "")])
+@pytest.mark.parametrize(
+    ("briefing", "toast"),
+    [(None, _NOT_STARTED + " Open the job to go on."), (b"\xff\xfe", _CANNOT_TELL)],
+    ids=["missing", "unreadable"],
+)
+def test_interview_without_research_toasts_and_launches_nothing(
+    client: TestClient, popen_calls, fp, lead, briefing, toast
+):
+    if briefing is not None:
+        _add_research(client, fp)
+        (client._tmp_path / "companies" / "_applied" / f"Acme_{fp}" / "briefing.md").write_bytes(briefing)
+
+    response = client.post(f"/board/jobs/{fp}/interview")
+
+    assert response.status_code == 200
+    assert _fetch_stage(client, fp) == "interview"
+    assert popen_calls == []
+    body = response.text.replace("&#39;", "'")
+    assert lead + toast in body
+    assert ("Marked as interviewing" in body) is bool(lead)
+    assert "Stage changed to Interviewing" not in body
+
+
 class TestInterview:
     @pytest.fixture(autouse=True)
     def _researched(self, client: TestClient) -> None:

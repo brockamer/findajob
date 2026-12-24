@@ -494,6 +494,10 @@ def un_apply(
     return HTMLResponse("")
 
 
+# The board toast has no button, so it says where to go when the company was never researched (#1585).
+_OPEN_THE_JOB = "Open the job to go on."
+
+
 @router.post("/board/jobs/{fingerprint}/interview", response_class=HTMLResponse, dependencies=_HTMX)
 def interview(
     fingerprint: str,
@@ -522,6 +526,11 @@ def interview(
     elif result.launch_note == "posting_missing":
         sentence = result.sentence or ""
         message = INTERVIEW_MARKED + sentence if result.stage_changed else sentence
+    elif result.launch_note == "no_research":
+        # For this and the next, ``sentence`` already starts with "Marked as interviewing. " when the stage moved.
+        message = f"{result.sentence} {_OPEN_THE_JOB}"
+    elif result.launch_note == "folder_unreadable":
+        message = result.sentence
     elif result.launch_note == "already_running":
         refused = "Interview prep is already running; no new run started."
     if refused is not None:
