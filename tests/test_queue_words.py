@@ -24,6 +24,10 @@ def test_the_fixed_words() -> None:
         "Saved. findajob took this job out of the queue, so your changes are kept. "
         "The Word copy could not be updated, so save again to try once more."
     )
+    assert words.EPISODE_TOOK_OUT == (
+        "findajob took this job's Redo out of the queue, because a Redo deletes its podcast episodes."
+    )
+    assert words.EPISODE_TOOK_OUT_CLASSIC == words.EPISODE_TOOK_OUT.replace("Redo", "Regenerate")
 
 
 @pytest.mark.parametrize(

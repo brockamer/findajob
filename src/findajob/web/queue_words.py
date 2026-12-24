@@ -29,9 +29,11 @@ KEEPS_RESEARCH = "Your current research stays until it starts. Then findajob del
 
 SAVED_TOOK_OUT = "Saved. findajob took this job out of the queue, so your changes are kept."
 SAVED_TOOK_OUT_NO_WORD = f"{SAVED_TOOK_OUT} The Word copy could not be updated, so save again to try once more."
-# PLACEHOLDER, NOT APPROVED (#1523): S17's words stand in for the sentence after making a podcast episode takes a
-# waiting Redo out. "Saved" is wrong there. Replace it with the approved sentence before the release.
-EPISODE_TOOK_OUT = SAVED_TOOK_OUT
+# Making a podcast episode took a waiting Redo out. The older materials page calls the same button Regenerate.
+EPISODE_TOOK_OUT = "findajob took this job's Redo out of the queue, because a Redo deletes its podcast episodes."
+EPISODE_TOOK_OUT_CLASSIC = (
+    "findajob took this job's Regenerate out of the queue, because a Regenerate deletes its podcast episodes."
+)
 
 
 @dataclass(frozen=True)

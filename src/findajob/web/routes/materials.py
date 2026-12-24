@@ -695,7 +695,7 @@ def folder_view(
             "podcasts_can_make": podcasts_can_make,
             "podcast_formats": podcast_formats,
             "podcast_error": _folder_error(request, "podcast_error", free_mode_notice),
-            "podcast_note": podcast_note(request, db, job_id),
+            "podcast_note": podcast_note(request, db, job_id, classic=True),
             "study_materials": study_materials,
             "study_materials_error": _folder_error(request, "study_materials_error", free_mode_notice),
             "learned": learned,
@@ -786,11 +786,14 @@ def _back(
     return f"/materials/{fingerprint}{query}{'' if code else old_anchor}"
 
 
-def podcast_note(request: Request, db: sqlite3.Connection, job_id: str | None) -> str:
-    """The sentence for ``?podcast_note=took_out``, or "" for anything else or when the job is queued again."""
+def podcast_note(request: Request, db: sqlite3.Connection, job_id: str | None, *, classic: bool = False) -> str:
+    """The sentence for ``?podcast_note=took_out``, or "" for anything else or when the job is queued again.
+
+    ``classic`` names the button as the older materials page does."""
     if job_id is None or request.query_params.get("podcast_note") != "took_out":
         return ""
-    return queue_words.EPISODE_TOOK_OUT if prep_queue.entry(db, job_id) is None else ""
+    words = queue_words.EPISODE_TOOK_OUT_CLASSIC if classic else queue_words.EPISODE_TOOK_OUT
+    return words if prep_queue.entry(db, job_id) is None else ""
 
 
 def _take_out_waiting_redo(db: sqlite3.Connection, job_id: str) -> bool:

@@ -14,6 +14,7 @@ so the ``background_tasks.kind`` CHECK constraint is exercised by the happy path
 
 from __future__ import annotations
 
+import html
 import sqlite3
 from pathlib import Path
 from unittest.mock import patch
@@ -527,13 +528,17 @@ def test_a_locked_queue_makes_no_episode_and_keeps_the_row(mock_gen, folder_clie
 def test_both_pages_say_the_job_left_the_queue_only_while_it_is_out(folder_client, tmp_path, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     client = folder_client(stage="materials_drafted")
-    urls = ("/materials/fp", "/jobs/fp/")
-    for url in urls:
-        assert queue_words.EPISODE_TOOK_OUT in client.get(f"{url}?podcast_note=took_out").text
-        assert queue_words.EPISODE_TOOK_OUT not in client.get(f"{url}?podcast_note=other").text
+    pages = (("/materials/fp", queue_words.EPISODE_TOOK_OUT_CLASSIC), ("/jobs/fp/", queue_words.EPISODE_TOOK_OUT))
+
+    def _page(url: str, note: str) -> str:
+        return html.unescape(client.get(f"{url}?podcast_note={note}").text)
+
+    for url, words in pages:
+        assert words in _page(url, "took_out")
+        assert words not in _page(url, "other")
     _enqueue(tmp_path)
-    for url in urls:
-        assert queue_words.EPISODE_TOOK_OUT not in client.get(f"{url}?podcast_note=took_out").text
+    for url, words in pages:
+        assert words not in _page(url, "took_out")
 
 
 @pytest.mark.parametrize("path", ["study-guide", "flashcards"])
