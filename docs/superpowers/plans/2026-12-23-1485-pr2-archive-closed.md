@@ -12,7 +12,7 @@ When at least one job not yet applied to has a closed posting, Next steps shows 
 
 Bringing jobs back when a posting reopens stays under #1485.
 
-**No** migration, stage change, score change, folder move, `feedback_log` row, outside request or AI call.
+Migration 0032 adds two indexes. **No** stage change, score change, folder move, `feedback_log` row, outside request or AI call.
 
 ## Findings
 
@@ -50,7 +50,7 @@ So `SWEEP_BATCH_RE` and `archive_sweeps` keep their meaning, and the new prefix 
 
 ## Decisions
 
-- **D1. Reason.** `archive_batch = "closed-" + 32 hex digits`, and `audit_log.changed_by = "archive_closed"` for the archive and its undo. No migration.
+- **D1. Reason.** `archive_batch = "closed-" + 32 hex digits`, and `audit_log.changed_by = "archive_closed"` for the archive and its undo. No new column.
 - **D2. One rule, in `actions`.** `CLOSED_JOBS_SQL` is used by the card, the All jobs filter and the click. It means: closed posting, not yet applied to, not archived, not a duplicate, not synthetic, not at `prep_in_progress`, no running prep task, not waiting in the prep queue. It includes Later (saved), researched and drafted jobs, as the pill does. A job in research can wear the pill and be missing from the list; it joins when the research ends. A waiting job (#1523) is left out too: archiving it would take it out of the queue (trigger `prep_queue_leave`) and Undo could not put it back. It joins when it leaves the queue.
 - **D3. Shared write body.** Two private helpers do the locked archive and the locked undo. The sweep functions keep their signatures, results and events.
 - **D4. Refuse a changed set** (nothing is archived and the page says so). The digest is compared inside the write lock.
@@ -263,10 +263,10 @@ def closed_archives(db) -> list[tuple[str, int, str]]: ...   # same shape as arc
 - [ ] `uv run ruff format --check src/ scripts/ tests/`
 - [ ] `uv run mypy src/findajob/`
 - [ ] `uv run pytest tests/ -q -n 2`
-- [ ] `git diff origin/main --stat -- src/findajob/migrations/` prints nothing.
+- [ ] `git diff origin/main --stat -- src/findajob/migrations/` shows only the new 0032 file.
 - [ ] Every new string matches the table.
 - [ ] In a local app with seeded rows, desktop, phone width and dark: card, list, click, Undo from the notice, Undo from the Archived chip.
-- [ ] No `migration-required` label.
+- [ ] The `migration-required` label is set.
 
 ## Risks
 

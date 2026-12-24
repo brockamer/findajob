@@ -49,6 +49,18 @@
       "type": "index"
     },
     {
+      "name": "idx_jobs_archive_batch",
+      "sql": "CREATE INDEX idx_jobs_archive_batch ON jobs(archive_batch,archived_at)WHERE archive_batch IS NOT NULL",
+      "tbl_name": "jobs",
+      "type": "index"
+    },
+    {
+      "name": "idx_jobs_closed",
+      "sql": "CREATE INDEX idx_jobs_closed ON jobs(id,stage,archived_at,dupe_of,synthetic)",
+      "tbl_name": "jobs",
+      "type": "index"
+    },
+    {
       "name": "idx_jobs_company_tier",
       "sql": "CREATE INDEX idx_jobs_company_tier ON jobs(company_tier)",
       "tbl_name": "jobs",

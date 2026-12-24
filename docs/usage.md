@@ -260,7 +260,7 @@ This works for the company boards you follow other than Workday. A Workday job, 
 
 When a job you haven't applied to has closed, Next steps offers to archive it. **See them** shows exactly which jobs, through the **Posting closed** filter on All jobs, and **Archive them** archives them together. findajob never archives them by itself. If the closed jobs changed since the page loaded, nothing is archived and the page says so. **Undo**, on the result or on the Archived list in All jobs, brings them back.
 
-Jobs you saved for later are included, and **Archive** in the bar of a list is an ordinary archive that does not record that the posting closed. A job findajob is researching, or one in [the queue](#the-queue), is not offered until that is over.
+The **Posting closed** filter lists the jobs you can still archive this way, so it is empty in lists such as Archived and Applied. Jobs you saved for later are included, and **Archive** in the bar of a list is an ordinary archive that does not record that the posting closed. A job findajob is researching, or one in [the queue](#the-queue), is not offered until that is over.
 
 ### What you can do with a job
 

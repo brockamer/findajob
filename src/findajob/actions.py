@@ -657,8 +657,8 @@ CLOSED_BATCH_RE = re.compile(r"^closed-[0-9a-f]{32}\Z")
 # before the task row exists.
 _CLOSED_STAGES_SQL = ", ".join(f"'{s}'" for s in NOT_YET_APPLIED_STAGES if s != "prep_in_progress")
 
-# The ``+`` keeps SQLite from picking a stage index, which would read every job in those stages: with
-# it the few closed postings drive the query and each job is looked up by its id.
+# The few closed postings drive the query and each job is looked up by its id. SQLite 3.50 does that
+# without the ``+`` too; it only keeps another version from reading every job in those stages.
 CLOSED_JOBS_SQL = (
     "jobs.id IN (SELECT pc.job_id FROM posting_checks pc WHERE pc.closed_at IS NOT NULL) "
     f"AND +jobs.stage IN ({_CLOSED_STAGES_SQL}) "
@@ -673,7 +673,8 @@ A job not yet applied to, not archived, not a duplicate, not synthetic, with no 
 waiting in the prep queue: archiving a waiting job would take it out of the queue
 (``prep_queue_leave``), and Undo could not put it back. It joins when it leaves the queue."""
 
-_CLOSED_IDS_SQL = f"SELECT jobs.id FROM jobs WHERE {CLOSED_JOBS_SQL} ORDER BY jobs.id"
+# The index (0032) holds every column of the condition, so the long posting text is not read (#1593).
+_CLOSED_IDS_SQL = f"SELECT jobs.id FROM jobs INDEXED BY idx_jobs_closed WHERE {CLOSED_JOBS_SQL} ORDER BY jobs.id"
 
 
 @dataclass(frozen=True)
