@@ -192,6 +192,28 @@ def test_move_runs_after_the_push_and_only_for_a_tag_build():
     assert "env.IS_FORK_PR != 'true'" in move["if"]
 
 
+def test_a_release_build_skips_the_cache_and_other_builds_do_not():
+    """With a cached `apt-get` step, a release could ship old Debian packages (#1593)."""
+    build = next(s for s in _steps("build-image.yml") if s.get("name") == "Build and push")
+    assert build["with"]["no-cache"] == "${{ startsWith(github.ref, 'refs/tags/v') }}"
+
+
+def test_the_ci_smoke_build_does_not_write_the_shared_cache():
+    """It builds amd64 only and finishes last, so its write would drop the arm64 cache (#1593)."""
+    build = next(s for s in _steps("ci.yml") if s.get("name") == "Build image (no push)")
+    assert build["with"]["cache-from"] == "type=gha"
+    assert "cache-to" not in build["with"]
+
+
+def test_no_build_step_comes_after_the_build_sha():
+    """It differs in every build, so a `RUN` after it would run again each time (#1593)."""
+    dockerfile = (Path(__file__).parent.parent / "Dockerfile").read_text()
+    assert dockerfile.count("ARG BUILD_SHA") == 1
+    after = dockerfile.split("ARG BUILD_SHA", 1)[1]
+    assert "FINDAJOB_BUILD_SHA=${BUILD_SHA}" in after
+    assert not re.search(r"^(RUN|COPY|ADD) ", after, re.MULTILINE)
+
+
 def test_retag_workflow_validates_with_the_script():
     runs = " ".join(s.get("run", "") for s in _steps("retag-latest.yml"))
     assert "image_tags.sh validate-retag" in runs
