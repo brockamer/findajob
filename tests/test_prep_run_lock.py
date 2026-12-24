@@ -170,7 +170,7 @@ def test_a_group_number_that_cannot_be_checked_reads_as_none(tmp_path):
 )
 def test_only_a_known_difference_means_an_earlier_start(monkeypatch, then, now, earlier):
     monkeypatch.setattr(run_lock, "start_identity", lambda: now)
-    record = run_lock.RunRecord(1, "a", "x", 2, *then)
+    record = run_lock.RunRecord(1, "a", "x", None, 2, *then)
 
     assert run_lock.from_earlier_start(record) is earlier
 
