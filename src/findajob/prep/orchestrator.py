@@ -32,7 +32,7 @@ from findajob.llm.role_runner import RoleOutputIncomplete, on_no_credit, run_rol
 from findajob.notifications.ntfy import send as ntfy_send
 from findajob.openrouter_models import fetch_models
 from findajob.paths import BASE, IMAGE_ROOT, load_env, resolve_prep_folder
-from findajob.prep.briefing import read_briefing
+from findajob.prep.briefing import NO_RECOMMENDATION, read_briefing, split_recommendation
 from findajob.prep.change_report import check_change_report, resume_diff_summary
 from findajob.prep.cost_projection import compute_projection
 from findajob.prep.docx_postprocess import _add_briefing_spacing, _add_cover_letter_spacing, _linkify_contact_info
@@ -562,6 +562,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
         # spec drift fix). Falls back to the regular briefing_writer flow if the
         # column is unset, the folder is missing, or briefing.md is empty/absent.
         briefing = ""
+        reused_briefing = False
         if is_synthetic and speculative_briefing_folder:
             # The folder may have been tidied into companies/.stale/ (or lost);
             # bring it back, or rebuild it from the stored research, before
@@ -593,6 +594,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
                     with open(spec_briefing_path) as f:
                         briefing = f.read().strip()
                     if briefing:
+                        reused_briefing = True
                         log_event(
                             "speculative_briefing_reused",
                             job_id=job_id,
@@ -688,7 +690,14 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
         full_briefing = briefing
         if fit_analysis:
             rec_match = rec_re.search(briefing)
-            if rec_match:
+            if reused_briefing:
+                # The approved text is fixed, so a missing recommendation would stop every try
+                # after paying for the fit analysis again. The job's copy says so instead (#1582).
+                briefing_pre, briefing_rec = split_recommendation(briefing)
+                if briefing_rec == NO_RECOMMENDATION:
+                    log_event("speculative_briefing_no_recommendation", job_id=job_id, company=company)
+                full_briefing = f"{briefing_pre}\n\n---\n\n# Fit Analysis\n\n{fit_analysis}\n\n---\n\n{briefing_rec}"
+            elif rec_match:
                 briefing_pre = briefing[: rec_match.start()].rstrip()
                 briefing_rec = briefing[rec_match.start() :]
                 full_briefing = f"{briefing_pre}\n\n---\n\n# Fit Analysis\n\n{fit_analysis}\n\n---\n\n{briefing_rec}"
@@ -725,14 +734,14 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
         _add_briefing_spacing(out["briefing_docx"])
 
         # ── Phase A validation ──
-        # Briefing must end with an Overall Recommendation verdict.
+        # A briefing written in this run must end with an Overall Recommendation verdict.
         try:
             with open(out["briefing_md"]) as f:
                 briefing_check = f.read()
         except OSError:
             briefing_check = ""
         validation_failures = []
-        if not rec_re.search(briefing_check):
+        if not reused_briefing and not rec_re.search(briefing_check):
             validation_failures.append("briefing: missing Overall Recommendation")
         if fit_score_avg is None or prob_score_avg is None:
             validation_failures.append(

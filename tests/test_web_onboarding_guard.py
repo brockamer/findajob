@@ -129,3 +129,10 @@ def test_non_hx_request_to_guarded_endpoint_still_returns_307(unconfigured_clien
     assert resp.status_code == 307
     assert resp.headers["location"] == "/onboarding/"
     assert "HX-Redirect" not in resp.headers
+
+
+def test_update_action_redirects_without_sentinel(unconfigured_client: TestClient) -> None:
+    """The update router has only a POST route, so the GET cases above cannot cover it."""
+    resp = unconfigured_client.post("/update/now")
+    assert resp.status_code == 307
+    assert resp.headers["location"] == "/onboarding/"

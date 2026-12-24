@@ -19,10 +19,62 @@ Resolution order:
 from __future__ import annotations
 
 import os
+import re
 import time
 from pathlib import Path
 
 from findajob.paths import resolve_prep_folder
+
+# What a cold-outreach briefing says in the job's own copy when its research gave no
+# recommendation (#1582). The wording was agreed before it was built.
+NO_RECOMMENDATION = (
+    "## No recommendation\n\n"
+    "This briefing did not say whether to pursue this company. "
+    "Read the fit analysis above and decide for yourself.\n"
+)
+
+# A heading, or a line of its own that starts with "Overall/Final Recommendation". ``rest`` is what
+# follows on the same line. "Recommendations" and "Recommendation for the first call" are other sections.
+_RECOMMENDATION_LINE_RE = re.compile(
+    r"^ {0,3}(?:"
+    r"(?P<hashes>#{1,6})[ \t](?:[^\n]*\boverall[ \t]+|[^\w\n]*(?:\d+[.)])?[^\w\n]*(?:(?:final|my)[ \t]+)?)"
+    r"|[*_]*(?:overall|final)[ \t]+"
+    r")recommendation(?P<rest>[ \t]*(?:[^\w\s][^\n]*)?)$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_HEADING_RE = re.compile(r"^ {0,3}(#{1,6})[ \t]")
+_SAYS_NOTHING = {"", "n/a", "na", "none", "tbd", "unknown"}
+
+
+def _says_something(text: str) -> bool:
+    return re.sub(r"^[^\w]+|[^\w]+$", "", text).lower() not in _SAYS_NOTHING
+
+
+def split_recommendation(briefing: str) -> tuple[str, str]:
+    """``(everything before the recommendation, the recommendation)`` of a briefing.
+
+    Accepts a recommendation under a slightly different heading than the role prompt asks for,
+    when a verdict or a text really follows it. With none, the second part is
+    :data:`NO_RECOMMENDATION`, and an empty recommendation heading is left out of the first.
+    """
+    empty: list[re.Match[str]] = []
+    for match in _RECOMMENDATION_LINE_RE.finditer(briefing):
+        level = len(match["hashes"] or "") or 7  # any heading ends the text under a plain line
+        found = _says_something(match["rest"])
+        if not found:
+            for line in briefing[match.end() :].splitlines():
+                heading = _HEADING_RE.match(line)
+                if heading and len(heading[1]) <= level:
+                    break
+                if _says_something(line):
+                    found = True
+                    break
+        if found:
+            return briefing[: match.start()].rstrip(), briefing[match.start() :]
+        empty.append(match)
+    for match in reversed(empty):
+        briefing = briefing[: match.start()] + briefing[match.end() :]
+    return briefing.rstrip(), NO_RECOMMENDATION
 
 
 def find_briefing(prep_folder: str | os.PathLike[str]) -> Path | None:
