@@ -7,6 +7,7 @@ never search the whole mailbox.
 from __future__ import annotations
 
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -159,13 +160,22 @@ def test_a_first_scan_with_a_refused_search_is_done_again(run, refused: str) -> 
     assert _suggestions() == 1
 
 
-def test_one_email_the_server_refuses_does_not_repeat_the_first_scan(run) -> None:
+def test_an_email_the_server_refuses_keeps_the_first_scan_unfinished_for_3_days(
+    run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [datetime(2026, 5, 1, tzinfo=UTC)]
+    monkeypatch.setattr(gmail_imap, "_now", lambda: clock[0])
     box = Mailbox(found=(120,))
     box.refused = "FETCH"
     _, state = run(box)
+    assert state.rejection_last_uid == 0
+    assert state.rejection_backlog_scan_complete is False
+    assert '"rejection_email_unreadable"' in Path(audit.LOG_PATH).read_text()
+    clock[0] += timedelta(days=3)
+    searches, state = run(box)
+    assert _bounded(searches)
     assert state.rejection_last_uid == 500
     assert state.rejection_backlog_scan_complete is True
-    assert '"rejection_email_unreadable"' in Path(audit.LOG_PATH).read_text()
 
 
 def test_a_manual_rescan_then_the_scheduled_run_suggests_an_email_once(run) -> None:
@@ -178,7 +188,7 @@ def test_a_manual_rescan_then_the_scheduled_run_suggests_an_email_once(run) -> N
     run(box, since_days=30)
     assert _suggestions() == 1
     _, state = run(box)
-    assert state.rejection_last_uid == 120
+    assert state.rejection_last_uid == 500
     assert _suggestions() == 1
 
 

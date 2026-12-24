@@ -201,7 +201,7 @@ def _scan(fake_config, state, client, monkeypatch, **kw):
 
 def test_a_changed_validity_number_starts_the_rejection_read_over(fake_config, monkeypatch) -> None:
     state = gmail_imap.GmailState(rejection_last_uid=500, rejection_last_uidvalidity=7)
-    client = _fake_imap(uidvalidity=99, found=[20])
+    client = _fake_imap(uidvalidity=99, found=[20], uidnext=21)
     outcome, events = _scan(fake_config, state, client, monkeypatch)
     searches = _searches(client)
     assert searches and all("SINCE" in s and "501:*" not in s for s in searches)
@@ -338,17 +338,18 @@ def test_a_reset_position_is_the_mailbox_end_even_when_older_mail_matched(fake_c
     assert outcome.new_uid == 3000
 
 
-def test_without_a_mailbox_end_a_reset_keeps_the_highest_match(fake_config, monkeypatch) -> None:
-    """A server that sends no UIDNEXT: the position is what the bounded scan matched."""
+def test_without_a_mailbox_end_a_reset_leaves_the_position_unset(fake_config, monkeypatch) -> None:
+    """A server that sends no UIDNEXT: nothing is set, so the next scan is the bounded one again (#1444)."""
     state = gmail_imap.GmailState(rejection_last_uid=500, rejection_last_uidvalidity=7)
     client = _fake_imap(uidvalidity=99, found=[20])
     outcome, _ = _scan(fake_config, state, client, monkeypatch)
-    assert outcome.new_uid == 20
+    assert len(outcome.messages) == 1
+    assert (outcome.new_uid, outcome.new_uidvalidity) == (0, 0)
 
 
-def test_a_normal_run_does_not_jump_to_the_mailbox_end(fake_config, monkeypatch) -> None:
-    """Only a reset uses the mailbox end; a normal run reads on from its own position."""
+def test_a_complete_normal_run_ends_at_the_mailbox_end(fake_config, monkeypatch) -> None:
+    """The position is the end read before the first search, whatever matched (#1444)."""
     state = gmail_imap.GmailState(rejection_last_uid=500, rejection_last_uidvalidity=99)
     client = _fake_imap(uidvalidity=99, found=[], uidnext=3001)
     outcome, _ = _scan(fake_config, state, client, monkeypatch)
-    assert outcome.new_uid == 500
+    assert outcome.new_uid == 3000
