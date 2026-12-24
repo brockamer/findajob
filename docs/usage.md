@@ -182,6 +182,8 @@ Decide shows new matches one at a time: a card with the job's place, work mode, 
 
 All jobs lists every job in one list. A row for each job shows the title and company, a status pill, and a match mark (a word and three bars, never a number); open a job to see its page. Chips along the top choose a group. A chip whose count is 0 is hidden, except **All** and the chip you're on.
 
+A row also shows **Closed** when the posting has gone from its company's job board and you haven't applied; see [whether a posting is still open](#whether-a-posting-is-still-open).
+
 | Chip | What it holds |
 |---|---|
 | **All** | Every job that isn't a duplicate |
@@ -235,6 +237,22 @@ A job's page tells its story as steps (found, researched, drafts written, applie
 - the documents each step made, with **Read**, **Edit**, **Copy** and **Download** (Edit is offered for Markdown files while no research is running), older versions under "Earlier versions", and the posting itself;
 - **Details**: pay when the posting lists it, the people you know there, your earlier applications at the company, and where findajob found the job;
 - **Your notes**: type, then **Save notes**; earlier versions are kept below.
+
+### Whether a posting is still open
+
+The daily search reads each company job board you follow, and findajob notes which of your jobs are still listed there. Under **Open the posting**, the job's page then shows one of these lines:
+
+| Line | When |
+|---|---|
+| `Still open. Checked today.`, `Still open. Checked yesterday.` or `Still open. Checked 2 days ago.` | The board listed the posting within the last two days, findajob hasn't counted it as missing since, and you haven't applied |
+| `This posting has closed.` | The posting is gone and you haven't applied. Its row on All jobs shows **Closed** |
+| `The posting has closed since you applied.` | You have applied, and the posting went after that |
+
+A posting counts as closed after it has been seen on the board once and then missed by two daily searches, so it takes at least three. A search that can't read the whole board counts for nothing.
+
+Two things get no label. When more than half of a company's jobs vanish at once (when findajob has five or more of that company's jobs still open), findajob takes the list to be wrong and labels none of them. And a posting that vanishes while a board you follow still offers the same role (same title, company and location) is not called closed. In both cases, a "Still open" line from the last two days can stay, or come back, until it runs out.
+
+This works for the company boards you follow other than Workday. A Workday job, a job from any other source that no followed board lists, an outreach job, a duplicate, an archived job and a job you passed on show nothing. "Closed" changes nothing about the job: it stays in the same list with the same match, and you can still act on it.
 
 ### What you can do with a job
 

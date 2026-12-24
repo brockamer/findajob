@@ -640,7 +640,7 @@ def test_restore_of_pre_0021_backup_still_succeeds(fresh_base: Path, monkeypatch
         try:
             # Undo every migration after 0020 so the backup really has the v20 shape
             # (0022 and 0024 add jobs columns, 0025 adds rapidapi_quota, 0026 adds linkedin_company_waits,
-            # 0027 adds dead_boards, 0028 adds title_rule_checks and title_rule_decisions).
+            # 0027 adds dead_boards, 0028 adds title_rule_checks and title_rule_decisions, 0029 adds posting_checks).
             conn.executescript(
                 "DROP TABLE gmail_credential_links; "
                 "DROP TABLE rapidapi_quota; "
@@ -648,6 +648,7 @@ def test_restore_of_pre_0021_backup_still_succeeds(fresh_base: Path, monkeypatch
                 "DROP TABLE dead_boards; "
                 "DROP TABLE title_rule_checks; "
                 "DROP TABLE title_rule_decisions; "
+                "DROP TABLE posting_checks; "
                 "ALTER TABLE jobs DROP COLUMN archived_at; ALTER TABLE jobs DROP COLUMN archive_batch; "
                 "ALTER TABLE jobs DROP COLUMN jd_clean_md; ALTER TABLE jobs DROP COLUMN jd_clean_key; "
                 "UPDATE _meta SET value = '20' WHERE key = 'schema_version';"

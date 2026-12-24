@@ -16,7 +16,7 @@ from findajob.web.company_history import fetch_company_history
 from findajob.web.filters.url import ParsedFilters
 from findajob.web.routes import board
 from tests.fetch_stand_ins import FETCH_STAND_INS
-from tests.job_page_seed import add_stage, make_base, make_folder, seed_job
+from tests.job_page_seed import add_posting_check, add_stage, make_base, make_folder, seed_job
 from tests.plain_copy import plain_copy_problems
 
 STATUS_VIEWS = [v.id for v in all_jobs.VIEWS[1:]]
@@ -938,6 +938,15 @@ def test_view_fingerprints_follow_real_applied_times_and_archived_rows(base: Pat
         fps = all_jobs.view_fingerprints(conn, arch, kept, limit=1000)
         assert sorted(fps) == ["arch0", "arch1"]
         assert fps == _paged(conn, arch, kept)
+
+
+def test_the_row_carries_closed_only_once_the_posting_is_closed(base: Path) -> None:
+    add_posting_check(
+        base, seed_job(base, fingerprint="gone"), missed="2026-03-09 08:00:00", closed="2026-03-10 08:00:00"
+    )
+    add_posting_check(base, seed_job(base, fingerprint="once"), missed="2026-03-10 08:00:00")
+    seed_job(base, fingerprint="none")
+    assert [_rv(base, fp).posting_pill for fp in ("gone", "once", "none")] == ["Closed", "", ""]
 
 
 # ── "Offer accepted" (#1468) ──

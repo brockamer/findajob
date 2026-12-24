@@ -12,6 +12,7 @@
   <div class="jstatus">
     {% if not compact and r.score_for_mark is not none %}{{ match_mark(r.score_for_mark) }}{% if r.lowered %}{{ lowered_tag() }}{% endif %}{% endif %}
     {% if r.pill %}{{ pill(r.pill, r.tone) }}{% endif %}
+    {% if r.posting_pill %}{{ pill(r.posting_pill, "warn") }}{% endif %}
     {% if compact and r.ago %}<span class="jago muted small">{{ r.ago }}</span>{% endif %}
     {% if archived_view %}{{ button(bring_back_label, "ghost", form=r.href ~ "unarchive" ~ (origin_query | default("")), size="sm") }}{% endif %}
   </div>
