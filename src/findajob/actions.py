@@ -1014,14 +1014,17 @@ def reset_briefing_ready_to_scored(
     Phase A work.
 
     Guards on stage='briefing_ready' to avoid clobbering a job that the
-    operator continued in the meantime. Critically does NOT null
+    operator continued in the meantime, and on the prep queue (#1523): the
+    stage change would take a Write queued since the reaper's read out of the
+    queue. Critically does NOT null
     ``prep_folder_path`` — that's the resurface path for re-flagged jobs.
 
     Returns True if the reset actually happened.
     """
     now = datetime.now(UTC).isoformat()
     cur = conn.execute(
-        "UPDATE jobs SET stage='scored', stage_updated=?, updated_at=? WHERE id=? AND stage='briefing_ready'",
+        "UPDATE jobs SET stage='scored', stage_updated=?, updated_at=? WHERE id=? AND stage='briefing_ready' "
+        f"AND NOT {prep_queue.queued_sql('jobs.id')}",
         (now, now, job_id),
     )
     if cur.rowcount == 0:
@@ -3039,8 +3042,9 @@ def request_start_waiting_preps(db: sqlite3.Connection) -> ActionResult:
 
     Gate order: nothing held (``already``) -> no credit and every held job needs it (``no_credit``;
     asked before the lock, because it can make a web request) -> under ``BEGIN IMMEDIATE``, over budget
-    (``spend_ceiling``) -> the holds are cleared (``done``), except those of jobs that need credit
-    while there is none. Rows keep their id, so these jobs go ahead of newer ones. A refusal clears
+    (``spend_ceiling``) -> the holds read at the start are cleared (``done``), except those of jobs that
+    need credit while there is none. A job held during the credit question stays held: the user has not
+    seen that stop. Rows keep their id, so these jobs go ahead of newer ones. A refusal clears
     nothing; a locked database is ``busy``. It launches nothing itself: the next pass does. The
     connection must have no open transaction.
     """
@@ -3060,7 +3064,7 @@ def request_start_waiting_preps(db: sqlite3.Connection) -> ActionResult:
         if over_budget(db):
             db.rollback()
             return ActionResult("spend_ceiling")
-        count = prep_queue.release(db, keep=[a for a, kind in QUEUE_KINDS.items() if kind in no_credit])
+        count = prep_queue.release(db, [row.id for row in held if QUEUE_KINDS[row.action] not in no_credit])
         db.commit()
     except sqlite3.OperationalError as exc:
         db.rollback()

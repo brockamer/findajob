@@ -1014,6 +1014,10 @@ button.chip:hover {
   align-items: center;
   gap: 8px;
 }
+.job-actions > .inline-form {
+  display: block;
+  margin-bottom: 8px;
+}
 .job-actions .menu-list {
   left: 0;
   right: auto;

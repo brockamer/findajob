@@ -176,6 +176,19 @@ def isolate_event_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return log_path
 
 
+@pytest.fixture()
+def real_quarantine(isolated_base: Path, mocked_orchestrator: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo ``mocked_orchestrator``'s stub, for the tests about which folders are moved."""
+    import findajob.prep.orchestrator as orch
+    from findajob.prep.quarantine import quarantine_stale_prep_folders
+
+    monkeypatch.setattr(orch, "quarantine_stale_prep_folders", quarantine_stale_prep_folders)
+    conn = sqlite3.connect(str(isolated_base / "data" / "pipeline.db"))
+    conn.execute("CREATE TABLE speculative_requests (id INTEGER PRIMARY KEY, status TEXT, briefing_folder TEXT)")
+    conn.commit()
+    conn.close()
+
+
 def _seed_job(db_path: str, stage: str = "prep_in_progress") -> None:
     conn = sqlite3.connect(db_path)
     conn.execute(
@@ -216,6 +229,86 @@ def test_phase_a_transitions_to_briefing_ready(isolated_base, mocked_orchestrato
     assert row["prep_folder_path"], "Phase A must write prep_folder_path"
     assert row["fit_score"] is not None, "Phase A must write fit_score"
     assert row["probability_score"] is not None, "Phase A must write probability_score"
+
+
+@pytest.mark.parametrize("sibling_at", ["prep_in_progress", "running_task"])
+def test_two_jobs_with_the_same_company_and_title_keep_their_own_folders(
+    isolated_base, mocked_orchestrator, real_quarantine, isolate_event_log, monkeypatch, sibling_at
+) -> None:
+    """#1523: the queue can start both in the same second, and a run's folder isn't on its job until it ends."""
+    from datetime import datetime
+
+    import findajob.prep.orchestrator as orch
+
+    class _OneSecond(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 2, 3, 4, 59, tzinfo=tz)
+
+    monkeypatch.setattr(orch, "datetime", _OneSecond)
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    conn = sqlite3.connect(db_path)
+    stage = "prep_in_progress" if sibling_at == "prep_in_progress" else "briefing_ready"
+    conn.execute(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, stage) VALUES ('other', 'fp-other', 'u', ?, ?, ?)",
+        (TITLE, COMPANY, stage),
+    )
+    if sibling_at == "running_task":
+        conn.execute("INSERT INTO background_tasks (job_id, kind) VALUES ('other', 'prep')")
+    conn.commit()
+    conn.close()
+    companies = isolated_base / "companies"
+    same_second = companies / "Acme Lab Services_Director_of_Lab_2026-01-02_030459"
+    earlier = companies / "Acme Lab Services_Director_of_Lab_2026-01-02_030100"
+    for folder in (same_second, earlier):
+        folder.mkdir()
+        (folder / "theirs.txt").write_text("the other job's")
+
+    orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+
+    assert _read_job(db_path)["prep_folder_path"].endswith("_2026-01-02_030500")
+    for folder in (same_second, earlier):
+        assert [f.name for f in folder.iterdir()] == ["theirs.txt"]
+
+
+def test_a_longer_title_with_the_same_start_keeps_its_folder(
+    isolated_base, mocked_orchestrator, real_quarantine, isolate_event_log
+) -> None:
+    """A run for "Program Manager" matches the folder of "Program Manager II", which is in prep."""
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, stage) "
+        "VALUES ('other', 'fp-other', 'u', 'Program Manager II', ?, 'prep_in_progress')",
+        (COMPANY,),
+    )
+    conn.commit()
+    conn.close()
+    theirs = isolated_base / "companies" / "Acme Lab Services_Program_Manager_II_2026-01-02_030100"
+    theirs.mkdir()
+
+    orch._run_prep_phase_a(COMPANY, "Program Manager", URL, JOB_ID)
+
+    assert theirs.is_dir()
+
+
+def test_an_abandoned_folder_is_still_moved_away(
+    isolated_base, mocked_orchestrator, real_quarantine, isolate_event_log
+) -> None:
+    import findajob.prep.orchestrator as orch
+
+    _seed_job(str(isolated_base / "data" / "pipeline.db"))
+    old = isolated_base / "companies" / "Acme Lab Services_Director_of_Lab_2025-01-02_030100"
+    old.mkdir()
+
+    orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+
+    assert not old.exists()
+    assert (isolated_base / "companies" / ".stale" / old.name).is_dir()
 
 
 def test_phase_a_projection_event_prices_a_cold_model_from_the_live_list(

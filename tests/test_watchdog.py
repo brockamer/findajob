@@ -516,6 +516,25 @@ def test_reap_briefing_ready_stale_skips_a_queued_job(db, _patch_log, hold_reaso
     assert [r["job_id"] for r in db.execute("SELECT job_id FROM prep_queue")] == [queued]
 
 
+def test_reap_briefing_ready_stale_keeps_a_job_queued_after_the_read(db, _patch_log, monkeypatch):
+    """The user clicks Write between the reaper's read and its reset (#1523)."""
+    job_id = _insert_job_with_folder(db, stage="briefing_ready", prep_folder_path="/tmp/queued")
+    _backdate_stage(db, job_id, hours_ago=_WINDOW_H + 1)
+    reset = watchdog.reset_briefing_ready_to_scored
+
+    def _queued_first(conn, job_id, reason):
+        conn.execute("INSERT INTO prep_queue (job_id, action) VALUES (?, 'write')", (job_id,))
+        conn.commit()
+        return reset(conn, job_id, reason=reason)
+
+    monkeypatch.setattr(watchdog, "reset_briefing_ready_to_scored", _queued_first)
+
+    assert watchdog.reap_briefing_ready_stale(db) == 0
+
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "briefing_ready"
+    assert [r["job_id"] for r in db.execute("SELECT job_id FROM prep_queue")] == [job_id]
+
+
 def test_reap_briefing_ready_stale_leaves_fresh_rows_alone(db, _patch_log):
     """A briefing_ready job inside the decision window is not reaped."""
     job_id = _insert_job_with_folder(db, stage="briefing_ready", prep_folder_path="/tmp/fresh")

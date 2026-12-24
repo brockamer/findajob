@@ -1,6 +1,6 @@
 """Filename construction for prep folders and outreach drafts.
 
-Three pure functions — no I/O, no DB, no env reads. Build the per-file
+Pure functions — no I/O, no DB, no env reads. Build the per-file
 filenames inside a ``{Company}_{Title}_{Date}_{HHMMSS}`` prep folder
 following the convention in CLAUDE.md ("Output Folder Format").
 
@@ -20,6 +20,12 @@ def abbrev_title(title: str, max_words: int = 3) -> str:
     title = re.sub(r"[^\w\s-]", "", title)  # remove punctuation
     words = [w for w in title.split() if w][:max_words]
     return "_".join(words) if words else "Job"
+
+
+def prep_folder_prefix(company: str, title: str) -> str:
+    """Start of a prep folder's name, before its date and time. Two jobs can share one."""
+    safe_company = re.sub(r"[^\w\s\-&.,]", "_", company).strip()
+    return f"{safe_company}_{abbrev_title(title)}_"
 
 
 def safe_filename_part(s: str | None, max_len: int = 80) -> str:

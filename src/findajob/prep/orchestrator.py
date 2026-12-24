@@ -45,10 +45,15 @@ from findajob.prep.failure_words import (  # noqa: F401 - the two tables are rea
     _research_failed_body,
 )
 from findajob.prep.letter_voice import find_ai_cadence, flagged_sentences, revision_note, write_flag
-from findajob.prep.quarantine import quarantine_stale_prep_folders, restore_speculative_folder
+from findajob.prep.quarantine import (
+    another_prep_shares_prefix,
+    create_prep_folder,
+    quarantine_stale_prep_folders,
+    restore_speculative_folder,
+)
 from findajob.prep.resume_markers import MARKER_RE, find_marked_text, split_marked_sections
 from findajob.prep.resume_sections import drop_invented_education
-from findajob.prep_naming import abbrev_title, build_prep_filenames
+from findajob.prep_naming import build_prep_filenames, prep_folder_prefix
 from findajob.prep_queue import hold_line_for_credit
 from findajob.profile import load_voice_samples, read_file_prefix
 
@@ -409,28 +414,25 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
             print(f"PREP_PHASE_A_RESUMED:{resumed_folder}")
             return True
 
-    # Sanitize company for filesystem safety (title already goes through abbrev_title)
-    safe_company = re.sub(r"[^\w\s\-&.,]", "_", company).strip()
-    date = datetime.now().strftime("%Y-%m-%d")
-    time_str = datetime.now().strftime("%H%M%S")
     companies_dir = f"{BASE}/companies"
-    folder_prefix = f"{safe_company}_{abbrev_title(title)}_"
-    outdir = f"{companies_dir}/{folder_prefix}{date}_{time_str}"
+    folder_prefix = prep_folder_prefix(company, title)
 
     # Quarantine any prior prep folders for this {company, title} that aren't
     # tracked by the DB — Regenerate and prep races otherwise leave orphans (#174).
+    # Not while another job whose folder would match is in prep: its folder isn't tracked yet.
     cleanup_conn = connect(DB_PATH, timeout=30)
     try:
-        quarantine_stale_prep_folders(cleanup_conn, companies_dir, folder_prefix, os.path.basename(outdir))
+        if not another_prep_shares_prefix(cleanup_conn, job_id, folder_prefix):
+            quarantine_stale_prep_folders(cleanup_conn, companies_dir, folder_prefix, current_folder_name="")
     finally:
         cleanup_conn.close()
 
-    os.makedirs(outdir, exist_ok=True)
+    outdir, started = create_prep_folder(companies_dir, folder_prefix, datetime.now())
 
     # Build per-file output paths using the candidate's file prefix (from profile.md).
     # Pattern: {Prefix} Resume - {Company} - {Title} - {YYYYMMDD-HHMMSS}.{ext}
     file_prefix = read_file_prefix()
-    timestamp_fn = f"{date.replace('-', '')}-{time_str}"
+    timestamp_fn = f"{started:%Y%m%d-%H%M%S}"
     fn = build_prep_filenames(company, title, timestamp_fn, file_prefix)
     out = {k: os.path.join(outdir, v) for k, v in fn.items()}
 

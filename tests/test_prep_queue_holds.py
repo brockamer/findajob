@@ -680,6 +680,26 @@ def test_the_start_click_starts_what_needs_no_credit_and_keeps_the_rest_held(wor
     assert world.queue() == {"r": "credit", "b": "budget"}
 
 
+def test_a_hold_set_while_the_start_click_asks_about_credit_stays(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The click is for the holds the user saw. A Redo held since then would delete its drafts unasked."""
+    world.waiting("seen", hold="budget")
+    world.waiting("redo", action="redo")
+    ask = actions._kinds_without_credit
+
+    def _a_prep_is_refused_meanwhile(rows: list[prep_queue.QueueEntry]) -> set[str]:
+        answer = ask(rows)
+        prep_queue.hold_line_for_credit(world.path)
+        return answer
+
+    monkeypatch.setattr(actions, "_kinds_without_credit", _a_prep_is_refused_meanwhile)
+
+    assert request_start_waiting_preps(world.db) == ActionResult("done")
+
+    assert world.queue() == {"seen": None, "redo": "credit"}
+
+
 def test_a_job_in_line_that_needs_credit_does_not_block_the_start_click(world: World) -> None:
     world.waiting("line")
     world.waiting("w", action="write", hold="budget")
