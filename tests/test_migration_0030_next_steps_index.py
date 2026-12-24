@@ -116,15 +116,22 @@ def test_the_three_next_steps_reads_use_the_index(conn: sqlite3.Connection) -> N
     assert any(f"INDEX {INDEX} (stage=? AND relevance_score>?)" in line for line in queue), queue
 
 
-@pytest.mark.parametrize("kept", [frozenset(), frozenset({"fp-7"})], ids=["no kept briefing", "one kept briefing"])
-def test_the_ready_read_does_not_scan_every_job(conn: sqlite3.Connection, kept: frozenset[str]) -> None:
+@pytest.mark.parametrize("kept_ids", [(), (7,), (7, 13, 14, 19)], ids=["none kept", "one kept", "four kept"])
+def test_the_ready_read_looks_up_only_its_own_jobs(conn: sqlite3.Connection, kept_ids: tuple[int, ...]) -> None:
+    """Neither the whole table nor every scored job: SQLite chose the first with none kept, the second from three."""
     apply_pending(conn)
     _seed(conn)
     conn.execute("UPDATE jobs SET stage = 'briefing_ready' WHERE id = 'j8'")
-    ready: list[next_steps.ReadySteps] = []
-    plan = _jobs_plan(conn, lambda: ready.append(next_steps.ready_steps(conn, kept)))
-    assert plan and all(line.startswith("SEARCH jobs") for line in plan), plan
-    assert len(ready[0].research_done) == 1 + len(kept)
+    kept = frozenset(f"fp-{i}" for i in kept_ids)
+
+    plan = _jobs_plan(conn, lambda: next_steps.ready_steps(conn, kept))
+    assert len(plan) == (2 if kept else 1), plan
+    assert "(stage=?)" in plan[0], plan
+    assert all("(fingerprint=?)" in line for line in plan[1:]), plan
+
+    where, params = all_jobs.view_where("ready", kept)
+    ids = {r["id"] for r in conn.execute(f"SELECT id FROM jobs WHERE {where}", params)}
+    assert ids == {"j8", *(f"j{i}" for i in kept_ids)}
 
 
 def test_the_null_score_retry_still_takes_the_oldest_rows_first(

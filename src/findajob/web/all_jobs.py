@@ -132,7 +132,9 @@ def _ready(kept: frozenset[str]) -> Where:
         # An OR branch that can never match still makes SQLite scan every job (#1593).
         return _with_dupe_rule(sql)
     is_kept, kept_params = _in_kept(kept, negate=False)
-    return _with_dupe_rule(f"{sql} OR (jobs.stage = 'scored' AND {is_kept})", kept_params)
+    # The + keeps SQLite off the stage index here: with three or more kept briefings it chose that
+    # index and read every scored job, instead of looking the few fingerprints up (#1593).
+    return _with_dupe_rule(f"{sql} OR (+jobs.stage = 'scored' AND {is_kept})", kept_params)
 
 
 def _check(kept: frozenset[str]) -> Where:
