@@ -159,6 +159,7 @@ def record_run(
             "SELECT id, url, fingerprint FROM jobs WHERE source != 'web_speculative'"
         )
     ]
+    stored_keys = {posting_key(url) for _id, url, _boards, _fingerprint in jobs}
     run_stamp = run_at.astimezone(UTC).strftime(_DB_TS_FMT)
 
     conn.execute("BEGIN IMMEDIATE")
@@ -194,8 +195,11 @@ def record_run(
                 counts.listed[job_id] = None
             elif offered := same_role.get(job_fingerprint):
                 # A row may carry the job's own posting when no report does: that is not a new address.
-                own = posting_key(url) in {posting_key(address) for address in offered}
-                counts.listed[job_id] = None if own else min(offered)
+                if posting_key(url) in {posting_key(address) for address in offered}:
+                    counts.listed[job_id] = None
+                # An address another stored job has is that job's posting, not a new one of this job.
+                elif new := [address for address in offered if posting_key(address) not in stored_keys]:
+                    counts.listed[job_id] = min(new)
             since = run_stamp
             if listed_on:
                 board = check.board if check is not None and check.board in listed_on else min(listed_on)

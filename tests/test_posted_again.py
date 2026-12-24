@@ -110,6 +110,16 @@ def test_the_same_role_at_other_addresses_gives_the_smallest(db: sqlite3.Connect
     assert run(db, at(1), report("new9", "new2"), rows=rows).listed == {"a": url("new2")}
 
 
+def test_an_address_another_stored_job_has_is_not_a_new_one(db: sqlite3.Connection) -> None:
+    """The board edits job k's posting until it reads like job a's role. It is still k's posting."""
+    add_job(db, "a", location="Springfield")
+    add_job(db, "k", location="Rivertown")
+    row = _row("a", url("k"), location="Springfield")
+    assert run(db, at(1), report("k"), rows=(row,)).listed == {"k": None}
+    both = (row, _row("a", url("new"), location="Springfield"))
+    assert run(db, at(2), report("k", "new"), rows=both).listed == {"k": None, "a": url("new")}
+
+
 def test_the_same_title_in_another_location_does_not_list_the_job(db: sqlite3.Connection) -> None:
     add_job(db, "a", location="Springfield")
     rows = (_row("a", url("new"), location="Rivertown"),)
@@ -172,6 +182,14 @@ def test_a_job_posted_at_a_new_address_takes_it(db: sqlite3.Connection, complete
     assert _url_audit(db) == [("a", url("a"), url("new"), "posted_again")]
     check = load(db, "a")
     assert check is not None and check.posted_again_at == stamp(at(4)) and check.text_is_older
+
+
+def test_a_closed_job_that_is_not_archived_keeps_its_address(db: sqlite3.Connection) -> None:
+    _close(db, "a")
+    listed = run(db, at(4), report("new"), rows=(_row("a", url("new")),)).listed
+    assert listed == {"a": url("new")}
+    assert _bring_back(db, listed) == SweepResult("nothing")
+    assert _job(db)["url"] == url("a")
 
 
 def test_a_job_in_a_cut_short_list_comes_back(db: sqlite3.Connection) -> None:

@@ -1541,6 +1541,13 @@ def test_a_briefing_alone_is_not_drafts(base: Path) -> None:
     assert "Posted again on Mar 19. The job description here is from the earlier posting." in _words(_page(base))
 
 
+def test_a_job_with_no_saved_posting_does_not_speak_of_one(base: Path) -> None:
+    add_posting_check(base, seed_job(base, raw_jd_text=""), posted_again=_POSTED, text_is_older=True)
+    text = _words(_page(base))
+    assert "Posted again on Mar 19." in text
+    assert "earlier posting" not in text
+
+
 def test_a_job_back_at_the_same_address_says_only_the_day(base: Path) -> None:
     add_posting_check(base, _drafts_job(base), posted_again=_POSTED)
     text = _words(_page(base))

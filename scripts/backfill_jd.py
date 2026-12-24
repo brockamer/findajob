@@ -18,6 +18,7 @@ import sys
 import time
 from datetime import UTC, datetime
 
+from findajob import posting_checks
 from findajob.audit import log_event
 from findajob.db import connect
 from findajob.fetchers import fetch_linkedin_job_data
@@ -126,6 +127,7 @@ def backfill_truncated(dry_run=False):
         if new_jd and len(new_jd.strip()) > old_len:
             now = datetime.now(UTC).isoformat()
             conn.execute("UPDATE jobs SET raw_jd_text=?, updated_at=? WHERE id=?", (new_jd, now, row["id"]))
+            posting_checks.text_replaced(conn, row["id"])
             conn.commit()
             fetched += 1
             print(f"{label} -- OK {old_len} -> {len(new_jd)}")
@@ -202,6 +204,7 @@ def _run():
         if desc and len(desc.strip()) >= 30:
             now = datetime.now(UTC).isoformat()
             conn.execute("UPDATE jobs SET raw_jd_text=?, updated_at=? WHERE id=?", (desc, now, row["id"]))
+            posting_checks.text_replaced(conn, row["id"])
             if company and not row["company"]:
                 conn.execute("UPDATE jobs SET company=? WHERE id=?", (company, row["id"]))
                 company_updated += 1

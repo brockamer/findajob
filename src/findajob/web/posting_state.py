@@ -57,14 +57,15 @@ def job_line(
     check: PostingCheck | None = None,
     applied_at: str | None = None,
     has_drafts: bool = False,
+    has_text: bool = True,
     today: date | None = None,
     tz: str | None = None,
 ) -> str:
     """The job page's one sentence about the posting, or "".
 
     ``applied_at`` is when the current application started; it is read only for a job already
-    applied to whose posting is closed. ``has_drafts`` picks the words for a job posted again at a
-    new address.
+    applied to whose posting is closed. ``has_drafts`` and ``has_text`` (a stored
+    job description to read) pick the words for a job posted again at a new address.
     """
     if synthetic or dupe or archived or check is None:
         return ""
@@ -80,9 +81,12 @@ def job_line(
         return CLOSED_LINE
     posted = job_story.format_day(parse_utc(check.posted_again_at), tz=tz, today=today)
     if posted:
-        if not check.text_is_older:
-            return POSTED_AGAIN_LINE.format(day=posted)
-        return (POSTED_AGAIN_DRAFTS_LINE if has_drafts else POSTED_AGAIN_TEXT_LINE).format(day=posted)
+        line = POSTED_AGAIN_LINE
+        if check.text_is_older and has_drafts:
+            line = POSTED_AGAIN_DRAFTS_LINE
+        elif check.text_is_older and has_text:
+            line = POSTED_AGAIN_TEXT_LINE
+        return line.format(day=posted)
     if check.missed_at:
         return ""
     day = job_story.days_ago(check.last_seen_at, today=today, tz=tz)

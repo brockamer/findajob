@@ -165,6 +165,11 @@ def test_the_line_says_what_is_from_the_earlier_posting(older: bool, has_drafts:
     assert _line("scored", _back(older=older), has_drafts=has_drafts) == expected
 
 
+def test_with_no_stored_text_the_line_does_not_speak_of_one() -> None:
+    assert _line("scored", _back(older=True), has_text=False) == LINE
+    assert _line("scored", _back(older=True), has_text=False, has_drafts=True) == DRAFTS
+
+
 def test_the_mark_outlasts_one_miss_and_old_sightings() -> None:
     assert _line("scored", _back(missed="2026-03-20 09:00:00")) == LINE
     assert _line("scored", _back(seen="2026-03-01 08:00:00")) == LINE

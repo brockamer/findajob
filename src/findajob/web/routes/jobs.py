@@ -542,6 +542,7 @@ def job_page(
         check=check,
         applied_at=applied_at,
         has_drafts=job_documents.has_kind(docs, "drafts"),
+        has_text=bool(job_story.posting_text(row["raw_jd_text"])),
     )
     lowered = is_lowered(row["relevance_score"], row["llm_relevance_score"], row["scored_by"])
     context: dict[str, Any] = {
