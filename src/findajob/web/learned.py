@@ -195,12 +195,17 @@ def rule_phrase(pattern: str) -> str | None:
     return " ".join(_ESCAPE.sub(r"\1", t) for t in tokens)
 
 
-def rule_words(pattern: str, support_sample: Sequence[str]) -> str:
-    """A rule in plain words. The pattern itself is never returned."""
+def rule_words(pattern: str, support_sample: Sequence[str], exceptions: Sequence[str] = ()) -> str:
+    """A rule in plain words. The pattern itself is never returned.
+
+    A title that the rule's own ``exceptions`` let through is not used as the example: the rule doesn't hide it.
+    """
     words = rule_phrase(pattern)
     if words is not None:
         return f"Hides titles with “{words}”"
-    example = next((s.strip() for s in support_sample if isinstance(s, str) and s.strip()), "")
+    passes = [compile_title_pattern(e, "rule_exceptions") for e in exceptions]
+    hidden = (s.strip() for s in support_sample if isinstance(s, str) and not any(p.search(s) for p in passes))
+    example = next((s for s in hidden if s), "")
     if example:
         if len(example) > EXAMPLE_MAX:
             example = example[:EXAMPLE_MAX] + "…"
@@ -353,7 +358,7 @@ def rules_card(
         if (f is not None or key in narrowed) and key not in used:
             used.add(key)
             if f is not None:
-                r = replace(r, words=rule_words(r.pattern, f.titles), flag=flag_line(f.good))
+                r = replace(r, words=rule_words(r.pattern, f.titles, excepted.get(key, ())), flag=flag_line(f.good))
             r = replace(r, check_id=rule_id(*key), **note(key))
         rules.append(r)
     user: list[UserRuleInUse] = []
@@ -365,7 +370,7 @@ def rules_card(
             used.add(key)
             u = replace(u, **note(key))
         if f is not None:
-            words = rule_words(u.pattern, f.titles)
+            words = rule_words(u.pattern, f.titles, excepted.get(key, ()))
             u = replace(u, words=u.words if words == EDITED_RULE else words, flag=flag_line(f.good))
         user.append(u)
     others = [key for key in dict.fromkeys((*flagged, *narrowed)) if key not in used]
@@ -380,14 +385,10 @@ def rules_card(
         if f:
             titles = f.titles
         else:
-            passes = [compile_title_pattern(e, "rule_exceptions") for e in excepted.get(key, ())]
-            titles = [
-                c.title
-                for c in checked.get(key, ())
-                if c.score < DASHBOARD_SCORE_MIN and not any(p.search(c.title) for p in passes)
-            ]
+            titles = [c.title for c in checked.get(key, ()) if c.score < DASHBOARD_SCORE_MIN]
         flag = flag_line(f.good) if f else ""
-        setup.append(SetupRuleInUse(rule_id(*key), rule_words(key[1], titles), flag, **note(key)))
+        words = rule_words(key[1], titles, excepted.get(key, ()))
+        setup.append(SetupRuleInUse(rule_id(*key), words, flag, **note(key)))
     # A lone starting rule has no Undo of its own, so its line does not offer one.
     line = (
         SETUP_RULE_LINE_ONE

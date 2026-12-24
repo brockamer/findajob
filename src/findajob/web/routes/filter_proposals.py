@@ -322,7 +322,7 @@ def revert(
     """
     try:
         reverted = filter_proposals.revert_proposal(db, proposal_id)
-    except ConfigError as exc:
+    except (ConfigError, OSError, UnicodeError) as exc:
         log_event("filter_proposal_revert_not_saved", error=type(exc).__name__)
         if request.headers.get("HX-Request"):
             return HTMLResponse("", headers={"HX-Redirect": rules_url(error="rule_not_saved")})

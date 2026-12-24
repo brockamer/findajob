@@ -893,12 +893,11 @@ def rule_check_steps(
     cards: list[Step] = []
     for rule in flagged:
         rid = user_rules.rule_id(rule.category, rule.pattern)
-        words = learned.rule_words(rule.pattern, rule.titles)
         template = RULE_CHECK_LINE_ONE if rule.good == 1 else RULE_CHECK_LINE
         key = (rule.category, rule.pattern)
         offer = (offers or {}).get(key)
-        line = template.format(words=words, n=rule.good)
         current = (exceptions or {}).get(key, ())
+        line = template.format(words=learned.rule_words(rule.pattern, rule.titles, current), n=rule.good)
         if note := learned.offer_note(offer, current):
             line = f"{line} {note}"
         narrow: tuple[Action, ...] = ()

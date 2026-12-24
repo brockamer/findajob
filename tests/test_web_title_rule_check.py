@@ -633,6 +633,14 @@ def test_a_revert_with_an_unreadable_rules_file_says_it_was_not_saved(
         conn.close()
 
 
+def test_a_revert_with_a_rules_file_that_is_not_text_says_it_was_not_saved(base: Path, rules_path: Path) -> None:
+    proposal = _applied_rule(base, rules_path)
+    rules_path.write_bytes(b"hard_rejects:\n  auto_added:\n    - '\xff'\n")
+    config_loader._reset_cache()
+    r = _no_redirects(base).post(f"/board/filter-proposals/{proposal}/revert", data={"next": "learned"})
+    assert r.status_code == 303 and r.headers["location"] == "/learned/?action_error=rule_not_saved"
+
+
 def test_an_htmx_revert_that_cannot_be_saved_leaves_the_row(base: Path, rules_path: Path) -> None:
     proposal = _applied_rule(base, rules_path)
     r = _no_redirects(base).post(f"/board/filter-proposals/{proposal}/revert", headers={"HX-Request": "true"})

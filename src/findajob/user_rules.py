@@ -123,9 +123,8 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> TitleRu
     Re-reads the rules, so an id that is no longer there answers ``"gone"``; so does a
     ``config_loader.RuleNotFound`` from the remover (the rule left between the read and the write).
     Any other ``ConfigError``, and a file that cannot be opened or decoded, answers ``"not_saved"`` with
-    nothing changed: the file cannot be read
-    as rules, so the rule may still be there. The write lock (``BEGIN IMMEDIATE``, unless a transaction is already
-    open) is taken before the rules file changes, so a ``sqlite3.OperationalError`` from it, like an
+    nothing changed: the rule may still be there. The write lock (``BEGIN IMMEDIATE``, unless a transaction
+    is already open) is taken before the rules file changes, so a ``sqlite3.OperationalError`` from it, like an
     ``OSError`` from the remover, propagates with nothing changed and the user can retry. An
     ``auto_added`` rule with an applied proposal is removed through
     ``filter_proposals.revert_proposal_count``, which takes the lock and writes its own history row; a

@@ -541,3 +541,11 @@ def test_companies_never_run_while_paused_says_it_will_not_update(tmp_path):
     c = learned.companies(tmp_path, today=date(2026, 3, 20), paused=True)
     assert c.line == "Your search is paused, so this won't update until you resume it."
     assert c.names_line == "" and c.stale is False
+
+
+def test_a_rule_is_not_described_by_a_title_its_exceptions_let_through() -> None:
+    pattern, passes, hidden = r"(?=x)y", "Community Lead", "Night Lead"
+    assert (
+        learned.rule_words(pattern, [passes, hidden], [r"\bcommunity\b"]) == f"Hides titles like \u201c{hidden}\u201d"
+    )
+    assert learned.rule_words(pattern, [passes], [r"\bcommunity\b"]) == learned.EDITED_RULE
