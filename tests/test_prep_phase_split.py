@@ -2466,6 +2466,104 @@ def test_phase_b_missing_folder_sends_no_notice_when_the_reset_raises(
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# #1625 — no briefing text: the drafts run stops before its first paid call
+# ═══════════════════════════════════════════════════════════════════════════
+
+_BRIEFING_FILE = "TST Briefing - Acme Lab Services - Director - 20261001-120000.md"
+_DRAFT_FILE = "TST Resume - Acme Lab Services - Director - 20261001-120000.md"
+
+
+def _no_llm(role: str, *args, **kwargs) -> str:
+    raise AssertionError(f"{role} was paid for")
+
+
+def _run_drafts_only(orch, db_path: str, monkeypatch, stage: str) -> list[tuple[str, str, str]]:
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE jobs SET stage=? WHERE id=?", (stage, JOB_ID))
+    conn.commit()
+    conn.close()
+    task_id = _launch_task_env(db_path, monkeypatch, kind="prep_phase_b")
+    monkeypatch.setattr(orch, "run_role", _no_llm)
+    ntfy_calls = _capture_ntfy_calls(monkeypatch)
+    with pytest.raises(SystemExit) as excinfo:
+        orch._run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID, task_id=task_id)
+    assert excinfo.value.code == 1
+    return ntfy_calls
+
+
+@pytest.mark.parametrize("entry_stage", ["prep_in_progress", "briefing_ready"])
+@pytest.mark.parametrize("text", [None, "", " \n"])
+@pytest.mark.parametrize("drafts", [False, True])
+def test_phase_b_without_briefing_text_stops_unpaid_with_one_notice(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, entry_stage, text, drafts
+) -> None:
+    import findajob.prep.orchestrator as orch
+
+    folder = _seed_job_with_briefing(isolated_base, briefing=False)
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    if text is not None:
+        (folder / _BRIEFING_FILE).write_text(text)
+    if drafts:
+        (folder / _DRAFT_FILE).write_text("Earlier draft.")
+    before = sorted(p.name for p in folder.iterdir())
+
+    ntfy_calls = _run_drafts_only(orch, db_path, monkeypatch, entry_stage)
+
+    row = _read_job(db_path)
+    assert (row["stage"], row["prep_folder_path"]) == ("scored", None)
+    body = orch._NO_RESEARCH_BODY + (f" {orch._EARLIER_DRAFTS_KEPT}" if drafts else "")
+    assert ntfy_calls == [(f"Prep failed: {COMPANY} — {TITLE}", body, "prep_failure")]
+    assert sorted(p.name for p in folder.iterdir()) == before, "nothing is deleted"
+    (event,) = [e for e in _events(isolate_event_log) if e["event"] == "prep_phase_b_no_briefing"]
+    assert event["research"] == "missing"
+
+
+def test_phase_b_with_an_unreadable_briefing_stops_unpaid_and_keeps_the_research(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    import findajob.prep.orchestrator as orch
+
+    folder = _seed_job_with_briefing(isolated_base, briefing=False)
+    (folder / _BRIEFING_FILE).write_bytes(b"\xff\xfe not UTF-8")
+    db_path = str(isolated_base / "data" / "pipeline.db")
+
+    ntfy_calls = _run_drafts_only(orch, db_path, monkeypatch, "prep_in_progress")
+
+    row = _read_job(db_path)
+    assert (row["stage"], row["prep_folder_path"]) == ("briefing_ready", str(folder))
+    body = orch._drafts_failed_body("subprocess_failed")
+    assert ntfy_calls == [(f"Prep failed: {COMPANY} — {TITLE}", body, "prep_failure")]
+
+
+def test_the_full_run_researches_a_job_whose_briefing_is_empty(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """ "Bring back and research" launches both phases: research first, then the drafts, no failure notice."""
+    import findajob.prep.orchestrator as orch
+
+    old = _seed_job_with_briefing(isolated_base, briefing=False)
+    (old / _BRIEFING_FILE).write_text("")
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    roles: list[str] = []
+
+    def _recording(role: str, prompt: str, **kwargs) -> str:
+        roles.append(role)
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _recording)
+    ntfy_calls = _capture_ntfy_calls(monkeypatch)
+    monkeypatch.setattr(orch.sys, "argv", ["prep_application.py", "--", COMPANY, TITLE, URL, JOB_ID])
+
+    orch._run_prep()
+
+    row = _read_job(db_path)
+    assert row["stage"] == "materials_drafted"
+    assert row["prep_folder_path"] != str(old)
+    assert roles.index("company_researcher") < roles.index("resume_tailor")
+    assert "prep_failure" not in [kind for _t, _b, kind in ntfy_calls]
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # #1478 — one rewrite when the cover letter reads as machine-written
 # ═══════════════════════════════════════════════════════════════════════════
 

@@ -36,6 +36,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **Drafts are no longer written without research behind them.** When a job's saved research was empty, findajob still wrote the drafts and paid for them. It now stops before it pays for any draft and tells you to do the research again. **Bring back and research** on such a job now does the research first. (#1625)
 - **A slash in your name no longer loses paid research.** When the last word of your name held a slash, as in "she/her", findajob paid for the research or the interview notes and then couldn't save them. File names now get a hyphen there, as in "she-her". Ordinary names keep the file names they have. (#1616)
 - **Word files download whatever letters their name has.** When your name, the company or the job title had letters such as "山田", downloading the Word file failed. (#1619)
 - **A refused search or email no longer makes findajob skip mail.** When Gmail would not run one of the searches, or would not hand over one of the emails, findajob could move past mail it never read, so a rejection or a job alert was missed. It now keeps its place and tries again on later runs, without downloading again the emails it already has. After 3 days it moves on. No migration is required. (#1444)
