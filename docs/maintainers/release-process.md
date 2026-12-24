@@ -43,6 +43,10 @@ Set by `build-image.yml`:
 | `:pr-<N>` | moving | a pull request into `main` from the same repository (a fork's PR is built, not pushed) | trying a PR's image before merge |
 | `:vX.Y` | moving | a plain `vX.Y.Z` tag push (not a `-rc` tag) | freeze on a specific minor series |
 
+A tag build skips the build cache, so a release always installs the current versions of the system packages the
+Dockerfile adds. `main` and pull request builds use the cache, so `:edge`, `:main-<sha>` and `:pr-<N>` can carry
+older ones (#1593).
+
 ---
 
 ## Pre-tag checklist
