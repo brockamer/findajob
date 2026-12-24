@@ -132,6 +132,52 @@ def test_a_briefing_on_disk_returns_to_briefing_ready_and_keeps_the_path(db, tmp
     assert _stage_audit(db, job_id) == [("prep_in_progress", "briefing_ready")]
 
 
+def _empty_briefing(folder: Path) -> Path:
+    folder.mkdir(parents=True)
+    (folder / BRIEFING_NAME).write_text("")
+    return folder
+
+
+def test_an_empty_briefing_alone_returns_to_scored_and_stays_on_disk(db, tmp_path):
+    """#1621: "Briefing ready" would offer drafts with no research behind them."""
+    folder = _empty_briefing(tmp_path / "companies" / "Acme_1")
+    job_id = _job(db, "prep_in_progress", folder=folder)
+    _age(db, job_id)
+
+    assert watchdog.reap_stranded_prep(db) == 1
+
+    row = db.execute("SELECT stage, prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
+    assert tuple(row) == ("scored", None)
+    assert (folder / BRIEFING_NAME).exists()
+
+
+@pytest.mark.parametrize("kind", ["Resume", "Interview Prep"])
+def test_an_empty_briefing_beside_the_users_files_keeps_the_path(db, tmp_path, kind):
+    """A reset to scored clears the path, which would take the files off the job's page."""
+    folder = _empty_briefing(tmp_path / "companies" / "Acme_1")
+    (folder / f"Tester {kind} - Acme - Sr Ops - 20260513-120000.md").write_text("Mine.")
+    job_id = _job(db, "prep_in_progress", folder=folder)
+    _age(db, job_id)
+
+    assert watchdog.reap_stranded_prep(db) == 1
+
+    row = db.execute("SELECT stage, prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
+    assert tuple(row) == ("briefing_ready", str(folder))
+
+
+def test_a_briefing_that_cannot_be_read_is_not_taken_for_an_empty_one(db, tmp_path):
+    folder = tmp_path / "companies" / "Acme_1"
+    folder.mkdir(parents=True)
+    (folder / BRIEFING_NAME).write_bytes(b"\xff\xfe not text")
+    job_id = _job(db, "prep_in_progress", folder=folder)
+    _age(db, job_id)
+
+    assert watchdog.reap_stranded_prep(db) == 1
+
+    row = db.execute("SELECT stage, prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
+    assert tuple(row) == ("briefing_ready", str(folder))
+
+
 def test_a_path_without_a_briefing_file_returns_to_scored_and_clears_the_path(db, tmp_path):
     folder = tmp_path / "companies" / "Acme_1"
     job_id = _job(db, "prep_in_progress", folder=folder, briefing=False)
@@ -587,6 +633,18 @@ def test_a_failed_reactivate_and_prep_launch_keeps_the_briefing_it_moved_back(db
     assert _row(db, job_id) == ("briefing_ready", str(dest))
     assert (dest / BRIEFING_NAME).is_file()
     assert _stage_audit(db, job_id)[-1] == ("prep_in_progress", "briefing_ready")
+
+
+def test_a_failed_reactivate_and_prep_launch_does_not_take_an_empty_briefing_for_research(db, tmp_path, monkeypatch):
+    folder = _empty_briefing(tmp_path / "companies" / "_waitlisted" / "Acme_1")
+    job_id = _job(db, "waitlisted", folder=folder)
+    _popen_raises(monkeypatch)
+
+    with pytest.raises(OSError, match="exec format error"):
+        actions.request_reactivate_and_prep(db, "fp")
+
+    assert _row(db, job_id) == ("scored", None)
+    assert (tmp_path / "companies" / "Acme_1" / BRIEFING_NAME).is_file()
 
 
 def test_a_failed_launch_never_overwrites_a_newer_claim(db, monkeypatch):

@@ -307,6 +307,34 @@ def test_an_archived_job_is_not_claimed_from_the_queue_without_the_trigger(db) -
     assert _stage(db) == "scored"
 
 
+@pytest.mark.parametrize("action", GATES)
+def test_a_job_archived_after_the_clicks_checks_starts_nothing(db, popen_calls, monkeypatch, action) -> None:
+    """#1621: the run would be paid for on a job the user has just put away."""
+    gate, stage = GATES[action]
+    _job(db, stage)
+
+    def archive_meanwhile(_db):
+        assert actions.archive_jobs(db, ["j1"]) == ["j1"]
+
+    monkeypatch.setattr(actions, "_spend_refusal", archive_meanwhile)
+
+    assert gate(db, "fp_j1").outcome == "lost_race"
+
+    assert _stage(db) == stage
+    assert popen_calls == []
+    assert prep_queue.rows(db) == []
+
+
+def test_a_job_that_was_brought_back_can_start(db, popen_calls) -> None:
+    _job(db, "scored")
+    actions.archive_jobs(db, ["j1"])
+    actions.unarchive_jobs(db, ["j1"])
+
+    assert actions.request_prep(db, "fp_j1").outcome == "done"
+
+    assert len(popen_calls) == 1
+
+
 # ── the cap ──────────────────────────────────────────────────────────────────
 
 

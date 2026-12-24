@@ -389,7 +389,13 @@ def test_an_ordinary_run_resets_exactly_as_before(world: World, monkeypatch: pyt
     assert actions.research_redo_origin(world.db, "j") is None
     before = world.full_row()
     asked: list[object] = []
-    monkeypatch.setattr(actions, "research_state", lambda *a: asked.append(a))
+    real = actions.research_state
+
+    def _spy(*args: Any) -> Any:
+        asked.append(args)
+        return real(*args)
+
+    monkeypatch.setattr(actions, "research_state", _spy)
 
     if reset == "scored":
         assert actions.reset_prep_to_scored(world.db, "j", reason="why") is True
@@ -409,7 +415,8 @@ def test_an_ordinary_run_resets_exactly_as_before(world: World, monkeypatch: pyt
     assert changed <= {"stage", "prep_folder_path", "stage_updated", "updated_at"}
     assert world.audits()[2:] == [("scored", "prep_in_progress", "user"), ("prep_in_progress", stage, "system")]
     assert world.resets() == events
-    assert asked == []
+    # Once, for whether the briefing is an empty file (#1621). The research redo's own reset would ask again.
+    assert len(asked) == (0 if reset == "scored" else 1)
 
 
 @pytest.mark.parametrize("newer", ["user", actions.RESEARCH_REDO])
