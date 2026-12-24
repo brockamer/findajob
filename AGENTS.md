@@ -115,7 +115,9 @@ remains valid as a fallback. Active adapters are selected via
 `config/active_sources.txt` (default: `['jobs-api14']` if missing). The
 `JobSourceAdapter` Protocol is source-agnostic
 by design — direct fetchers (Workday CXS #248, Gem GraphQL #249) implement
-the same contract.
+the same contract. A company-board adapter also implements `BoardReporter` (Workday
+does not yet): it reports the posting addresses each board listed, and only a complete
+list can show that a posting is gone (#1485).
 A RapidAPI adapter sends every request through `findajob.fetchers.rapidapi_quota.rapidapi_get` (#1094); `tests/test_rapidapi_gate_inventory.py` fails otherwise.
 
 ### Hard Rejects are Code

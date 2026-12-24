@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from findajob.fetchers.adapters.base import BoardReport, BoardReporter
 from findajob.fetchers.adapters.gem import GemAdapter
 
 
@@ -21,13 +22,13 @@ def feed_urls(tmp_path: Path):
 
 
 def _batch_response(data: dict) -> MagicMock:
-    resp = MagicMock(status_code=200)
+    resp = MagicMock(status_code=200, history=[])
     resp.json.return_value = [{"data": data}]
     return resp
 
 
 def _error_response() -> MagicMock:
-    resp = MagicMock(status_code=200)
+    resp = MagicMock(status_code=200, history=[])
     resp.json.return_value = [{"errors": [{"message": "Something went wrong."}]}]
     return resp
 
@@ -275,7 +276,7 @@ def test_live_test_missing_board_is_a_failure_not_zero_rows(feed_urls) -> None:
     import json
 
     recorded = json.loads((Path(__file__).parent / "fixtures" / "feed_probe" / "gem_board_missing.json").read_text())
-    resp = MagicMock(status_code=200)
+    resp = MagicMock(status_code=200, history=[])
     resp.json.return_value = recorded
     with patch("findajob.fetchers.adapters.gem.requests.post", return_value=resp):
         result = GemAdapter(feed_urls_path=feed_urls(["https://jobs.gem.com/acme"])).live_test([])
@@ -340,3 +341,163 @@ def test_fetch_live_board_with_zero_postings_is_not_reported_missing(feed_urls) 
 
     assert rows == []
     assert "gem_board_not_found" not in [c.args[0] for c in log.call_args_list]
+
+
+# ───────────────────── board reports (#1485) ─────────────────────
+
+
+def _list_data(*ext_ids: object) -> dict:
+    postings = [{"extId": i, "title": "Planner", "locations": []} for i in ext_ids]
+    return {"oatsExternalJobPostings": {"jobPostings": postings}, "jobBoardExternal": {"teamDisplayName": "Northwind"}}
+
+
+def _fake_post(lists: dict[str, MagicMock]):
+    """Answer each list call by slug, and every detail call with an empty posting."""
+
+    def _post(_url, *, json, **_kwargs):
+        if json[0]["operationName"] == "JobBoardList":
+            return lists[json[0]["variables"]["boardId"]]
+        return _batch_response({"oatsExternalJobPosting": {}})
+
+    return _post
+
+
+def _reports(adapter: GemAdapter, lists: dict[str, MagicMock]) -> list:
+    with (
+        patch("findajob.fetchers.adapters.gem.requests.post", side_effect=_fake_post(lists)),
+        patch("findajob.fetchers.adapters.gem.time.sleep"),
+    ):
+        adapter.fetch([])
+    return adapter.board_reports
+
+
+def _northwind(feed_urls) -> GemAdapter:
+    return GemAdapter(feed_urls_path=feed_urls(["https://jobs.gem.com/northwind"]))
+
+
+def test_adapter_is_a_board_reporter(feed_urls) -> None:
+    assert isinstance(_northwind(feed_urls), BoardReporter)
+
+
+def test_board_report_of_a_normal_board_is_complete(feed_urls) -> None:
+    reports = _reports(_northwind(feed_urls), {"northwind": _batch_response(_list_data("a1", "b2"))})
+
+    assert reports == [
+        BoardReport(
+            "gem_graphql/northwind",
+            frozenset({"https://jobs.gem.com/northwind/a1", "https://jobs.gem.com/northwind/b2"}),
+            True,
+        )
+    ]
+
+
+def test_board_report_over_the_cap_is_incomplete_and_holds_every_url(feed_urls, monkeypatch) -> None:
+    monkeypatch.setattr(GemAdapter, "_PER_BOARD_CAP", 2)
+
+    (report,) = _reports(_northwind(feed_urls), {"northwind": _batch_response(_list_data("a1", "b2", "c3"))})
+
+    assert report.complete is False
+    assert report.urls == {f"https://jobs.gem.com/northwind/{i}" for i in ("a1", "b2", "c3")}
+
+
+def test_board_report_with_errors_beside_data_is_incomplete(feed_urls) -> None:
+    resp = MagicMock(status_code=200, history=[])
+    resp.json.return_value = [{"data": _list_data("a1"), "errors": [{"message": "Partial."}]}]
+
+    (report,) = _reports(_northwind(feed_urls), {"northwind": resp})
+
+    assert report.complete is False
+    assert report.urls == {"https://jobs.gem.com/northwind/a1"}
+
+
+def test_board_report_with_a_posting_without_address_is_incomplete(feed_urls) -> None:
+    (report,) = _reports(_northwind(feed_urls), {"northwind": _batch_response(_list_data("a1", ""))})
+
+    assert report.complete is False
+    assert report.urls == {"https://jobs.gem.com/northwind/a1"}
+
+
+@pytest.mark.parametrize("bad", ["  ", True, 7, {"id": "a"}, ["a"]], ids=("blank", "bool", "int", "dict", "list"))
+def test_a_posting_with_an_unusable_id_makes_the_report_incomplete_and_no_row(feed_urls, bad: object) -> None:
+    adapter = _northwind(feed_urls)
+    with (
+        patch(
+            "findajob.fetchers.adapters.gem.requests.post",
+            side_effect=_fake_post({"northwind": _batch_response(_list_data("a1", bad))}),
+        ),
+        patch("findajob.fetchers.adapters.gem.time.sleep"),
+    ):
+        rows = adapter.fetch([])
+
+    (report,) = adapter.board_reports
+    assert report.complete is False
+    assert report.urls == {"https://jobs.gem.com/northwind/a1"}
+    assert [row["url"] for row in rows] == ["https://jobs.gem.com/northwind/a1"]
+
+
+def test_board_report_of_an_empty_board_is_incomplete(feed_urls) -> None:
+    (report,) = _reports(_northwind(feed_urls), {"northwind": _batch_response(_list_data())})
+
+    assert report.complete is False
+    assert report.urls == frozenset()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _batch_response({"oatsExternalJobPostings": {"jobPostings": []}, "jobBoardExternal": None}),
+        _error_response(),
+        MagicMock(status_code=404),
+        MagicMock(status_code=500),
+        MagicMock(status_code=200, json=MagicMock(side_effect=ValueError("bad json"))),
+    ],
+    ids=["missing-board", "errors-without-data", "404", "500", "bad-json"],
+)
+def test_no_board_report_when_the_list_call_fails(feed_urls, answer) -> None:
+    assert _reports(_northwind(feed_urls), {"northwind": answer}) == []
+
+
+def test_no_board_report_on_timeout(feed_urls) -> None:
+    import requests as req
+
+    adapter = _northwind(feed_urls)
+    with patch("findajob.fetchers.adapters.gem.requests.post", side_effect=req.Timeout("slow")):
+        adapter.fetch([])
+
+    assert adapter.board_reports == []
+
+
+def test_one_failed_board_does_not_affect_the_next(feed_urls) -> None:
+    adapter = GemAdapter(
+        feed_urls_path=feed_urls(["https://jobs.gem.com/contoso", "https://jobs.gem.com/northwind"]),
+    )
+
+    reports = _reports(
+        adapter,
+        {"contoso": MagicMock(status_code=500), "northwind": _batch_response(_list_data("a1"))},
+    )
+
+    assert [(r.board, r.complete) for r in reports] == [("gem_graphql/northwind", True)]
+
+
+def test_second_fetch_starts_with_no_board_reports(feed_urls) -> None:
+    adapter = _northwind(feed_urls)
+    _reports(adapter, {"northwind": _batch_response(_list_data("a1"))})
+
+    assert _reports(adapter, {"northwind": MagicMock(status_code=500)}) == []
+
+
+def test_a_redirected_list_call_is_incomplete(feed_urls) -> None:
+    answer = _batch_response(_list_data("a1"))
+    answer.history = [MagicMock(status_code=307)]
+
+    (report,) = _reports(_northwind(feed_urls), {"northwind": answer})
+
+    assert report.complete is False
+    assert report.urls == {"https://jobs.gem.com/northwind/a1"}
+
+
+def test_a_list_with_one_address_twice_is_incomplete(feed_urls) -> None:
+    (report,) = _reports(_northwind(feed_urls), {"northwind": _batch_response(_list_data("a1", "a1"))})
+
+    assert report.complete is False

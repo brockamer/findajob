@@ -8,9 +8,12 @@ Gem GraphQL #249) implement the same contract.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal, Protocol, runtime_checkable
+
+from findajob.urlcheck import is_http_url
 
 LiveTestBucket = Literal[
     "success",  # all queries returned 200 + ≥1 row
@@ -75,3 +78,36 @@ class JobSourceAdapter(Protocol):
     def is_configured(self) -> bool: ...
     def fetch(self, queries: list[str]) -> list[dict]: ...
     def live_test(self, queries: list[str]) -> LiveTestResult: ...
+
+
+@dataclass(frozen=True)
+class BoardReport:
+    """What one company board listed in one ``fetch()`` (#1485). A board that failed makes none."""
+
+    board: str  # "<source_label>/<slug>"
+    urls: frozenset[str]  # every posting address received, before any cap, filter or detail call
+    complete: bool  # only a complete list can show that a posting is gone
+
+
+@runtime_checkable
+class BoardReporter(Protocol):
+    """An adapter that also says what each company board listed.
+
+    Separate from :class:`JobSourceAdapter`: a query-search source has no board list.
+    ``board_reports`` holds the reports of the latest ``fetch()``.
+    """
+
+    board_reports: list[BoardReport]
+
+
+def was_redirected(response: object) -> bool:
+    """True unless the answer shows that it came without a redirect."""
+    history = getattr(response, "history", None)
+    return not (isinstance(history, list) and not history)
+
+
+def build_board_report(board: str, urls: Sequence[object], *, whole: bool = True) -> BoardReport:
+    """``urls`` holds one entry per posting received, blank or None when it had no address."""
+    usable = [u for u in urls if isinstance(u, str) and is_http_url(u)]
+    distinct = frozenset(usable)
+    return BoardReport(board, distinct, whole and bool(distinct) and len(distinct) == len(urls))

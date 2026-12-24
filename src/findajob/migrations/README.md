@@ -16,6 +16,13 @@ Before #1176, three files were edited to widen a CHECK list and start-up hooks t
 rebuilt live tables from the edited text with regular expressions. Those hooks are gone.
 Their edit history is in the header of each edited file.
 
+## Numbers
+
+Two files must never share a number, and a number must never be skipped. The runner applies
+only versions above the stored one, so a second file with the same number, or a lower number
+added later, silently never runs on some databases. The branch that merges second renumbers
+its file. `tests/test_migrations_append_only.py` fails on a duplicate or a gap.
+
 ## Changing a CHECK, a column type or a column order
 
 SQLite cannot alter these in place. Write one new file that rebuilds the table in
