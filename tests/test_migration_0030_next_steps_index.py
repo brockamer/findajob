@@ -20,7 +20,7 @@ import pytest
 
 from findajob.db.migrate import apply_pending
 from findajob.triage import null_score_retry
-from findajob.web import all_jobs, company_history, new_matches
+from findajob.web import all_jobs, company_history, new_matches, next_steps
 from tests.fixtures._historical_schema_shapes import _apply_files_through
 
 INDEX = "idx_jobs_next_steps"
@@ -114,6 +114,17 @@ def test_the_three_next_steps_reads_use_the_index(conn: sqlite3.Connection) -> N
 
     queue = _jobs_plan(conn, lambda: new_matches.load_queue(conn, frozenset()))
     assert any(f"INDEX {INDEX} (stage=? AND relevance_score>?)" in line for line in queue), queue
+
+
+@pytest.mark.parametrize("kept", [frozenset(), frozenset({"fp-7"})], ids=["no kept briefing", "one kept briefing"])
+def test_the_ready_read_does_not_scan_every_job(conn: sqlite3.Connection, kept: frozenset[str]) -> None:
+    apply_pending(conn)
+    _seed(conn)
+    conn.execute("UPDATE jobs SET stage = 'briefing_ready' WHERE id = 'j8'")
+    ready: list[next_steps.ReadySteps] = []
+    plan = _jobs_plan(conn, lambda: ready.append(next_steps.ready_steps(conn, kept)))
+    assert plan and all(line.startswith("SEARCH jobs") for line in plan), plan
+    assert len(ready[0].research_done) == 1 + len(kept)
 
 
 def test_the_null_score_retry_still_takes_the_oldest_rows_first(

@@ -127,9 +127,12 @@ def _new(kept: frozenset[str]) -> Where:
 
 
 def _ready(kept: frozenset[str]) -> Where:
+    sql = "jobs.stage IN ('briefing_ready','materials_drafted')"
+    if not kept:
+        # An OR branch that can never match still makes SQLite scan every job (#1593).
+        return _with_dupe_rule(sql)
     is_kept, kept_params = _in_kept(kept, negate=False)
-    sql = f"jobs.stage IN ('briefing_ready','materials_drafted') OR (jobs.stage = 'scored' AND {is_kept})"
-    return _with_dupe_rule(sql, kept_params)
+    return _with_dupe_rule(f"{sql} OR (jobs.stage = 'scored' AND {is_kept})", kept_params)
 
 
 def _check(kept: frozenset[str]) -> Where:
