@@ -96,6 +96,8 @@ PLAIN_FORM_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/jobs/view-prefs"),
         # All jobs bulk bar (#1463): a plain <form method="post">
         ("POST", "/jobs/bulk"),
+        # All jobs "Start the waiting job" (#1523): a plain <form method="post">
+        ("POST", "/jobs/start-waiting"),
         # job page (#1401): <form method="post"> (undo-applied is HTMX and carries the gate)
         ("POST", "/jobs/{fingerprint}/research"),
         ("POST", "/jobs/{fingerprint}/later"),

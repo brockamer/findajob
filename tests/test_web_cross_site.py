@@ -335,9 +335,10 @@ def test_the_job_page_has_exactly_the_expected_unsafe_routes(tmp_path: Path, mon
     assert {p.rsplit("/", 1)[1] for _, p in EXPECTED_JOB_ROUTES if p not in _NOT_STAGE_ACTIONS} == set(JOB_ROUTE_STAGES)
 
 
-def test_the_job_list_has_exactly_two_unsafe_routes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The All jobs list writes the row choices of a chip (#1403) and applies one action to many jobs
-    (#1463). Any other unsafe route under ``/jobs/`` that is not a job action is new and needs this
+def test_the_job_list_has_exactly_three_unsafe_routes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The All jobs list writes the row choices of a chip (#1403), applies one action to many jobs
+    (#1463) and starts the jobs held in the prep queue (#1523). Any other
+    unsafe route under ``/jobs/`` that is not a job action is new and needs this
     test, the guard inventory and a cross-site test."""
     from fastapi.routing import APIRoute
 
@@ -352,7 +353,7 @@ def test_the_job_list_has_exactly_two_unsafe_routes(tmp_path: Path, monkeypatch:
         and not route.path.startswith("/jobs/{fingerprint}/")
         for method in route.methods & _UNSAFE
     }
-    assert found == {("POST", "/jobs/view-prefs"), ("POST", "/jobs/bulk")}
+    assert found == {("POST", "/jobs/view-prefs"), ("POST", "/jobs/bulk"), ("POST", "/jobs/start-waiting")}
 
 
 def _seed_for_route(base: Path, route: str) -> None:
@@ -587,6 +588,46 @@ def test_the_archive_sweep_posts_reject_cross_site(path: str, tmp_path: Path, mo
     assert "cross-site" in resp.text.lower()
     assert "location" not in resp.headers
     assert snapshot() == before
+
+
+def test_the_start_waiting_post_rejects_cross_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cross-site, no held row is released. The same post from the page does release it."""
+    import sqlite3
+
+    from findajob.llm import free_mode
+    from tests.job_page_seed import make_base, seed_job
+
+    base = make_base(tmp_path, monkeypatch)
+    monkeypatch.setattr(free_mode, "credit_used_up", lambda kinds: False)
+    job_id = seed_job(base, fingerprint="one", stage="scored", company="Lakeside Supply")
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, 'research', 'budget')", (job_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    def snapshot() -> list[list[tuple[object, ...]]]:
+        conn = sqlite3.connect(base / "pipeline.db")
+        try:
+            return [
+                conn.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()  # noqa: S608
+                for table in ("jobs", "audit_log", "prep_queue")
+            ]
+        finally:
+            conn.close()
+
+    before = snapshot()
+    client = TestClient(_job_app(base), follow_redirects=False)
+    resp = client.post("/jobs/start-waiting", headers={"Origin": EVIL, "Sec-Fetch-Site": "cross-site"})
+    assert resp.status_code == 403
+    assert "cross-site" in resp.text.lower()
+    assert "location" not in resp.headers
+    assert snapshot() == before
+
+    resp = client.post("/jobs/start-waiting", headers={"Origin": "http://testserver"})
+    assert resp.status_code == 303
+    assert snapshot()[2] != before[2]
 
 
 def test_the_bulk_post_rejects_cross_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

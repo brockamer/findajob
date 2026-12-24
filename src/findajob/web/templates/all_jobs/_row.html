@@ -3,20 +3,23 @@
   so its page links back here, #1461), archived_view (the Archived chip: each row gets Bring back, #1465) and
   bring_back_label and bulk_actions (the actions the view offers; with any, the row
   gets a tick box tied to the page's bulk form, #1463). The full row is title and company, the status, the
-  story and the chosen extras; the compact row is one line.
+  story and the chosen extras; the compact row is one line. A job waiting in the prep queue (#1523) also says
+  where it stands and has a button that takes it out; a compact row shows that line in place of the age.
 #}
 {% from "ui/_components.html" import pill, match_mark, button, lowered_tag %}
-<li class="jrow{% if compact %} compact{% endif %}">
+<li class="jrow{% if compact %} compact{% endif %}{% if r.queue_line %} jqueued{% endif %}">
   {% if bulk_actions %}<input class="jtick" type="checkbox" name="fp" value="{{ r.fp }}" form="bulk-form" aria-labelledby="bulk-select-word jt-{{ r.fp }}">{% endif %}
   <div class="jmain"><a class="jtitle"{% if bulk_actions %} id="jt-{{ r.fp }}"{% endif %} href="{{ r.href }}{{ origin_query | default("") }}">{{ r.title }}</a>{% if r.company %} <span class="jsep" aria-hidden="true">·</span> <span class="jco">{{ r.company }}</span>{% endif %}</div>
   <div class="jstatus">
     {% if not compact and r.score_for_mark is not none %}{{ match_mark(r.score_for_mark) }}{% if r.lowered %}{{ lowered_tag() }}{% endif %}{% endif %}
     {% if r.pill %}{{ pill(r.pill, r.tone) }}{% endif %}
-    {% if compact and r.ago %}<span class="jago muted small">{{ r.ago }}</span>{% endif %}
+    {% if compact and r.queue_line %}<span class="jago muted small">{{ r.queue_line }}</span>{% elif compact and r.ago %}<span class="jago muted small">{{ r.ago }}</span>{% endif %}
+    {% if r.take_out %}{{ button(r.take_out, "ghost", form=r.href ~ "leave-queue" ~ (origin_query | default("")), size="sm") }}{% endif %}
     {% if archived_view %}{{ button(bring_back_label, "ghost", form=r.href ~ "unarchive" ~ (origin_query | default("")), size="sm") }}{% endif %}
   </div>
   {% if not compact %}
   <p class="story">{{ r.story }}</p>
+  {% if r.queue_line %}<p class="story">{{ r.queue_line }}</p>{% endif %}
   {% if r.extras %}
   <p class="extras">{% for e in r.extras %}{{ pill(e) }} {% endfor %}</p>
   {% endif %}

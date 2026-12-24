@@ -266,3 +266,21 @@ def test_an_archived_job_is_in_neither_decide_group(base: Path) -> None:
     assert new_matches.counts(items) == (1, 2, 2)
     assert not {"arch_s8", "arch_check"} & (dash | review)
     assert new_matches.NOT_ARCHIVED_SQL == "jobs.archived_at IS NULL"
+
+
+def test_a_queued_job_is_in_neither_decide_group(base: Path) -> None:
+    """#1523: a job that waits to be prepped leaves the deck, in line or held."""
+    scored = seed_job(base, fingerprint="q_scored", company="Queue Co 1", title="Planner 1", relevance_score=9)
+    review = seed_job(base, fingerprint="q_review", company="Queue Co 2", title="Planner 2", stage="manual_review")
+    held = seed_job(base, fingerprint="q_held", company="Queue Co 3", title="Planner 3", relevance_score=8)
+    seed_job(base, fingerprint="free", company="Queue Co 4", title="Planner 4", relevance_score=8)
+    conn = _conn(base)
+    try:
+        conn.executemany(
+            "INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, 'research', ?)",
+            [(scored, None), (review, None), (held, "budget")],
+        )
+        conn.commit()
+        assert [i.fingerprint for i in new_matches.load_queue(conn)] == ["free"]
+    finally:
+        conn.close()

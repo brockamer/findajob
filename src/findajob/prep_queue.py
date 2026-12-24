@@ -45,6 +45,15 @@ def in_line_sql(job_ref: str) -> str:
     return f"EXISTS (SELECT 1 FROM prep_queue WHERE job_id = {job_ref} AND hold_reason IS NULL)"
 
 
+def order_sql(job_ref: str) -> str:
+    """ORDER BY terms for queue order: jobs with no row first, then in line, then held, each by row id.
+
+    Follow them with the order for the jobs with no row. ``job_ref`` as for :func:`queued_sql`.
+    """
+    row = f"FROM prep_queue WHERE job_id = {job_ref}"
+    return f"COALESCE((SELECT 1 + (hold_reason IS NOT NULL) {row}), 0), (SELECT id {row})"
+
+
 def add(db: sqlite3.Connection, job_id: str, action: str, stage: str) -> bool:
     """Put a job at the back of the line and commit. ``True`` when a row was added.
 

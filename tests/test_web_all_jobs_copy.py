@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import config_loader
+from findajob import actions, config_loader
 from findajob.web import all_jobs, job_story
 from tests.job_page_seed import add_stage, client_for, make_base, make_folder, seed_job
 from tests.plain_copy import assert_plain, visible_text
@@ -147,6 +147,7 @@ def scratch(_scratch_base: Path) -> Path:
     try:
         conn.execute("DELETE FROM audit_log")
         conn.execute("DELETE FROM jobs")
+        conn.execute("DELETE FROM prep_queue")
         conn.commit()
     finally:
         conn.close()
@@ -1142,3 +1143,36 @@ def test_all_jobs_row_tags_a_lowered_job_only(tmp_path: Path, monkeypatch: pytes
     assert html.count(tag) == 1
     row = re.search(r'<li class="jrow.*?Dock Supervisor.*?</li>', html, flags=re.S)
     assert row and tag in row[0]
+
+
+# ── jobs that wait to be prepped (#1523) ────────────────────────────────────────
+
+
+@pytest.mark.parametrize("compact", ["", "&rows=compact"], ids=["full", "compact"])
+def test_waiting_rows_and_their_lines_are_plain_copy(
+    scratch: Path, scratch_client: TestClient, monkeypatch: pytest.MonkeyPatch, compact: str
+) -> None:
+    """Budget words only: the approved credit words name OpenRouter, which this check refuses."""
+    monkeypatch.setattr(actions, "waiting_block", lambda db: None)
+    conn = sqlite3.connect(scratch / "pipeline.db")
+    try:
+        for fp, hold in (("first", None), ("second", None), ("money", "budget")):
+            job_id = seed_job(scratch, fingerprint=fp, company=f"{fp} Co", title=f"{fp} role")
+            conn.execute(
+                "INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, 'research', ?)", (job_id, hold)
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+    text = _check_copy(_get(scratch_client, f"/jobs/?view=researching{compact}"), "researching")
+
+    for words in (
+        "Starts next.",
+        "Starts after 1 other.",
+        "Waiting because your monthly budget ran out.",
+        "There is budget again. 1 job is waiting for you to start it.",
+        "Start the waiting job",
+        "Take out of the queue",
+    ):
+        assert words in text, words
