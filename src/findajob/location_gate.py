@@ -250,6 +250,9 @@ _WORK_MODE_RE = re.compile(
     r"|in|the|from|only|based|within|national|nationwide)\b",
     re.IGNORECASE,
 )
+# What separates two places a posting offers: "Vancouver, Canada / Seattle". A country with "and" in its
+# name is split too; its second half is then a place the gate does not know, so the posting passes.
+_ALTERNATIVE_RE = re.compile(r"\s+(?:or|and)\s+|[;/|·•\n&+]", re.IGNORECASE)
 _WORLD_WORD_RE = re.compile(r"\b(?:anywhere|worldwide|global)\b", re.IGNORECASE)
 
 
@@ -437,6 +440,23 @@ def load_targets(path: Path | None = None, *, switch: str | None = None) -> Loca
     return targets
 
 
+def _names_an_unknown_place(location: str) -> bool:
+    """True when one of the places a posting offers is none the gate knows, such as a city alone.
+
+    That is an alternative with no known place ("Seattle" in "Vancouver, Canada / Seattle"), or a name after
+    a complete "city, country" ("London, United Kingdom, Seattle").
+    """
+    for alternative in _ALTERNATIVE_RE.split(location or ""):
+        known = [
+            _classify(seg, posting=True, codes_are_states=True) is not None
+            for seg in _segments(alternative)
+            if _squash(_WORLD_WORD_RE.sub(" ", _WORK_MODE_RE.sub(" ", seg.text)))
+        ]
+        if known and (True not in known or (not known[0] and not known[-1])):
+            return True
+    return False
+
+
 def location_mismatch(location: str, targets: LocationTargets) -> str | None:
     """Return the place that puts the posting outside the targets, or None to pass."""
     us_target = _US in targets.countries
@@ -464,6 +484,8 @@ def location_mismatch(location: str, targets: LocationTargets) -> str | None:
         return None
     if not states and not countries and not targets.countries <= {_US}:
         return None
+    if targets.assumed and _names_an_unknown_place(location):
+        return None  # The user listed no places, so only a posting clearly in another country is rejected.
 
     def _inside(p: _Place) -> bool:
         return bool(

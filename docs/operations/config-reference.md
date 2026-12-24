@@ -219,7 +219,8 @@ passes to the scorer. Because of this:
 
 **With no places listed** (no file, an empty one, or only comments) the gate uses the
 United States, the same default as the searches (#1475). The list itself stays empty, so
-the scorer prompt names no target location. The gate stays off then when the search
+the scorer prompt names no target location. A posting that also names a place the gate does
+not know, such as `Vancouver, Canada / Seattle`, passes to the scorer. The gate stays off then when the search
 country is not surely `us`: `search.country` in
 [`search_settings.yaml`](#configsearch_settingsyaml) names another country or is not a
 country code, the file cannot be read, or it names no country and has a key findajob does

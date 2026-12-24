@@ -49,6 +49,7 @@ _DEFAULT_EMPLOYMENT_TYPES: tuple[str, ...] = ("fulltime",)
 
 _TOP_KEYS: frozenset[str] = frozenset({"search", "duplicate_matching", "extra_staffing_firms"})
 _SEARCH_KEYS: frozenset[str] = frozenset({"country", "experience_levels", "employment_types"})
+_DUPLICATE_KEYS: frozenset[str] = frozenset({"extra_abbreviations", "extra_country_level_places"})
 
 _COUNTRY_RE = re.compile(r"^[a-z]{2}$")
 _WORD_RE = re.compile(r"^[A-Za-z]+$")
@@ -77,6 +78,7 @@ class SearchSettings:
 
 
 DEFAULT = SearchSettings()
+_UNREADABLE = replace(DEFAULT, country_known=False)
 
 _lock = threading.Lock()
 _cached: SearchSettings | None = None
@@ -187,13 +189,17 @@ def _parse(data: dict[object, object], version: tuple[int, int]) -> SearchSettin
         else:
             _skipped(version, "search.country", "not a two-letter country code")
             country_known = False
-    elif not isinstance(data.get("search") or {}, dict) or set(data) - _TOP_KEYS or set(search) - _SEARCH_KEYS:
+    elif data.get("search") is not None and not isinstance(data["search"], dict):
+        country_known = False
+    elif set(data) - _TOP_KEYS or set(search) - _SEARCH_KEYS:
         country_known = False
     levels = _words(search, "experience_levels", version, _DEFAULT_EXPERIENCE_LEVELS)
     types = _words(search, "employment_types", version, _DEFAULT_EMPLOYMENT_TYPES)
 
     dup = _section(data, "duplicate_matching", version)
-    _unknown_keys(dup, frozenset({"extra_abbreviations", "extra_country_level_places"}), "duplicate_matching.", version)
+    _unknown_keys(dup, _DUPLICATE_KEYS, "duplicate_matching.", version)
+    if raw_country is None and set(dup) - _DUPLICATE_KEYS:
+        country_known = False
     abbreviations: list[tuple[str, str]] = []
     raw_abbr = dup.get("extra_abbreviations")
     if raw_abbr is not None:
@@ -234,7 +240,7 @@ def _read() -> SearchSettings:
         return DEFAULT
     except OSError as exc:
         _unreadable((0, 0), type(exc).__name__)
-        return replace(DEFAULT, country_known=False)
+        return _UNREADABLE
     version = (st.st_mtime_ns, st.st_size)
     cached = _cached
     if cached is not None and cached.version == version:

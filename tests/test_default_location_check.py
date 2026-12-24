@@ -6,6 +6,7 @@ itself, so it never claims a check that is off.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient
 from findajob import location_gate, scoring, search_settings
 from findajob.fetchers.adapters import _locations
 from findajob.location_gate import load_targets
+from findajob.paths import load_env
 from findajob.scorer_prefilter import passes_after_title, prefilter_score
 from tests.conftest import init_test_db
 from tests.plain_copy import assert_plain, visible_text
@@ -93,6 +95,52 @@ def test_a_job_in_another_country_is_judged_for_free(base: Path, empty: Callable
 def test_us_and_unknown_places_go_on_to_the_model(base: Path, empty: Callable[[Path], None], location: str) -> None:
     empty(base)
     assert prefilter_score("Product Manager", "Acme", True, location=location) == (None, None)
+
+
+MIXED = [
+    "San Francisco or London, United Kingdom",
+    "Vancouver, Canada / Seattle",
+    "NYC / Toronto, Canada",
+    "Seattle and Berlin, Germany",
+    "Seattle & Berlin, Germany",
+    "Berlin, Germany; Seattle",
+    "Berlin, Germany | Seattle",
+    "Berlin, Germany\nSeattle",
+    "London, United Kingdom + 2 more",
+    "London, United Kingdom, Seattle",
+    "New York or London, UK",
+    "Austin, TX; London, UK",
+]
+
+
+@pytest.mark.parametrize("location", MIXED)
+def test_a_job_that_may_also_be_in_the_us_goes_on_to_the_model(base: Path, location: str) -> None:
+    assert prefilter_score("Product Manager", "Acme", True, location=location) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "Remote / Canada",
+        "Hybrid - Berlin, Germany",
+        "On-site or Remote, Germany",
+        "Berlin, Germany; Paris, France",
+        "Germany, Berlin",
+        "India - Bangalore",
+        "Toronto, Ontario, Canada",
+        "London, England, United Kingdom (Hybrid)",
+        "Seoul, South Korea",
+    ],
+)
+def test_a_job_only_in_other_countries_does_not(base: Path, location: str) -> None:
+    result, _ = prefilter_score("Product Manager", "Acme", True, location=location)
+    assert result is not None and result["scored_by"] == "prefilter_location"
+
+
+def test_listed_places_judge_a_mixed_posting_as_before(base: Path) -> None:
+    (base / "config" / "target_locations.txt").write_text("United States\n")
+    result, _ = prefilter_score("Product Manager", "Acme", True, location="Vancouver, Canada / Seattle")
+    assert result is not None and result["scored_by"] == "prefilter_location"
 
 
 @pytest.mark.parametrize("off", OFF.values(), ids=OFF)
@@ -249,6 +297,27 @@ def test_the_page_claims_no_check_that_is_off(client: TestClient, base: Path, of
 
 def test_the_page_follows_the_switch_of_its_own_process(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FINDAJOB_LOCATION_GATE", "off")
+    assert NOT_RUNNING in _page(client)
+
+
+@pytest.mark.parametrize(
+    ("process", "file", "expected"),
+    [("off", "on", RUNS), ("off", "", RUNS), ("on", "off", NOT_RUNNING), ("off", None, NOT_RUNNING)],
+)
+def test_the_settings_file_wins_over_the_process_as_in_a_search(
+    client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch, process: str, file: str | None, expected: str
+) -> None:
+    monkeypatch.setenv("FINDAJOB_LOCATION_GATE", process)
+    env = base / "data" / ".env"
+    env.write_text("NTFY_TOPIC=\n" if file is None else f"FINDAJOB_LOCATION_GATE={file}\n")
+    assert expected in _page(client)
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    load_env(str(env))  # what a search does first
+    assert (load_targets() is not None) is (expected == RUNS)
+
+
+def test_a_settings_file_that_cannot_be_read_claims_nothing(client: TestClient, base: Path) -> None:
+    (base / "data" / ".env").write_bytes(b"FINDAJOB_LOCATION_GATE=\xff\n")
     assert NOT_RUNNING in _page(client)
 
 

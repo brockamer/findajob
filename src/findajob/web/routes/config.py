@@ -49,13 +49,15 @@ def _places_note(relpath: str, base_root: Path) -> str | None:
     try:
         if location_gate.target_lines(path):
             return ""
-        try:
-            switch = parse_env_file(base_root / "data" / ".env").get(location_gate.SWITCH)
-        except FileNotFoundError:
-            switch = None
-        targets = location_gate.load_targets(path, switch=switch)
     except (OSError, UnicodeDecodeError):
         return ""  # the page shows its own error for a file it cannot read
+    try:
+        switch = parse_env_file(base_root / "data" / ".env").get(location_gate.SWITCH)
+    except FileNotFoundError:
+        switch = None
+    except (OSError, UnicodeDecodeError):
+        return NO_PLACES  # nobody can tell whether the check is off
+    targets = location_gate.load_targets(path, switch=switch)
     return NO_PLACES_US if targets is not None and targets.assumed else NO_PLACES
 
 
