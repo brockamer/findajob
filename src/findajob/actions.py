@@ -42,7 +42,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from findajob import search_pause
+from findajob import prep_queue, search_pause
 from findajob.audit import log_event, write_audit
 from findajob.background_tasks import (
     TASK_ID_ENV_VAR,
@@ -1809,6 +1809,7 @@ def claim_prep_slot(
     audit_old_value: str,
     exclude: bool = False,
     changed_by: str | None = None,
+    queue_id: int | None = None,
 ) -> str:
     """Atomically claim a job for prep by flipping its stage to prep_in_progress.
 
@@ -1844,6 +1845,14 @@ def claim_prep_slot(
     ``UPDATE`` until both land, then re-evaluates to 0 rows. Callers must therefore
     NOT write their own stage audit row — doing so would double it.
 
+    **The queue (#1523).** ``queue_id`` is the ``prep_queue`` row a queued start claims from;
+    a direct click passes none. With one, the same ``UPDATE`` also requires that row to still
+    be this job's and in line, so a row that was taken out, held or replaced claims nothing;
+    and the cap counts jobs at ``prep_in_progress`` *or* with a running prep task, because
+    Redo and "Bring back and research" go on writing drafts after the stage moves on. Every
+    won claim, direct or queued, deletes the job's row in the claim's transaction, so one row
+    launches at most once even without the ``prep_queue_leave`` trigger.
+
     Returns one of:
       ``"claimed"``       — this caller won; stage is now ``prep_in_progress`` and
                             its audit row is written.
@@ -1860,22 +1869,33 @@ def claim_prep_slot(
     op = "NOT IN" if exclude else "IN"
     placeholders = ",".join("?" * len(from_stages))
     now = datetime.now(UTC).isoformat()
+    busy_sql = "SELECT COUNT(*) FROM jobs WHERE stage='prep_in_progress'"
+    row_sql = ""
+    row_params: tuple[int, ...] = ()
+    if queue_id is not None:
+        busy_sql = (
+            f"SELECT COUNT(*) FROM jobs AS busy WHERE busy.stage='prep_in_progress' OR {running_prep_sql('busy.id')}"
+        )
+        row_sql = " AND EXISTS (SELECT 1 FROM prep_queue WHERE id = ? AND job_id = jobs.id AND hold_reason IS NULL)"
+        row_params = (queue_id,)
     cur = db.execute(
         f"UPDATE jobs SET stage='prep_in_progress', stage_updated=?, updated_at=? "
         f"WHERE id=? AND stage {op} ({placeholders}) AND stage=? "
         f"AND NOT {running_prep_sql('jobs.id')} "
-        f"AND (SELECT COUNT(*) FROM jobs WHERE stage='prep_in_progress') < ?",
-        (now, now, job_id, *from_stages, audit_old_value, MAX_CONCURRENT_PREPS),
+        f"AND ({busy_sql}) < ?" + row_sql,
+        (now, now, job_id, *from_stages, audit_old_value, MAX_CONCURRENT_PREPS, *row_params),
     )
     if cur.rowcount == 1:
-        # Fold the audit row into the claim's transaction (one commit) — see #958.
+        # Fold the audit row and the queue row into the claim's transaction (one commit) — see #958.
         write_audit(db, job_id, "stage", audit_old_value, "prep_in_progress", changed_by=changed_by, commit=False)
+        # Not left to the trigger: a rebuild of ``jobs`` drops it, and a row that outlived its run would start again.
+        db.execute("DELETE FROM prep_queue WHERE job_id = ?", (job_id,))
         db.commit()
         return "claimed"
     db.commit()  # release the (no-op) transaction before disambiguating
     if db.execute(f"SELECT {running_prep_sql('?')}", (job_id,)).fetchone()[0]:
         return "prep_running"
-    if _prep_in_flight(db) >= MAX_CONCURRENT_PREPS:
+    if db.execute(busy_sql).fetchone()[0] >= MAX_CONCURRENT_PREPS:
         return "queue_full"
     return "invalid_stage"
 
@@ -2102,7 +2122,9 @@ def _undo_prep_claim(db: sqlite3.Connection, job: sqlite3.Row, restore_stage: st
     log_event("prep_claim_undone", job_id=job["id"], stage=restore_stage, reason="sent_materials_kept")
 
 
-def _execute_regenerate(db: sqlite3.Connection, job: sqlite3.Row, *, source_event: str) -> str:
+def _execute_regenerate(
+    db: sqlite3.Connection, job: sqlite3.Row, *, source_event: str, queue_id: int | None = None
+) -> str:
     """Claim a job for regeneration, then (on success) delete the old prep folder
     and launch a fresh prep run.
 
@@ -2129,6 +2151,7 @@ def _execute_regenerate(db: sqlite3.Connection, job: sqlite3.Row, *, source_even
         from_stages=("prep_in_progress", *APPLIED_ONWARD_STAGES),
         exclude=True,
         audit_old_value=job["stage"],
+        queue_id=queue_id,
     )
     if claim != "claimed":
         return claim
@@ -2237,6 +2260,7 @@ class ActionResult:
         "undo_expired",
         "bad_target",
         "sent_kept",
+        "redo_no_posting",
         "busy",
         "posting_exists",
         "posting_too_short",
@@ -2326,7 +2350,7 @@ WITHDRAW_FROM: tuple[str, ...] = ("applied", "response_received", "interview", "
 
 
 def request_prep(
-    db: sqlite3.Connection, fingerprint: str, *, source_event: str = "web_prep_dispatched"
+    db: sqlite3.Connection, fingerprint: str, *, source_event: str = "web_prep_dispatched", queue_id: int | None = None
 ) -> ActionResult:
     """Research a job: launch Phase A (the briefing). Board ``/prep``, job page "Research it".
 
@@ -2337,6 +2361,8 @@ def request_prep(
     ``stage='briefing_ready'``) -> spend ceiling -> free mode (``prep``) -> the atomic
     claim (``prep_running``, ``queue_full``, ``lost_race``, or ``wrong_stage`` when a
     concurrent apply won) -> flag, log, launch ``--phase=a``.
+
+    ``queue_id`` claims from that ``prep_queue`` row (:func:`claim_prep_slot`).
     """
     job = db.execute("SELECT id, title, company, url, stage FROM jobs WHERE fingerprint=?", (fingerprint,)).fetchone()
     if job is None:
@@ -2366,6 +2392,7 @@ def request_prep(
             job["id"],
             from_stages=PREP_FROM,
             audit_old_value=job["stage"],
+            queue_id=queue_id,
         ),
         db,
         job["id"],
@@ -2390,6 +2417,7 @@ def request_continue_prep(
     resurface_kept_briefing: bool = False,
     refusals_first: bool = False,
     source_event: str = "web_continue_prep_dispatched",
+    queue_id: int | None = None,
 ) -> ActionResult:
     """Write the application: launch Phase B from ``briefing_ready`` (#691).
 
@@ -2410,6 +2438,10 @@ def request_continue_prep(
     With ``refusals_first=True`` (the board's order) the refusals come first:
     spend ceiling -> free mode -> unknown fingerprint -> already -> prep running ->
     stage -> claim.
+
+    ``queue_id`` claims from that ``prep_queue`` row (:func:`claim_prep_slot`). It never
+    resurfaces a briefing: a job is queued after its resurface, and the stage write here
+    would take a row out of the queue without starting it.
     """
     if refusals_first:
         refused = _spend_refusal(db) or _free_refusal("prep_phase_b")
@@ -2432,7 +2464,7 @@ def request_continue_prep(
             return refused
 
     stage = job["stage"]
-    if resurface_kept_briefing and stage == "scored" and resurface_briefing(db, job["id"]):
+    if resurface_kept_briefing and queue_id is None and stage == "scored" and resurface_briefing(db, job["id"]):
         stage = "briefing_ready"
     if stage != "briefing_ready":
         return ActionResult("wrong_stage", stage=stage)
@@ -2442,7 +2474,8 @@ def request_continue_prep(
         if refused is not None:
             return refused
 
-    missed = _claim_outcome(claim_prep_slot(db, job["id"], from_stages=("briefing_ready",), audit_old_value=stage))
+    claim = claim_prep_slot(db, job["id"], from_stages=("briefing_ready",), audit_old_value=stage, queue_id=queue_id)
+    missed = _claim_outcome(claim)
     if missed is not None:
         return missed
 
@@ -2457,6 +2490,7 @@ def request_regenerate(
     *,
     refusals_first: bool = False,
     source_event: str = "web_regen_dispatched",
+    queue_id: int | None = None,
 ) -> ActionResult:
     """Redo the drafts: delete the prep folder and run prep from scratch.
 
@@ -2476,6 +2510,10 @@ def request_regenerate(
 
     With ``refusals_first=True`` (the board's order): spend ceiling -> free mode ->
     unknown fingerprint -> already -> prep running -> applied onward -> sent snapshots -> execute.
+
+    ``queue_id`` claims from that ``prep_queue`` row (:func:`claim_prep_slot`). Such a start
+    also refuses, after the sent snapshots, a real job with no usable posting
+    (``redo_no_posting``): Redo deletes the drafts first and the run could not replace them.
     """
     if refusals_first:
         refused = _spend_refusal(db) or _free_refusal("prep")
@@ -2483,7 +2521,8 @@ def request_regenerate(
             return refused
 
     job = db.execute(
-        "SELECT id, title, company, url, stage, prep_folder_path FROM jobs WHERE fingerprint=?", (fingerprint,)
+        "SELECT id, title, company, url, stage, prep_folder_path, raw_jd_text, synthetic FROM jobs WHERE fingerprint=?",
+        (fingerprint,),
     ).fetchone()
     if job is None:
         return ActionResult("not_found")
@@ -2502,20 +2541,27 @@ def request_regenerate(
     # and its undo) and keep the folder of drafts it sent. Snapshots mean "applied, not undone".
     if _folder_holds_applied_snapshot(resolve_prep_folder(job["prep_folder_path"], os.path.join(BASE, "companies"))):
         return ActionResult("sent_kept")
+    if queue_id is not None and not job["synthetic"] and posting_missing(job["raw_jd_text"]):
+        return ActionResult("redo_no_posting")
 
     if not refusals_first:
         refused = _spend_refusal(db) or _free_refusal("prep")
         if refused is not None:
             return refused
 
-    missed = _claim_outcome(_execute_regenerate(db, job, source_event=source_event), db, job["id"])
+    claim = _execute_regenerate(db, job, source_event=source_event, queue_id=queue_id)
+    missed = _claim_outcome(claim, db, job["id"])
     if missed is not None:
         return missed
     return ActionResult("done", stage="prep_in_progress")
 
 
 def request_reactivate_and_prep(
-    db: sqlite3.Connection, fingerprint: str, *, source_event: str = "web_reactivate_and_prep_dispatched"
+    db: sqlite3.Connection,
+    fingerprint: str,
+    *,
+    source_event: str = "web_reactivate_and_prep_dispatched",
+    queue_id: int | None = None,
 ) -> ActionResult:
     """Bring a waitlisted job back and research it in one step (#702 G9).
 
@@ -2525,6 +2571,8 @@ def request_reactivate_and_prep(
     straight from ``waitlisted`` (``prep_running``, ``queue_full`` or ``lost_race``) -> the folder
     moves back out of ``companies/_waitlisted/``, flag, log, launch. A tripped
     gate leaves the row at ``waitlisted``.
+
+    ``queue_id`` claims from that ``prep_queue`` row (:func:`claim_prep_slot`).
     """
     job = db.execute(
         "SELECT id, fingerprint, title, company, url, stage FROM jobs WHERE fingerprint=?", (fingerprint,)
@@ -2542,7 +2590,8 @@ def request_reactivate_and_prep(
 
     # Claiming straight from waitlisted (#957) collapses the audit trail to one
     # waitlisted -> prep_in_progress row, written by the claim (#958).
-    missed = _claim_outcome(claim_prep_slot(db, job["id"], from_stages=("waitlisted",), audit_old_value="waitlisted"))
+    claim = claim_prep_slot(db, job["id"], from_stages=("waitlisted",), audit_old_value="waitlisted", queue_id=queue_id)
+    missed = _claim_outcome(claim)
     if missed is not None:
         return missed
 
@@ -2565,6 +2614,25 @@ def request_reactivate_and_prep(
     full_job = db.execute("SELECT id, title, company, url, stage FROM jobs WHERE id=?", (job["id"],)).fetchone()
     _launch_prep_subprocess(db, full_job)
     return ActionResult("done", stage="prep_in_progress")
+
+
+def request_leave_prep_queue(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Take a job out of the prep queue, in line or held (#1523). No stage, folder or audit write.
+
+    Unknown fingerprint is ``not_found``. The delete comes first, so it and a start cannot
+    both win: a deleted row claims nothing (``done``). With no row to delete, a job a prep
+    run owns is ``wrong_stage`` and any other is ``already``. ``stage`` is the current stage.
+    """
+    job = db.execute("SELECT id FROM jobs WHERE fingerprint=?", (fingerprint,)).fetchone()
+    if job is None:
+        return ActionResult("not_found")
+    removed = prep_queue.remove(db, job["id"])
+    stage = db.execute("SELECT stage FROM jobs WHERE id=?", (job["id"],)).fetchone()["stage"]
+    if removed:
+        return ActionResult("done", stage=stage)
+    if prep_is_running(db, job["id"], stage):
+        return ActionResult("wrong_stage", stage=stage)
+    return ActionResult("already", stage=stage)
 
 
 _INTERVIEW_NO_NOTES = (
