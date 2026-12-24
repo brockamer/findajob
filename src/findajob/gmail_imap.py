@@ -527,9 +527,9 @@ def fetch_new_messages_for_rejection_scan(
     Pass ``since_days`` for a scan of the last N days; logs ``rejection_scan_since_override``.
     ``first_scan`` marks the one that sets the position: it is then the end the mailbox had
     before the first search, whatever matched, so the next run neither searches the whole
-    mailbox nor skips an email that arrived meanwhile (#1444). When the server refused a
-    search, ``finished`` is False and there is no new position. One email the server does not
-    give is logged and skipped.
+    mailbox nor skips an email that arrived meanwhile (#1444). It is 0, "not set yet", when
+    the server gave no mailbox end. When the server refused a search, ``finished`` is False
+    and there is no new position. An email the server does not give is logged and left out.
     """
     client: imaplib.IMAP4_SSL | None = None
     try:
@@ -577,7 +577,7 @@ def fetch_new_messages_for_rejection_scan(
                 seen_uids.add(uid)
                 fetch_typ, fetch_resp = client.uid("FETCH", str(uid), "(BODY.PEEK[])")
                 if fetch_typ != "OK":
-                    # Skipped, not retried: an email Gmail always refuses would repeat a first scan forever.
+                    # Does not count as unfinished: an email Gmail always refuses would repeat a first scan forever.
                     log_event("rejection_email_unreadable", uid=uid)
                     continue
                 for entry in fetch_resp:
@@ -608,7 +608,7 @@ def fetch_new_messages_for_rejection_scan(
                 seen_uids.add(uid)
                 fetch_typ, fetch_resp = client.uid("FETCH", str(uid), "(BODY.PEEK[])")
                 if fetch_typ != "OK":
-                    # Skipped, not retried: an email Gmail always refuses would repeat a first scan forever.
+                    # Does not count as unfinished: an email Gmail always refuses would repeat a first scan forever.
                     log_event("rejection_email_unreadable", uid=uid)
                     continue
                 for entry in fetch_resp:
@@ -624,8 +624,8 @@ def fetch_new_messages_for_rejection_scan(
             # highest match: a 0 (nothing matched) would make the next run search
             # the mailbox's whole history with UID 1:*.
             max_uid = max(max_uid, mailbox_end_uid)
-        if first_scan and mailbox_end_uid is not None:
-            max_uid = mailbox_end_uid
+        if first_scan:
+            max_uid = mailbox_end_uid or 0
 
         log_event("rejection_scan_completed", count=len(all_messages), max_uid=max_uid)
         return FetchOutcome(

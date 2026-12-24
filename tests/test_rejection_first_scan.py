@@ -127,8 +127,9 @@ def test_a_position_still_at_zero_gets_the_bounded_scan(run) -> None:
     assert state.rejection_last_uid == 500
 
 
-def test_without_a_mailbox_end_the_next_scan_stays_bounded(run) -> None:
-    box = Mailbox(uidnext=None)
+@pytest.mark.parametrize("found", [(), (120,)])
+def test_without_a_mailbox_end_the_next_scan_stays_bounded(run, found: tuple[int, ...]) -> None:
+    box = Mailbox(found=found, uidnext=None)
     for _ in range(2):
         searches, state = run(box)
         assert _bounded(searches)

@@ -755,8 +755,7 @@ def test_since_days_capped_at_max_backlog_window(harness):
 def test_since_days_does_not_advance_uid_checkpoint_backward(harness):
     """One-shot rescan with historical UIDs must not roll the checkpoint backward.
 
-    The existing ``new_uid > current`` guard handles this — covered here
-    explicitly so a future refactor that drops the guard fails loudly.
+    A rescan saves no state at all (#1444).
     """
     _write_config(harness)
     _make_db(harness)

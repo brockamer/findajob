@@ -5,8 +5,9 @@ Runs every 30 min via supercronic. Per-stack stagger via
 
 Flow:
     1. ``load_config()`` — early exit if Gmail unconfigured (no-op).
-    2. First-run backlog sweep when ``state.rejection_backlog_scan_complete``
-       is False; otherwise incremental UID-checkpointed scan.
+    2. First-run backlog sweep while ``state.rejection_backlog_scan_complete``
+       is False or no position is saved (0); otherwise incremental
+       UID-checkpointed scan.
     3. ``classify_email()`` per message; ``match_job()`` against
        ``applied/interview/offer`` rows.
     4. Spec §4.8 corroborated path: when classifier flags a confident
@@ -15,8 +16,9 @@ Flow:
        ``rejection_email_corroborated`` and skip the review queue.
     5. Persist new suggestions to ``rejection_suggestions``; one ntfy
        per cycle (§4.6 throttle).
-    6. Advance ``state.rejection_last_uid`` on every successful run so
-       steady-state cycles are incremental.
+    6. Advance ``state.rejection_last_uid`` so steady-state cycles are
+       incremental. A first scan with a refused search and a manual
+       ``--since-days`` rescan leave the state as it was.
 
 Spec: the #362 design notes (maintainer-private) §4.1, §4.6, §4.7, §4.8.
 """
