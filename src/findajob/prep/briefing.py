@@ -18,10 +18,13 @@ Resolution order:
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
+import stat
 import time
 from pathlib import Path
+from typing import Literal
 
 from findajob.paths import resolve_prep_folder
 
@@ -117,6 +120,82 @@ def find_briefing(prep_folder: str | os.PathLike[str]) -> Path | None:
     if bare.is_file():
         return bare
     return None
+
+
+ResearchState = Literal["ready", "missing", "unknown"]
+
+# Where a job's folder is put away, below ``companies/``.
+_HOLDING_FOLDERS = ("_applied", "_rejected", "_waitlisted", ".stale")
+
+
+def research_state(stored: str | None, companies_root: str | os.PathLike[str]) -> ResearchState:
+    """Whether a job's research is there, is not there, or cannot be told (#1585).
+
+    ``stored`` is ``jobs.prep_folder_path``. ``"missing"`` lets the user pay for the research, so
+    it is the answer only when everything that had to be read was read. The folder is listed here
+    and not through :func:`find_briefing`, because ``is_dir`` and ``glob`` make a folder that
+    cannot be read look empty or absent. Never raises.
+    """
+    if not stored:
+        return "missing"
+    try:
+        folder = resolve_prep_folder(stored, companies_root) or stored
+        try:
+            with os.scandir(folder) as listing:
+                entries = list(listing)
+        except FileNotFoundError:
+            return _state_of_a_gone_folder(folder, os.fspath(companies_root))
+        return _state_of_a_listing(entries)
+    except (OSError, ValueError):  # ValueError: not UTF-8 text, or a NUL byte in the path
+        return "unknown"
+
+
+def _state_of_a_listing(entries: list[os.DirEntry[str]]) -> ResearchState:
+    """:func:`research_state` for a folder that could be listed. The pick is :func:`find_briefing`'s."""
+    title_cased: list[tuple[os.stat_result, str]] = []
+    bare: list[tuple[os.stat_result, str]] = []
+    for entry in entries:
+        if fnmatch.fnmatchcase(entry.name, "*Briefing*.md"):
+            found = title_cased
+        elif entry.name == "briefing.md":
+            found = bare
+        else:
+            continue
+        try:
+            info = entry.stat()
+        except FileNotFoundError:  # a link to nothing
+            continue
+        if stat.S_ISREG(info.st_mode):
+            found.append((info, entry.path))
+    title_cased.sort(key=lambda candidate: candidate[0].st_mtime, reverse=True)
+    candidates = title_cased + bare
+    if not candidates:
+        return "missing"
+    with open(candidates[0][1], encoding="utf-8") as f:
+        if f.read().strip():
+            return "ready"
+    # The readers would get the empty one, but research that another file holds is not bought again.
+    return "unknown" if any(info.st_size for info, _ in candidates[1:]) else "missing"
+
+
+def _state_of_a_gone_folder(folder: str, companies_root: str) -> ResearchState:
+    """:func:`research_state` for a folder that is not where the job says.
+
+    ``"missing"`` only when ``companies/`` can be listed and nothing in it or in a holding folder
+    has the folder's name. A move that stopped half-way leaves it under one of them.
+    """
+    name = os.path.basename(folder.rstrip("/"))
+    if name in ("", ".", "..") or name in os.listdir(companies_root):
+        return "unknown"
+    for holding in _HOLDING_FOLDERS:
+        try:
+            names = os.listdir(os.path.join(companies_root, holding))
+        except FileNotFoundError:
+            continue
+        if name in names:
+            return "unknown"
+    # Once more: a move back to the top level can pass between the listings above.
+    return "unknown" if name in os.listdir(companies_root) else "missing"
 
 
 def has_kept_briefing(prep_folder_path: str | None) -> bool:
