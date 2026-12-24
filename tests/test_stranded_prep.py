@@ -635,6 +635,18 @@ def test_a_failed_reactivate_and_prep_launch_keeps_the_briefing_it_moved_back(db
     assert _stage_audit(db, job_id)[-1] == ("prep_in_progress", "briefing_ready")
 
 
+def test_a_failed_reactivate_and_prep_launch_does_not_take_an_empty_briefing_for_research(db, tmp_path, monkeypatch):
+    folder = _empty_briefing(tmp_path / "companies" / "_waitlisted" / "Acme_1")
+    job_id = _job(db, "waitlisted", folder=folder)
+    _popen_raises(monkeypatch)
+
+    with pytest.raises(OSError, match="exec format error"):
+        actions.request_reactivate_and_prep(db, "fp")
+
+    assert _row(db, job_id) == ("scored", None)
+    assert (tmp_path / "companies" / "Acme_1" / BRIEFING_NAME).is_file()
+
+
 def test_a_failed_launch_never_overwrites_a_newer_claim(db, monkeypatch):
     """The reset keeps the "no newer prep run" half of the run token."""
     job_id = _job(db, "scored")
