@@ -618,6 +618,21 @@ def test_an_ended_interview_run_is_failed_and_moves_no_job(world, stage, recorde
     assert [e["to_stage"] for e in world.events("watchdog_ended_prep")] == [None]
 
 
+@pytest.mark.parametrize(("minutes", "stopped"), [(90, False), (130, True)])
+def test_a_slow_interview_run_is_stopped_before_its_task_is_failed(world, minutes, stopped):
+    """A task failed while its run goes on would let a second click pay for the same research (#1585)."""
+    job_id, task_id = world.seed(stage="interview", kind="interview_prep", minutes_ago=minutes)
+    proc = world.start_interview(job_id, task_id)
+    world.db.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
+    world.db.commit()
+
+    assert watchdog.reap_interview_prep(world.db) == int(stopped)
+
+    assert world.group_alive(proc.pid) is not stopped
+    assert world.task(task_id)["status"] == ("failed" if stopped else "running")
+    assert world.stage(job_id) == "interview"
+
+
 def test_a_live_interview_run_is_left_alone(world, monkeypatch):
     job_id, task_id = world.seed(stage="interview", kind="interview_prep", minutes_ago=600)
     world.start_interview(job_id, task_id)

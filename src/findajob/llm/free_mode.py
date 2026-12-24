@@ -299,9 +299,9 @@ def message_for(
 
 # The roles each kind of launch calls, read off the real call sites. Phase A of
 # prep is ``research_company`` in ``prep/orchestrator.py`` (the company researcher,
-# the briefing writer, the fit analyst); Phase B is lines 812-916 (tailor, change
-# reviewer, cover letter, critic) plus ``outreach_drafter``, which the
-# orchestrator's ``find_contacts`` subprocess calls at the tail (line 932).
+# the briefing writer, the fit analyst); Phase B is ``_run_prep_phase_b`` (tailor,
+# change reviewer, cover letter, critic) plus ``outreach_drafter``, which its
+# ``find_contacts`` subprocess calls at the end.
 _PREP_PHASE_A = frozenset({"company_researcher", "briefing_writer", "fit_analyst"})
 _PREP_PHASE_B = frozenset(
     {"resume_tailor", "resume_change_reviewer", "cover_letter_writer", "recruiter_critic", "outreach_drafter"}

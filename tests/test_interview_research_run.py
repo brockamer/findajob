@@ -388,7 +388,7 @@ def test_a_missing_posting_stops_a_real_job_only(world: World) -> None:
         {"company_researcher": RuntimeError("boom")},
         {"briefing_writer": ""},
         {"briefing_writer": "Too short.", "fit_analyst": FIT + "Long enough on its own. " * 40},
-        {"fit_analyst": sqlite3.OperationalError("no such table")},
+        {"company_researcher": sqlite3.OperationalError("no such table")},
     ],
     ids=["no_sources", "error", "no_briefing", "short_briefing", "database_error"],
 )
@@ -497,19 +497,40 @@ def test_a_folder_that_moves_while_the_notes_are_written_is_told(world: World) -
 
 @pytest.mark.parametrize("role", [*RESEARCH_ROLES, "interview_prep"])
 def test_budget_stop_in_each_half(world: World, role: str) -> None:
+    """A used-up budget stops every later call too. A briefing that is paid for is kept."""
     world.seed(world.folder(SENT))
-    world.answers[role] = _budget()
+    order = [*RESEARCH_ROLES, *NOTES_ROLES]
+    for later in order[order.index(role) :]:
+        world.answers[later] = _budget()
     before = _tree(world.root)
 
     assert world.run() == "failed"
 
-    in_notes = role == "interview_prep"
+    in_notes = role in ("fit_analyst", "interview_prep")
     assert world.sent == [(FAILED_TITLE, N4 if in_notes else N2, "interview_prep_failed")]
     assert world.new_kinds(before) == (RESEARCH_FILES if in_notes else [])
-    assert world.calls[-1] == role
+    assert world.calls[-1] == ("interview_prep" if in_notes else role)
 
 
-@pytest.mark.parametrize("role", [*RESEARCH_ROLES, *NOTES_ROLES])
+@pytest.mark.parametrize("notes_paused", [True, False])
+def test_a_pause_after_the_briefing_keeps_it(world: World, notes_paused: bool) -> None:
+    """The notes meet the pause themselves when they need a free model, and are written when they do not."""
+    world.seed(world.folder(SENT))
+    before = _tree(world.root)
+    world.answers["fit_analyst"] = FreeModelsPaused(reason="daily_cap", role="fit_analyst")
+    if notes_paused:
+        world.answers["interview_prep"] = FreeModelsPaused(reason="daily_cap", role="interview_prep")
+        with pytest.raises(FreeModelsPaused):
+            world.run()
+        assert world.status() == "paused"
+        assert world.new_kinds(before) == RESEARCH_FILES
+    else:
+        assert world.run() == "succeeded"
+        assert world.new_kinds(before) == ALL_FILES
+    assert world.state() == ("ready", "")
+
+
+@pytest.mark.parametrize("role", [*RESEARCH_ROLES[:2], *NOTES_ROLES])
 def test_a_pause_in_each_half(world: World, role: str) -> None:
     world.seed(world.folder(SENT))
     pause = FreeModelsPaused(reason="busy", role=role)

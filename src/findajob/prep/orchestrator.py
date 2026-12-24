@@ -360,6 +360,13 @@ class CompanyResearch:
     probability_score: float | None
 
 
+MIN_RESEARCH_CHARS = 500
+"""A briefing shorter than this is a failed answer to a caller of :func:`research_company` that keeps partial ones."""
+
+_CALL_STOPS = (FreeModelsPaused, LLMSpendCeilingExceeded, sqlite3.OperationalError)
+"""What a model call raises instead of giving an empty answer."""
+
+
 def research_company(
     conn: sqlite3.Connection,
     job_id: str,
@@ -380,16 +387,26 @@ def research_company(
 
     An incomplete result is returned, not refused: the caller decides what it accepts. Phase A
     refuses a missing recommendation or fit analysis. ``keep_partial`` is for a caller that keeps
-    such a briefing. An empty second answer of the writer then does not replace a first one that
-    lacked only its recommendation, and the run stops with ``text`` and ``briefing`` both ``""``
-    when there is nothing to work from: before the writer when the first answer is empty, and
-    before the fit analyst when the writer gave nothing twice.
+    such a briefing. A second answer of the writer then replaces a first one that lacked only its
+    recommendation when it has one or is at least as long, and the run stops with ``text`` and
+    ``briefing`` both ``""`` when there is nothing to work from: before the writer when the first
+    answer is empty, and before the fit analyst when the briefing is under :data:`MIN_RESEARCH_CHARS`.
 
     ``FreeModelsPaused``, ``LLMSpendCeilingExceeded`` and ``sqlite3.OperationalError`` from a
-    call pass through. Any other failed call gives an empty answer, as :func:`run_role` does.
+    call pass through. With ``keep_partial`` they do not once there is a briefing of that length:
+    it is paid for, so it is returned without the rest, and the caller's own next call meets the
+    same stop. Any other failed call gives an empty answer, as :func:`run_role` does.
     """
     rec_re = RECOMMENDATION_HEADING_RE
     nothing = CompanyResearch(text="", briefing="", fit_score=None, probability_score=None)
+
+    def keep_after(exc: Exception, text: str, role: str) -> bool:
+        """Whether ``text``, already paid for, is kept although ``exc`` stopped a later call."""
+        if not keep_partial or len(text) < MIN_RESEARCH_CHARS:
+            return False
+        log_event("company_research_cut_short", job_id=job_id, company=company, role=role, reason=type(exc).__name__)
+        return True
+
     briefing = approved_briefing
 
     if not briefing:
@@ -434,18 +451,29 @@ def research_company(
         if not briefing or not rec_re.search(briefing):
             log_event("briefing_missing_recommendation", job_id=job_id, company=company, retry=1)
             first_briefing = briefing
-            briefing = run_role(
-                "briefing_writer",
-                briefing_tail,
-                cached_prefix=shared_candidate_jd,
-                pin_provider="anthropic",
-                conn=conn,
-                job_id=job_id,
-            )
-            if keep_partial and not briefing:
+            try:
+                briefing = run_role(
+                    "briefing_writer",
+                    briefing_tail,
+                    cached_prefix=shared_candidate_jd,
+                    pin_provider="anthropic",
+                    conn=conn,
+                    job_id=job_id,
+                )
+            except _CALL_STOPS as exc:
+                if not keep_after(exc, first_briefing, "briefing_writer"):
+                    raise
                 briefing = first_briefing
-        if keep_partial and not briefing:
-            log_event("company_research_empty", job_id=job_id, company=company, role="briefing_writer")
+            if keep_partial and not rec_re.search(briefing) and len(briefing) < len(first_briefing):
+                briefing = first_briefing
+        if keep_partial and len(briefing) < MIN_RESEARCH_CHARS:
+            log_event(
+                "company_research_empty",
+                job_id=job_id,
+                company=company,
+                role="briefing_writer",
+                chars=len(briefing),
+            )
             return nothing
 
     # Fit analysis: multi-dimensional assessment appended to briefing
@@ -458,12 +486,17 @@ def research_company(
         f"JD:\n{jd_text}\n\n"
         f"COMPANY BRIEFING:\n{briefing}"
     )
-    fit_analysis = run_role("fit_analyst", fit_prompt, conn=conn, job_id=job_id)
-
-    # Retry once when fit_analysis is empty or structurally incomplete.
-    if not _fit_analysis_is_complete(fit_analysis):
-        log_event("fit_analyst_retry", job_id=job_id, company=company, title=title, retry=1)
+    fit_analysis = ""
+    try:
         fit_analysis = run_role("fit_analyst", fit_prompt, conn=conn, job_id=job_id)
+
+        # Retry once when fit_analysis is empty or structurally incomplete.
+        if not _fit_analysis_is_complete(fit_analysis):
+            log_event("fit_analyst_retry", job_id=job_id, company=company, title=title, retry=1)
+            fit_analysis = run_role("fit_analyst", fit_prompt, conn=conn, job_id=job_id)
+    except _CALL_STOPS as exc:
+        if not keep_after(exc, briefing, "fit_analyst"):
+            raise
 
     # Combine briefing and fit analysis into one document.
     # The briefing ends with an Overall Recommendation verdict; fit analysis

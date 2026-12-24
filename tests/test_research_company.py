@@ -34,7 +34,9 @@ from tests.test_prep_phase_split import (  # noqa: F401
 
 SPEC = "Acme_SPECULATIVE_2026-12-01_093000"
 APPROVED = "# Approved\n\nHiring signals.\n\n## Overall Recommendation: Pursue"
-NO_HEADING = "# Briefing\n\nBody without a verdict.\n"
+NO_HEADING = "# Briefing\n\n" + "Body without a verdict. " * 30 + "\n"
+WHOLE = NO_HEADING + "\n## Overall Recommendation: Pursue\n"
+"""Long enough to keep. ``FAKE_BRIEFING`` is not."""
 SOURCES = "Raw research text."
 
 CANDIDATE_AND_JD = (
@@ -224,7 +226,7 @@ def test_it_touches_no_file_and_no_job(
     outreach,
 ) -> None:
     _seed(isolated_base, outreach=outreach)
-    _record(monkeypatch)
+    _record(monkeypatch, {"briefing_writer": [WHOLE]})
 
     def tree() -> dict[str, tuple[int, bytes | None]]:
         return {
@@ -240,7 +242,7 @@ def test_it_touches_no_file_and_no_job(
 
     assert tree() == before
     assert (result.fit_score, result.probability_score) == (75.0, 60.0)
-    assert result.briefing == (APPROVED if outreach else FAKE_BRIEFING)
+    assert result.briefing == (APPROVED if outreach else WHOLE)
     assert "# Fit Analysis" in result.text
 
 
@@ -249,10 +251,11 @@ def test_it_touches_no_file_and_no_job(
     [
         ({"company_researcher": [""]}, ["company_researcher"]),
         ({"briefing_writer": ["", ""]}, ["company_researcher", "briefing_writer", "briefing_writer"]),
+        ({"briefing_writer": [FAKE_BRIEFING]}, ["company_researcher", "briefing_writer"]),
     ],
-    ids=["no_sources", "no_briefing"],
+    ids=["no_sources", "no_briefing", "short_briefing"],
 )
-def test_empty_sources_stop_before_the_writer(
+def test_nothing_to_work_from_stops_before_the_next_paid_call(
     isolated_base,  # noqa: F811
     mocked_orchestrator,  # noqa: F811
     isolate_event_log,  # noqa: F811
@@ -276,16 +279,16 @@ def test_a_missing_fit_analysis_keeps_the_briefing(
     isolate_event_log,  # noqa: F811
     monkeypatch,
 ) -> None:
-    calls = _record(monkeypatch, {"fit_analyst": ["", ""]})
+    calls = _record(monkeypatch, {"briefing_writer": [WHOLE], "fit_analyst": ["", ""]})
 
     result = _research(isolated_base, keep_partial=True)
 
     assert _roles(calls) == ["company_researcher", "briefing_writer", "fit_analyst", "fit_analyst"]
-    assert result.text == result.briefing == FAKE_BRIEFING
+    assert result.text == result.briefing == WHOLE
     assert (result.fit_score, result.probability_score) == (None, None)
 
 
-@pytest.mark.parametrize("second", [NO_HEADING, ""], ids=["again_without", "empty"])
+@pytest.mark.parametrize("second", [NO_HEADING, "", "I cannot help."], ids=["again_without", "empty", "shorter"])
 def test_a_missing_recommendation_keeps_the_briefing(
     isolated_base,  # noqa: F811
     mocked_orchestrator,  # noqa: F811
@@ -303,7 +306,7 @@ def test_a_missing_recommendation_keeps_the_briefing(
     assert (result.fit_score, result.probability_score) == (75.0, 60.0)
 
 
-@pytest.mark.parametrize("role", ["company_researcher", "briefing_writer", "fit_analyst"])
+@pytest.mark.parametrize("role", ["company_researcher", "briefing_writer"])
 @pytest.mark.parametrize(
     "stop",
     [
@@ -312,7 +315,7 @@ def test_a_missing_recommendation_keeps_the_briefing(
     ],
     ids=["pause", "budget"],
 )
-def test_a_pause_or_a_used_up_budget_passes_through(
+def test_a_stop_before_there_is_a_briefing_passes_through(
     isolated_base,  # noqa: F811
     mocked_orchestrator,  # noqa: F811
     isolate_event_log,  # noqa: F811
@@ -333,3 +336,50 @@ def test_a_pause_or_a_used_up_budget_passes_through(
         _research(isolated_base, keep_partial=True)
 
     assert raised.value is stop
+
+
+@pytest.mark.parametrize("keep", [True, False], ids=["interview", "prep"])
+@pytest.mark.parametrize("stopped", ["second_writer", "fit_analyst", "second_fit_analyst"])
+@pytest.mark.parametrize(
+    "stop",
+    [
+        FreeModelsPaused(reason="daily_cap", role="fit_analyst"),
+        LLMSpendCeilingExceeded(ceiling_usd=1.0, current_sum_usd=1.5),
+        sqlite3.OperationalError("database is locked"),
+    ],
+    ids=["pause", "budget", "database"],
+)
+def test_a_stop_after_the_briefing_keeps_it_for_an_interview_only(
+    isolated_base,  # noqa: F811
+    mocked_orchestrator,  # noqa: F811
+    isolate_event_log,  # noqa: F811
+    monkeypatch,
+    keep,
+    stopped,
+    stop,
+) -> None:
+    """The briefing is paid for. A prep still stops, as it always did."""
+    import findajob.prep.orchestrator as orch
+
+    first = NO_HEADING if stopped == "second_writer" else WHOLE
+    answers = {"company_researcher": [SOURCES], "briefing_writer": [first], "fit_analyst": []}
+    if stopped == "second_fit_analyst":
+        answers["fit_analyst"] = [""]
+
+    def run_role(role: str, _prompt: str, **_kwargs) -> str:
+        if not answers[role]:
+            raise stop
+        return answers[role].pop(0)
+
+    monkeypatch.setattr(orch, "run_role", run_role)
+    if not keep:
+        with pytest.raises(type(stop)) as raised:
+            _research(isolated_base)
+        assert raised.value is stop
+        return
+
+    result = _research(isolated_base, keep_partial=True)
+
+    assert result.text == result.briefing == first
+    assert (result.fit_score, result.probability_score) == (None, None)
+    assert "company_research_cut_short" in _events(isolate_event_log)

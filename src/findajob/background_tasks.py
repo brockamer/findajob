@@ -43,9 +43,11 @@ from datetime import UTC, datetime, timedelta
 #   half of the split orchestrator (#691); reset target is briefing_ready
 #   (NOT scored) so the operator can retry without losing the briefing.
 # - interview_prep: 60min. A run may research the company first (#1585): up to
-#   five research calls of up to 5 minutes each, then the notes, study guide,
+#   five calls, each normally under 5 minutes, then the notes, study guide,
 #   flashcards and podcast. Reasoned from the call time limits, not measured.
-#   A run a restart killed does not wait for this (``LOCKED_TASK_KINDS``).
+#   Calls that time out are retried, so a slow run can take longer: a live one is
+#   left running until ``INTERVIEW_PREP_HARD_CAP_MINUTES``. A run a restart
+#   killed waits for neither (``LOCKED_TASK_KINDS``).
 # - speculative_research: 10min, matched by ``fail_stuck_speculative``
 # These are upper bounds — typical runtime is well below.
 KIND_TIMEOUT_MINUTES: dict[str, int] = {
@@ -62,6 +64,11 @@ KIND_TIMEOUT_MINUTES: dict[str, int] = {
 # ``briefing_ready``) may run past ``KIND_TIMEOUT_MINUTES["prep"]``: the watchdog
 # leaves it running until it is this old, then stops it like any other stuck run.
 PREP_PHASE_ALL_HARD_CAP_MINUTES: int = 120
+
+# A live interview-prep run past ``KIND_TIMEOUT_MINUTES["interview_prep"]`` is left running until it
+# is this old, then stopped before its task is failed. A task failed while its run went on would let
+# a second click pay for the same research (#1585).
+INTERVIEW_PREP_HARD_CAP_MINUTES: int = 120
 
 # Task kinds that represent one prep run of a job. A run's own task id is its
 # run token (#1319): a newer task of these kinds for the same job means a newer

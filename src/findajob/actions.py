@@ -2187,8 +2187,8 @@ def _launch_interview_prep_subprocess(
     launched — a re-click or double click is a no-op. The gate keys on the
     ``running`` row, not the process: a run whose process died keeps blocking
     until the watchdog, which runs every 10 minutes, finds its run lock free and
-    fails the row (#1586), and a run still alive past the 60-minute ceiling no
-    longer blocks. The row also provides the operator-visible status surface
+    fails the row (#1586). A run still alive past the 60-minute ceiling keeps
+    blocking until the watchdog stops it at 120 minutes. The row also provides the operator-visible status surface
     that the prior sentinel-file approach lacked.
 
     ``research`` passes ``--research``, the only thing that lets the run pay for

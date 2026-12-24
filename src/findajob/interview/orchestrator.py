@@ -48,7 +48,7 @@ from findajob.notifications.ntfy import send as ntfy_send
 from findajob.paths import BASE, load_env, resolve_prep_folder
 from findajob.prep.briefing import read_briefing
 from findajob.prep.docx_render import markdown_to_docx
-from findajob.prep.orchestrator import research_company
+from findajob.prep.orchestrator import MIN_RESEARCH_CHARS, research_company
 from findajob.prep_naming import safe_filename_part
 from findajob.profile import read_file_prefix
 
@@ -58,7 +58,7 @@ MASTER_RESUME_PATH = f"{BASE}/candidate_context/master_resume.md"
 
 RESEARCH_FLAG = "--research"
 MIN_CHARS = 500
-"""Research or notes shorter than this are a failed answer."""
+"""Notes shorter than this are a failed answer."""
 
 # What the user is told when a run stops. The wording was agreed before it was built (#1585).
 RESEARCH_FAILED = (
@@ -285,7 +285,7 @@ def _get_research(conn: sqlite3.Connection, row: sqlite3.Row, company: str, titl
             _failed(company, title, job_id, "research_failed", _with_cost(RESEARCH_FAILED), error=error)
         # The company part alone: ``text`` can hold a fit analysis and nothing else.
         chars = len(research.briefing)
-        if chars < MIN_CHARS:
+        if chars < MIN_RESEARCH_CHARS:
             _failed(company, title, job_id, "empty_or_short_research", _with_cost(RESEARCH_FAILED), chars=chars)
         text, fit_score, probability_score = research.text, research.fit_score, research.probability_score
 
@@ -307,6 +307,9 @@ def _get_research(conn: sqlite3.Connection, row: sqlite3.Row, company: str, titl
         # The user started a prep for the job, which writes its own research. Nothing to tell them.
         log_event("interview_research_discarded", job_id=job_id, company=company, title=title, reason="new_prep")
         raise SystemExit(1)
+    if saved.outcome == "already" and not approved:
+        # Somebody put a briefing there meanwhile. The notes use that one.
+        log_event("interview_research_discarded", job_id=job_id, company=company, title=title, reason="already")
     if saved.briefing_name and saved.docx_name:
         log_event(
             "interview_research_saved",
