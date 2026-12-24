@@ -450,7 +450,8 @@ def test_the_queue_sentence_is_true_for_each_kind_of_redo(
 ) -> None:
     monkeypatch.setattr(actions, "waiting_block", lambda _db: None)
     _job(base, stage, files, synthetic=synthetic)
-    agreed = "research" if sentence == UNTIL_READY else "all"
+    # As a click stores it: research only for a real job without drafts. That alone must not show the sentence.
+    agreed = "research" if not synthetic and files is not DRAFTS else "all"
     insert = "INSERT INTO prep_queue (job_id, action, agreed, hold_reason) VALUES ('id-fp', 'redo', ?, ?)"
     _sql(base, insert, agreed, hold)
     text = visible_text(_block(_page(client)))
