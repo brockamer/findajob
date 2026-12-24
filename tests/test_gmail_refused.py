@@ -232,7 +232,7 @@ def test_144_held_runs_download_each_email_once_then_the_position_moves_on(
 ) -> None:
     """Every 30 minutes for 3 days, one search refused every time, across two limits."""
     reader.start_at(500)
-    box = Mailbox()
+    box = Mailbox(end=510)
     box.mail = {501: reader.a, 502: reader.b, 503: reader.b}
     box.refused_searches = {reader.a}
     for _ in range(144):
@@ -242,22 +242,22 @@ def test_144_held_runs_download_each_email_once_then_the_position_moves_on(
     assert reader.position() == (500, 7)
     assert _events("gmail_position_moved_on") == []
 
-    reader.run(box)  # 3 days after the first refusal
-    assert reader.position() == (503, 7)
+    reader.run(box)  # 3 days after the first refusal: on to the mailbox end
+    assert reader.position() == (510, 7)
     assert _held(reader) == (None, ())
     [moved] = _events("gmail_position_moved_on")
     assert (moved["reader"], moved["count"]) == (reader.name, 1)
 
-    box.mail.update({504: reader.a, 505: reader.b})
+    box.mail.update({511: reader.a, 512: reader.b})
     for _ in range(144):
         clock[0] += timedelta(minutes=30)
         reader.run(box)
-    assert box.downloaded == [502, 503, 505]
-    assert reader.position() == (503, 7)  # a new hold, counted from its own start
+    assert box.downloaded == [502, 503, 512]
+    assert reader.position() == (510, 7)  # a new hold, counted from its own start
     assert len(_events("gmail_position_moved_on")) == 1
     clock[0] += timedelta(minutes=30)
     reader.run(box)
-    assert reader.position() == (505, 7)
+    assert reader.position() == (512, 7)
     assert len(_events("gmail_position_moved_on")) == 2
 
 

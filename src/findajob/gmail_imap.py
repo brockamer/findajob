@@ -498,9 +498,9 @@ class _Stretch:
 
         ``fresh`` is a first read or one after a renumbering: it ends at the mailbox end. Without
         one the position stays 0, "not set", so the next read is limited to the recent window again.
-        A normal run ends at the highest email it read: Gmail's search can be behind on new mail,
-        and an email it has not shown yet must stay above the position. After a refusal the
-        position is used only once HOLD_DAYS are over, to get past what was refused.
+        A normal run ends at the highest email it read, not at the mailbox end: Gmail's search can
+        be behind, and new mail it has not shown yet would be passed. After a refusal the position
+        is used only once HOLD_DAYS are over, and the end gets the reader past what was refused.
         """
         if fresh:
             return end or 0
