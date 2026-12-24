@@ -707,14 +707,14 @@ def fetch_new_messages_for_rejection_scan(
         # (#1435): start over from the last _COLDSTART_WINDOW_DAYS, as the job-alert
         # reader does. A stored 0 is "not recorded yet", so it is adopted, not a reset.
         uid_reset = state.rejection_last_uidvalidity not in (0, current_uidvalidity)
-        held = None if since_days is not None and not first_scan else _held(state, "rejection", current_uidvalidity)
+        rescan = since_days is not None and not first_scan
+        held = None if rescan else _held(state, "rejection", current_uidvalidity)
         if uid_reset:
             if held is None:  # once, not on every run of a held stretch
                 log_event("rejection_uidvalidity_reset", old=state.rejection_last_uidvalidity, new=current_uidvalidity)
             if override_since_date is None:
                 override_since_date = (datetime.now(UTC) - timedelta(days=_COLDSTART_WINDOW_DAYS)).strftime("%d-%b-%Y")
 
-        rescan = since_days is not None and not first_scan
         fresh = not rescan and (first_scan or uid_reset)
         stretch = _Stretch(
             client,
