@@ -64,8 +64,9 @@ jobs:
           push: false
           load: true
           tags: findajob:ci-smoke
+          # Read only. build-image.yml writes this cache for both platforms; a write
+          # from this amd64-only build would replace it and drop arm64 (#1593).
           cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Smoke — aichat-ng absent (#472)
         run: |

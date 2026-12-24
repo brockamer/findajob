@@ -198,8 +198,15 @@ def test_a_release_build_skips_the_cache_and_other_builds_do_not():
     assert build["with"]["no-cache"] == "${{ startsWith(github.ref, 'refs/tags/v') }}"
 
 
+def test_the_ci_smoke_build_does_not_write_the_shared_cache():
+    """It builds amd64 only and finishes last, so its write would drop the arm64 cache (#1593)."""
+    build = next(s for s in _steps("ci.yml") if s.get("name") == "Build image (no push)")
+    assert build["with"]["cache-from"] == "type=gha"
+    assert "cache-to" not in build["with"]
+
+
 def test_no_build_step_comes_after_the_build_sha():
-    """It differs in every build, so any step after it would never come from the cache (#1593)."""
+    """It differs in every build, so a `RUN` after it would run again each time (#1593)."""
     dockerfile = (Path(__file__).parent.parent / "Dockerfile").read_text()
     assert dockerfile.count("ARG BUILD_SHA") == 1
     after = dockerfile.split("ARG BUILD_SHA", 1)[1]

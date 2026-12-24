@@ -97,9 +97,9 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: ${{ env.IS_FORK_PR != 'true' }}
           tags: ${{ steps.tags.outputs.tags }}
-          # A release build reuses no cached step, so `apt-get` runs again and the
-          # image gets the current Debian packages. Main and pull request builds
-          # use the cache and can carry older ones (#1593).
+          # A release build reuses no cached step, so `apt-get` runs again and
+          # installs the current versions of the packages the Dockerfile adds. Main
+          # and pull request builds use the cache and can carry older ones (#1593).
           no-cache: ${{ startsWith(github.ref, 'refs/tags/v') }}
           cache-from: type=gha
           # A fork's cache write is scoped to its own pull request ref. If GitHub
