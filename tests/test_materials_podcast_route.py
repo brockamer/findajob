@@ -14,6 +14,7 @@ so the ``background_tasks.kind`` CHECK constraint is exercised by the happy path
 
 from __future__ import annotations
 
+import html
 import sqlite3
 from pathlib import Path
 from unittest.mock import patch
@@ -21,8 +22,9 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import audit
+from findajob import audit, prep_queue, prep_queue_worker
 from findajob.onboarding import mark_complete
+from findajob.web import queue_words
 from findajob.web.app import create_app
 from tests.conftest import init_test_db
 from tests.fetch_stand_ins import FETCH_STAND_INS
@@ -413,3 +415,153 @@ def test_podcast_missing_posting_is_named_before_the_spend_ceiling(mock_gen, fol
     assert "podcast_error=posting_missing" in resp.headers["location"]
     assert "spend_ceiling" not in resp.headers["location"]
     mock_gen.assert_not_called()
+
+
+# ── a Redo that waits in the prep queue (#1523) ──────────────────────────
+
+
+def _sql(tmp_path: Path, sql: str) -> list[tuple]:
+    conn = sqlite3.connect(tmp_path / "pipeline.db")
+    try:
+        rows = conn.execute(sql).fetchall()
+        conn.commit()
+        return rows
+    finally:
+        conn.close()
+
+
+def _enqueue(tmp_path: Path, action: str = "redo", hold: str = "NULL") -> None:
+    _sql(tmp_path, f"INSERT INTO prep_queue (job_id, action, hold_reason) VALUES ('jid', '{action}', {hold})")
+
+
+@pytest.fixture()
+def wakes(monkeypatch) -> list[None]:
+    calls: list[None] = []
+    monkeypatch.setattr(prep_queue_worker, "wake", lambda: calls.append(None))
+    return calls
+
+
+@pytest.mark.parametrize("hold", ["NULL", "'budget'"], ids=["in-line", "held"])
+@pytest.mark.parametrize(
+    ("next_name", "where"),
+    [("", "/materials/fp?podcast_note=took_out#podcasts"), ("job", "/jobs/fp/?podcast_note=took_out#listen")],
+)
+def test_making_an_episode_first_takes_a_waiting_redo_out(folder_client, tmp_path, wakes, next_name, where, hold):
+    client = folder_client(stage="materials_drafted")
+    _enqueue(tmp_path, hold=hold)
+    seen: list[tuple] = []
+
+    def _generate(**_kw):
+        seen.append((_sql(tmp_path, "SELECT * FROM prep_queue"), _sql(tmp_path, "SELECT status FROM background_tasks")))
+
+    with patch("findajob.interview.orchestrator.generate_podcast_for_job", side_effect=_generate):
+        resp = client.post("/materials/fp/podcast/brief", data={"next": next_name}, follow_redirects=False)
+
+    assert (resp.status_code, resp.headers["location"]) == (303, where)
+    assert seen == [([], [("running",)])]  # gone before the paid work, which a new Redo click sees running
+    assert len(wakes) == 1
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job", side_effect=RuntimeError("boom"))
+def test_a_failed_episode_still_says_the_job_left_the_queue(_gen, folder_client, tmp_path, wakes):
+    client = folder_client(stage="materials_drafted")
+    _enqueue(tmp_path)
+    resp = client.post("/materials/fp/podcast/brief", data={"next": "job"}, follow_redirects=False)
+    want = "/jobs/fp/?podcast_error=generation_failed&podcast_note=took_out#listen"
+    assert resp.headers["location"] == want
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_a_refused_episode_or_another_queued_action_keeps_the_row(mock_gen, folder_client, tmp_path, wakes):
+    client = folder_client(stage="materials_drafted", with_interview_prep=False)
+    _enqueue(tmp_path)
+    client.post("/materials/fp/podcast/brief", follow_redirects=False)
+    mock_gen.assert_not_called()
+    assert _sql(tmp_path, "SELECT action FROM prep_queue") == [("redo",)]
+
+    _sql(tmp_path, "UPDATE prep_queue SET action='write'")
+    (tmp_path / "companies" / "Acme_Eng_2026-05-20_120000" / "T Interview Prep - Acme.md").write_text("# Notes")
+    resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+    mock_gen.assert_called_once()
+    assert "podcast_note" not in resp.headers["location"]
+    assert _sql(tmp_path, "SELECT action FROM prep_queue") == [("write",)] and wakes == []
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_a_redo_that_claims_first_stops_the_episode_before_any_spend(
+    mock_gen, folder_client, tmp_path, wakes, monkeypatch
+):
+    client = folder_client(stage="materials_drafted")
+    _enqueue(tmp_path)
+    real = prep_queue.remove
+
+    def _claimed_first(db, job_id, **kw):
+        _sql(tmp_path, "UPDATE jobs SET stage='prep_in_progress'")
+        return real(db, job_id, **kw)
+
+    monkeypatch.setattr(prep_queue, "remove", _claimed_first)
+    resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+
+    mock_gen.assert_not_called()
+    assert resp.headers["location"] == "/materials/fp?podcast_error=missing_artifacts"
+    assert _sql(tmp_path, "SELECT kind, status FROM background_tasks") == [("podcast", "failed")]
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_a_locked_queue_makes_no_episode_and_keeps_the_row(mock_gen, folder_client, tmp_path, wakes, monkeypatch):
+    client = folder_client(stage="materials_drafted")
+    _enqueue(tmp_path)
+
+    def _locked(*_a, **_kw):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(prep_queue, "remove", _locked)
+    resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+
+    mock_gen.assert_not_called()
+    assert resp.headers["location"] == "/materials/fp?podcast_error=generation_failed"
+    assert _sql(tmp_path, "SELECT action FROM prep_queue") == [("redo",)]
+    assert _sql(tmp_path, "SELECT kind, status FROM background_tasks") == [("podcast", "failed")]
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_the_episode_is_recorded_before_the_redo_leaves(_gen, folder_client, tmp_path, wakes, monkeypatch):
+    """The other order leaves a moment in which a new Redo could be queued unseen."""
+    client = folder_client(stage="materials_drafted")
+    _enqueue(tmp_path)
+    seen: list[list[tuple]] = []
+    real = prep_queue.remove
+
+    def _remove(db, job_id, **kw):
+        seen.append(_sql(tmp_path, "SELECT kind, status FROM background_tasks"))
+        return real(db, job_id, **kw)
+
+    monkeypatch.setattr(prep_queue, "remove", _remove)
+    client.post("/materials/fp/podcast/brief", follow_redirects=False)
+
+    assert seen == [[("podcast", "running")]]
+
+
+@pytest.mark.classic_pages
+def test_both_pages_say_the_job_left_the_queue_only_while_it_is_out(folder_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    client = folder_client(stage="materials_drafted")
+    pages = (("/materials/fp", queue_words.EPISODE_TOOK_OUT_CLASSIC), ("/jobs/fp/", queue_words.EPISODE_TOOK_OUT))
+
+    def _page(url: str, note: str) -> str:
+        return html.unescape(client.get(f"{url}?podcast_note={note}").text)
+
+    for url, words in pages:
+        assert words in _page(url, "took_out")
+        assert words not in _page(url, "other")
+    _enqueue(tmp_path)
+    for url, words in pages:
+        assert words not in _page(url, "took_out")
+
+
+@pytest.mark.parametrize("path", ["study-guide", "flashcards"])
+def test_the_study_buttons_are_refused_at_every_stage_a_redo_can_wait_at(folder_client, tmp_path, path):
+    client = folder_client(stage="materials_drafted")
+    for stage in ("scored", "briefing_ready", "materials_drafted", "waitlisted", "rejected"):
+        _sql(tmp_path, f"UPDATE jobs SET stage='{stage}'")
+        assert client.post(f"/materials/fp/{path}", follow_redirects=False).status_code == 409

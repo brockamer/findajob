@@ -29,7 +29,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 
-from findajob import actions
+from findajob import actions, prep_queue, prep_queue_worker
 from findajob.classification import posting_missing
 from findajob.llm import free_mode
 from findajob.llm.free_mode import launch_refusal
@@ -41,6 +41,7 @@ from findajob.prep.docx_postprocess import _add_briefing_spacing, _linkify_conta
 from findajob.prep.docx_render import render_md_to_docx
 from findajob.prep.resume_markers import find_marked_text, split_marked_sections
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
+from findajob.web import job_actions, queue_words
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.markdown import drop_repeated_title, render_markdown
@@ -694,6 +695,7 @@ def folder_view(
             "podcasts_can_make": podcasts_can_make,
             "podcast_formats": podcast_formats,
             "podcast_error": _folder_error(request, "podcast_error", free_mode_notice),
+            "podcast_note": podcast_note(request, db, job_id, classic=True),
             "study_materials": study_materials,
             "study_materials_error": _folder_error(request, "study_materials_error", free_mode_notice),
             "learned": learned,
@@ -765,6 +767,7 @@ def _back(
     code: str = "",
     old_anchor: str = "",
     job_anchor: str = "",
+    took_out: bool = False,
 ) -> str:
     """Where a generate route redirects to (#1400).
 
@@ -772,18 +775,36 @@ def _back(
     ``/materials/<fp>?<param>=<code>`` when there is a code, else
     ``/materials/<fp><old_anchor>``. With ``next=job`` it is the job page, with
     the same ``?<param>=<code>`` and ``#<job_anchor>``. ``next_name`` is a name,
-    never a URL; see :mod:`findajob.web.return_to`.
+    never a URL; see :mod:`findajob.web.return_to`. ``took_out`` adds
+    ``podcast_note=took_out``: making the episode took a waiting Redo out of the
+    prep queue, and the page says so (#1523).
     """
+    pairs = ([f"{param}={code}"] if code else []) + (["podcast_note=took_out"] if took_out else [])
+    query = "?" + "&".join(pairs) if pairs else ""
     if wants_job_page(next_name):
-        url = job_page_url(fingerprint)
-        if code:
-            url += f"?{param}={code}"
-        if job_anchor:
-            url += f"#{job_anchor}"
-        return url
-    if code:
-        return f"/materials/{fingerprint}?{param}={code}"
-    return f"/materials/{fingerprint}{old_anchor}"
+        return job_page_url(fingerprint) + query + (f"#{job_anchor}" if job_anchor else "")
+    return f"/materials/{fingerprint}{query}{'' if code else old_anchor}"
+
+
+def podcast_note(request: Request, db: sqlite3.Connection, job_id: str | None, *, classic: bool = False) -> str:
+    """The sentence for ``?podcast_note=took_out``, or "" for anything else or when the job is queued again.
+
+    ``classic`` names the button as the older materials page does."""
+    if job_id is None or request.query_params.get("podcast_note") != "took_out":
+        return ""
+    words = queue_words.EPISODE_TOOK_OUT_CLASSIC if classic else queue_words.EPISODE_TOOK_OUT
+    return words if prep_queue.entry(db, job_id) is None else ""
+
+
+def _take_out_waiting_redo(db: sqlite3.Connection, job_id: str) -> bool:
+    """Take a queued or held Redo of the job out of the prep queue, because it would delete what is about to be
+    written to the folder. ``True`` when it did. A locked database raises, with nothing changed."""
+    # Read first: with no Redo queued, nothing here needs the database's write lock.
+    entry = prep_queue.entry(db, job_id)
+    if entry is None or entry.action != "redo" or not prep_queue.remove(db, job_id, action="redo"):
+        return False
+    prep_queue_worker.wake()
+    return True
 
 
 @router.post("/materials/{fingerprint}/podcast/{podcast_format}", response_class=RedirectResponse)
@@ -799,9 +820,10 @@ def generate_podcast_from_materials(
     Launches the scriptwriter + TTS pipeline synchronously (typical ~30-60s)
     and redirects back to the materials page. Per-job concurrency guard via
     ``background_tasks`` row; spend ceiling enforced via launch gate +
-    per-call gate (two-point pattern).
+    per-call gate (two-point pattern). A Redo of the job that waits in the
+    prep queue is taken out first, and the page says so (#1523).
     """
-    from findajob.background_tasks import find_active_for_subject, record_start, writeback_sync
+    from findajob.background_tasks import find_active_for_subject, record_failed, record_start, writeback_sync
     from findajob.interview.orchestrator import generate_podcast_for_job
     from findajob.llm.tts import PODCAST_FORMATS
     from findajob.spend_ceiling import check_launch_gate
@@ -884,7 +906,27 @@ def generate_podcast_from_materials(
     master = Path(master_path).read_text(encoding="utf-8") if Path(master_path).is_file() else ""
     cached_prefix = f"CANDIDATE PROFILE:\n{profile}\n\nMASTER RESUME:\n{master}"
 
+    # A Redo would delete the new episode with the folder (#1523). With the task recorded, no Redo can be queued or
+    # claim the job any more. Then a waiting one is taken out, and one that claimed before is seen by the check below.
     task_id = record_start(db, job_id=job["id"], kind="podcast")
+    try:
+        took_out = _take_out_waiting_redo(db, job["id"])
+    except sqlite3.OperationalError as exc:
+        db.rollback()
+        record_failed(db, task_id, error_message="the prep queue was locked")
+        if not actions.is_locked_error(exc):
+            raise
+        return RedirectResponse(
+            url=_back(fingerprint, next, param="podcast_error", code="generation_failed", job_anchor="listen"),
+            status_code=303,
+        )
+    stage = db.execute("SELECT stage FROM jobs WHERE id = ?", (job["id"],)).fetchone()["stage"]
+    if actions.prep_is_running(db, job["id"], stage):
+        record_failed(db, task_id, error_message="a prep run of the job started first")
+        return RedirectResponse(
+            url=_back(fingerprint, next, param="podcast_error", code="missing_artifacts", job_anchor="listen"),
+            status_code=303,
+        )
     try:
         with writeback_sync(db, task_id):
             generate_podcast_for_job(
@@ -906,7 +948,14 @@ def generate_podcast_from_materials(
         # #1355: the free-model limit stopped it, not a failure. ``writeback_sync``
         # recorded the task ``paused``; the page says why.
         return RedirectResponse(
-            url=_back(fingerprint, next, param="podcast_error", code=_pause_error_code(exc), job_anchor="listen"),
+            url=_back(
+                fingerprint,
+                next,
+                param="podcast_error",
+                code=_pause_error_code(exc),
+                job_anchor="listen",
+                took_out=took_out,
+            ),
             status_code=303,
         )
     except Exception as exc:  # noqa: BLE001
@@ -925,10 +974,13 @@ def generate_podcast_from_materials(
         unavailable = isinstance(exc, (DirectModelUnavailable, PodcastFormatUnavailable, GeminiKeyUnusable))
         code = "podcasts_unavailable" if unavailable else "generation_failed"
         return RedirectResponse(
-            url=_back(fingerprint, next, param="podcast_error", code=code, job_anchor="listen"), status_code=303
+            url=_back(fingerprint, next, param="podcast_error", code=code, job_anchor="listen", took_out=took_out),
+            status_code=303,
         )
 
-    return RedirectResponse(url=_back(fingerprint, next, old_anchor="#podcasts", job_anchor="listen"), status_code=303)
+    return RedirectResponse(
+        url=_back(fingerprint, next, old_anchor="#podcasts", job_anchor="listen", took_out=took_out), status_code=303
+    )
 
 
 def _build_study_materials_context(
@@ -1167,6 +1219,12 @@ def generate_flashcards_from_materials(
     )
 
 
+def _to_queued_job(fingerprint: str) -> RedirectResponse:
+    """The prep waits in line (#1523): 303 to the job page, which shows its place."""
+    prep_queue_worker.wake()
+    return RedirectResponse(url=job_page_url(fingerprint), status_code=303)
+
+
 @router.post("/materials/{fingerprint}/regenerate", response_class=RedirectResponse)
 def regenerate_from_materials(
     fingerprint: str,
@@ -1178,8 +1236,9 @@ def regenerate_from_materials(
     Calls :func:`findajob.actions.request_regenerate`, the same gate function as
     ``board_actions.regenerate``, and redirects to ``/materials/`` rather than
     returning the dashboard's HTMX row. Gate order here: 404, idempotent on
-    ``prep_in_progress`` or a running prep task, spend ceiling (``?regen_error=spend_ceiling``; this
-    route had no budget check before #1401), free mode, queue cap.
+    ``prep_in_progress`` or a running prep task, no usable posting (the job page says so), spend
+    ceiling (``?regen_error=spend_ceiling``; this route had no budget check before #1401), free
+    mode. A job that waits in line goes to its job page.
     """
     result = actions.request_regenerate(db, fingerprint, source_event="web_regen_dispatched_from_materials")
     if result.outcome == "not_found":
@@ -1194,8 +1253,11 @@ def regenerate_from_materials(
         return RedirectResponse(url="/materials/?regen_error=spend_ceiling", status_code=303)
     if result.outcome == "free_refused":
         return RedirectResponse(url=f"/materials/?regen_error={_FREE_REFUSED}", status_code=303)
-    if result.outcome == "queue_full":
-        return RedirectResponse(url="/materials/?regen_error=queue_full", status_code=303)
+    if result.outcome == "redo_no_posting":
+        url = f"{job_page_url(fingerprint)}?action_error=redo_no_posting#actions"
+        return RedirectResponse(url=url, status_code=303)
+    if result.outcome == "queued":
+        return _to_queued_job(fingerprint)
     return RedirectResponse(url="/materials/", status_code=303)
 
 
@@ -1279,12 +1341,12 @@ def continue_prep_from_materials(
     redirect back to ``/materials/`` so the operator lands somewhere
     coherent. Gate order here: 404, idempotent on an advanced row, free
     mode, resurface a kept briefing (#1222), 409 on any other stage than
-    ``briefing_ready``, spend ceiling, queue cap.
+    ``briefing_ready``, spend ceiling. A job that waits in line goes to its
+    job page.
 
-    Queue-full and spend-ceiling refusals redirect with a query-param
-    error signal that ``materials_index`` can surface via a banner
-    (mirrors ``regenerate_from_materials``'s ``?regen_error=queue_full``
-    convention).
+    A spend-ceiling refusal redirects with a query-param error signal that
+    ``materials_index`` can surface via a banner (mirrors
+    ``regenerate_from_materials``'s ``?regen_error=spend_ceiling``).
     """
     result = actions.request_continue_prep(
         db,
@@ -1303,10 +1365,10 @@ def continue_prep_from_materials(
         return RedirectResponse(url=f"/materials/{fingerprint}?continue_prep_error={_FREE_REFUSED}", status_code=303)
     if result.outcome == "spend_ceiling":
         # Surface via /materials/ banner. The exact param name + UI
-        # follows the same convention as `?regen_error=queue_full`.
+        # follows the same convention as `?regen_error=spend_ceiling`.
         return RedirectResponse(url="/materials/?continue_prep_error=spend_ceiling", status_code=303)
-    if result.outcome == "queue_full":
-        return RedirectResponse(url="/materials/?continue_prep_error=queue_full", status_code=303)
+    if result.outcome == "queued":
+        return _to_queued_job(fingerprint)
     if result.outcome == "prep_running":
         # A run of the job is still going: the page shows its in-progress state.
         return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)
@@ -1440,6 +1502,17 @@ def file_serve(
     )
 
 
+_REGENERATING = "prep is regenerating this folder; try again in a few minutes"
+
+
+def _save_answer(request: Request, next_name: str, outcome: str, message: str) -> HTMLResponse:
+    """The note ``edit_save`` swaps in under the editor, in the style of the page it was sent from."""
+    name = "jobs/_save_result.html" if wants_job_page(next_name) else "config/_save_result.html"
+    return request.app.state.templates.TemplateResponse(
+        request=request, name=name, context={"outcome": outcome, "message": message}
+    )
+
+
 @router.post("/materials/{fingerprint}/files/{filename}", response_class=HTMLResponse, dependencies=_HTMX)
 def edit_save(
     fingerprint: str,
@@ -1461,6 +1534,13 @@ def edit_save(
       - No prep run owns the job (409 — the prep subprocess may rmtree the
         folder out from under the save): the stage is not 'prep_in_progress'
         and no prep or prep_phase_b task of the job is running
+
+    A Redo of the job that waits in the prep queue (#1523) would delete the edit when it starts, so its
+    row is removed after the gates and before the first write, and then the running check is repeated:
+    if the Redo claimed first, the save is the same 409; if the delete landed first, that row can no
+    longer claim. The answer then says that the job left the queue. A refused save keeps the row, and a
+    database locked by another writer refuses the save with nothing written. Other queued actions stay:
+    they do not delete the folder.
 
     Mutations:
       - One-shot {file}.bak captures the pre-edit content if not already present
@@ -1493,10 +1573,21 @@ def edit_save(
 
     stage_row = db.execute("SELECT id, stage FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
     if stage_row is not None and actions.prep_is_running(db, stage_row["id"], stage_row["stage"]):
-        raise HTTPException(
-            status_code=409,
-            detail="prep is regenerating this folder; try again in a few minutes",
-        )
+        raise HTTPException(status_code=409, detail=_REGENERATING)
+
+    left_queue = False
+    if stage_row is not None:
+        try:
+            left_queue = _take_out_waiting_redo(db, stage_row["id"])
+        except sqlite3.OperationalError as exc:
+            db.rollback()
+            if not actions.is_locked_error(exc):
+                raise
+            return _save_answer(request, next, "error", job_actions.NOTICES["save_busy"])
+        # Checked again also with no row found: a Redo that has just claimed took its row along.
+        stage = db.execute("SELECT stage FROM jobs WHERE id = ?", (stage_row["id"],)).fetchone()["stage"]
+        if actions.prep_is_running(db, stage_row["id"], stage):
+            raise HTTPException(status_code=409, detail=_REGENERATING)
 
     bak = target.with_suffix(target.suffix + ".bak")
     if not bak.exists():
@@ -1537,6 +1628,12 @@ def edit_save(
             # Catch-all for other subprocess infra failures (permission denied, etc).
             pandoc_error = f"pandoc invocation failed: {exc.strerror or type(exc).__name__}"
 
+    if left_queue:
+        # One sentence for both pages: why the job is no longer queued matters more than the file name.
+        if pandoc_error:
+            return _save_answer(request, next, "error", queue_words.SAVED_TOOK_OUT_NO_WORD)
+        return _save_answer(request, next, "success", queue_words.SAVED_TOOK_OUT)
+
     if wants_job_page(next):
         # Opened from the job page (#1400): one plain sentence, no filename,
         # clock or tool name.
@@ -1547,11 +1644,7 @@ def edit_save(
             )
         else:
             outcome, message = "success", "Saved."
-        return request.app.state.templates.TemplateResponse(
-            request=request,
-            name="jobs/_save_result.html",
-            context={"outcome": outcome, "message": message},
-        )
+        return _save_answer(request, next, outcome, message)
 
     saved_at = datetime.now(UTC).strftime("%H:%M UTC")
     if pandoc_error:
@@ -1562,10 +1655,4 @@ def edit_save(
     else:
         outcome = "success"
         message = f"Saved {filename} at {saved_at}."
-
-    templates = request.app.state.templates
-    return templates.TemplateResponse(
-        request=request,
-        name="config/_save_result.html",
-        context={"outcome": outcome, "message": message},
-    )
+    return _save_answer(request, next, outcome, message)

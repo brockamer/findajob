@@ -20,6 +20,7 @@ from findajob.openrouter_credits import CreditInfo, CreditLookup
 from findajob.title_rule_audit import FlaggedRule
 from findajob.title_rule_narrow import Offer
 from findajob.web import all_jobs, decide, job_documents, new_matches, next_steps, return_to, update_check
+from findajob.web.return_to import NEXT_ORIGIN, job_page_url
 from tests.job_page_seed import add_stage, make_base, make_folder, seed_job
 
 TODAY = date(2026, 3, 30)
@@ -1611,3 +1612,141 @@ def test_more_than_three_flagged_rules_is_one_summary_card() -> None:
     (card,) = next_steps.rule_check_steps([_flagged(i) for i in range(4)])
     assert card.title == "4 rules may be hiding jobs you'd want" and card.actions[0].href == "/learned/"
     assert card.key == "rule_check:all" and card.actions[0].label == "Have a look"
+
+
+# ── Waiting preps (#1523) ─────────────────────────────────────────────────────
+
+
+def _queue(base: Path, job_id: str, hold: str | None = None, action: str = "research") -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, ?, ?)", (job_id, action, hold))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _queue_titles(home: next_steps.Home) -> list[str]:
+    return [s.title for s in home.researching if s.key.startswith("queue:")]
+
+
+@pytest.mark.parametrize(
+    ("count", "title"),
+    [(1, "1 job queued"), (2, "2 jobs queued")],
+)
+def test_jobs_in_line_are_one_summary_card_and_no_card_each(
+    base: Path, db: sqlite3.Connection, count: int, title: str
+) -> None:
+    for i in range(count):
+        _queue(base, seed_job(base, fingerprint=f"q{i}", company=f"Queued Co {i}"))
+
+    home = _build(base, db)
+
+    [card] = home.researching
+    if count == 1:
+        key, action = "queue:in_line:q0", next_steps.Action("Open", job_page_url("q0") + NEXT_ORIGIN.query(), "ghost")
+    else:
+        key, action = "queue:in_line", next_steps.Action("See them", all_jobs.view_url("researching"), "ghost")
+    assert (card.kind, card.key, card.title, card.line) == (next_steps.RESEARCHING, key, title, "")
+    assert card.actions == (action,)
+    assert home.steps == ()  # a queued job is not in Decide
+    assert home.empty is None  # something is still to be worked on
+    assert home.held is False
+
+
+@pytest.mark.parametrize(
+    ("block", "one", "many"),
+    [
+        (
+            "budget",
+            "1 job is waiting because your monthly budget is used up",
+            "2 jobs are waiting because your monthly budget is used up",
+        ),
+        (
+            "credit",
+            "1 job is waiting because your OpenRouter credit is used up",
+            "2 jobs are waiting because your OpenRouter credit is used up",
+        ),
+        (None, "1 job is waiting for you to start it", "2 jobs are waiting for you to start them"),
+    ],
+)
+def test_held_jobs_are_one_card_worded_by_what_blocks_them_now(
+    base: Path, db: sqlite3.Connection, block: str | None, one: str, many: str
+) -> None:
+    _queue(base, seed_job(base, fingerprint="h0"), hold="budget")
+    assert _queue_titles(_build(base, db, block=block)) == [one]
+
+    _queue(base, seed_job(base, fingerprint="h1"), hold="credit")
+    home = _build(base, db, block=block)
+
+    assert _queue_titles(home) == [many]
+    assert home.held is True
+
+
+def test_jobs_in_line_and_held_jobs_each_have_their_card(base: Path, db: sqlite3.Connection) -> None:
+    _queue(base, seed_job(base, fingerprint="a"))
+    _queue(base, seed_job(base, fingerprint="b"), hold="budget")
+
+    home = _build(base, db, block="budget")
+
+    assert _queue_titles(home) == ["1 job queued", "1 job is waiting because your monthly budget is used up"]
+
+
+def test_a_queued_job_is_in_no_other_card(base: Path, db: sqlite3.Connection) -> None:
+    folder = make_folder(base, "kept", {BRIEFING: "# Briefing\nText"})
+    _queue(base, seed_job(base, fingerprint="new", relevance_score=9))
+    _queue(base, seed_job(base, fingerprint="rd", stage="briefing_ready"), action="write")
+    _queue(base, seed_job(base, fingerprint="dr", stage="materials_drafted"), action="redo")
+    _queue(base, seed_job(base, fingerprint="kp", prep_folder_path=str(folder)))
+    _queue(base, seed_job(base, fingerprint="mr", stage="manual_review", relevance_score=None))
+
+    home = _build(base, db)
+
+    assert home.steps == ()
+    assert [s.key for s in home.researching] == ["queue:in_line"]
+    assert _queue_titles(home) == ["5 jobs queued"]
+
+
+def test_running_cards_and_their_summary_count_running_jobs_only(base: Path, db: sqlite3.Connection) -> None:
+    for i in range(2):
+        _task(base, seed_job(base, fingerprint=f"run{i}", stage="prep_in_progress"), "prep")
+    _queue(base, seed_job(base, fingerprint="wait", company="Queued Co"))
+
+    two = next_steps.researching_steps(db, _kept(db), writing=())
+
+    assert _keys(two) == ["run0", "run1"]
+    assert not any("Queued Co" in s.title for s in two)
+    for i in range(2, 4):
+        _task(base, seed_job(base, fingerprint=f"run{i}", stage="prep_in_progress"), "prep")
+    [summary] = next_steps.researching_steps(db, _kept(db), writing=())
+    assert summary.title == "Researching 4 jobs"  # the chip says 5: the queued job is in its list
+    assert all_jobs.counts(db, kept=_kept(db))["researching"] == 5
+
+
+def test_the_page_polls_for_a_job_in_line_and_not_for_a_held_one(base: Path, db: sqlite3.Connection) -> None:
+    job_id = seed_job(base, fingerprint="q")
+    _queue(base, job_id, hold="budget")
+    assert next_steps.in_flight(db) is False
+
+    db.execute("UPDATE prep_queue SET hold_reason=NULL")
+    db.commit()
+    assert next_steps.in_flight(db) is True
+
+
+def test_the_digest_follows_the_queue_count(base: Path, db: sqlite3.Connection) -> None:
+    _queue(base, seed_job(base, fingerprint="q0"))
+    one = _build(base, db).digest
+    _queue(base, seed_job(base, fingerprint="q1"))
+    assert _build(base, db).digest != one
+
+
+def test_the_strip_counts_are_the_chips_with_jobs_waiting(base: Path, db: sqlite3.Connection) -> None:
+    _queue(base, seed_job(base, fingerprint="dr", stage="materials_drafted"), action="redo")
+    _queue(base, seed_job(base, fingerprint="new"), hold="credit")
+    seed_job(base, fingerprint="rd", stage="briefing_ready")
+
+    counts = all_jobs.counts(db, kept=_kept(db))
+    home = _build(base, db)
+
+    assert [(i.label, i.count) for i in home.strip] == [(label, counts[view]) for label, view in next_steps.STRIP]
+    assert (counts["researching"], counts["ready"]) == (2, 1)

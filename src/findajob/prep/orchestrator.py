@@ -28,7 +28,7 @@ from findajob.cliargs import positional_argv
 from findajob.db import connect
 from findajob.llm import free_mode
 from findajob.llm.openrouter import FreeModelsPaused, LLMSpendCeilingExceeded
-from findajob.llm.role_runner import RoleOutputIncomplete, run_role
+from findajob.llm.role_runner import RoleOutputIncomplete, on_no_credit, run_role
 from findajob.notifications.ntfy import send as ntfy_send
 from findajob.openrouter_models import fetch_models
 from findajob.paths import BASE, IMAGE_ROOT, load_env, resolve_prep_folder
@@ -37,11 +37,24 @@ from findajob.prep.change_report import check_change_report, resume_diff_summary
 from findajob.prep.cost_projection import compute_projection
 from findajob.prep.docx_postprocess import _add_briefing_spacing, _add_cover_letter_spacing, _linkify_contact_info
 from findajob.prep.docx_render import render_md_to_docx
+from findajob.prep.failure_words import (  # noqa: F401 - the two tables are read here by name in tests
+    _DRAFTS_FAILED_BODIES,
+    _DRAFTS_UNFINISHED_TAIL,
+    _RESEARCH_FAILED_BODIES,
+    _drafts_failed_body,
+    _research_failed_body,
+)
 from findajob.prep.letter_voice import find_ai_cadence, flagged_sentences, revision_note, write_flag
-from findajob.prep.quarantine import quarantine_stale_prep_folders, restore_speculative_folder
+from findajob.prep.quarantine import (
+    another_prep_shares_prefix,
+    create_prep_folder,
+    quarantine_stale_prep_folders,
+    restore_speculative_folder,
+)
 from findajob.prep.resume_markers import MARKER_RE, find_marked_text, split_marked_sections
 from findajob.prep.resume_sections import drop_invented_education
-from findajob.prep_naming import abbrev_title, build_prep_filenames
+from findajob.prep_naming import build_prep_filenames, prep_folder_prefix
+from findajob.prep_queue import hold_line_for_credit
 from findajob.profile import load_voice_samples, read_file_prefix
 
 DB_PATH = f"{BASE}/data/pipeline.db"
@@ -112,7 +125,8 @@ def main() -> None:
     # run's task ``failed`` as the exception leaves it, and the recovery's run-token
     # guard (#1319) needs this run's task still ``running``. ``load_env`` sits
     # inside it too, so an unreadable .env is recovered and recorded the same way.
-    with writeback_subprocess(DB_PATH) as task_id:
+    # A 402 in any call holds the waiting preps before this run frees its slot (#1523).
+    with writeback_subprocess(DB_PATH) as task_id, on_no_credit(lambda: hold_line_for_credit(DB_PATH)):
         try:
             # Module-load side effect deferred to here so import is safe.
             load_env()
@@ -162,69 +176,12 @@ def _recover_from_unhandled_exception(
 
 
 # ── Prep-failure notice text (#1447) ──
-# Plain words only: what stopped and what the user can do next. Reason codes,
-# commands, exit codes and paths go to the event log, never to a notice. The
-# wording was agreed before it was built; tests/test_prep_failure_notices.py pins it.
+# The research and drafts texts, and the rules for wording them, are in ``prep/failure_words.py``.
 
-# The reset goes to ``scored``, which is in new matches only at a high enough score, so the
-# text points at All jobs, where every job is.
-_RESEARCH_TAIL = "Open the job from All jobs and choose Research it to try again."
-_DRAFTS_UNFINISHED_TAIL = "Your research is kept. Open the job and choose Finish my drafts to try again."
-# ``jd_unavailable`` means under ``PREP_MIN_JD_CHARS`` or a fetch stand-in line, not only empty.
-_DESCRIPTION_UNUSABLE = "the saved job description is missing or too short"
-_ADD_THE_JOB_AGAIN = "Add the job again on the Add a job page with the full description pasted in"
-
-_RESEARCH_FAILED_BODIES = {
-    "subprocess_failed": f"The research stopped because of an error. {_RESEARCH_TAIL}",
-    "spend_ceiling": (
-        "The research stopped because you reached your monthly AI spending cap. Raise the cap in Settings, "
-        "or wait until next month, then open the job from All jobs and choose Research it."
-    ),
-    "db_error": f"The research stopped because findajob could not read its saved data. {_RESEARCH_TAIL}",
-    "jd_unavailable": (
-        f"The research could not start because {_DESCRIPTION_UNUSABLE}. "
-        f"{_ADD_THE_JOB_AGAIN}, then choose Research it on the job."
-    ),
-    "validation_failed": f"The research came back incomplete, so it was not kept. {_RESEARCH_TAIL}",
-}
-
-_DRAFTS_FAILED_BODIES = {
-    "subprocess_failed": f"Your drafts stopped because of an error. {_DRAFTS_UNFINISHED_TAIL}",
-    "spend_ceiling": (
-        "Your drafts stopped because you reached your monthly AI spending cap. Your research is kept. "
-        "Raise the cap in Settings, then open the job and choose Finish my drafts."
-    ),
-    "db_error": f"Your drafts stopped because findajob could not read its saved data. {_DRAFTS_UNFINISHED_TAIL}",
-    "jd_unavailable": (
-        f"Your drafts could not start because {_DESCRIPTION_UNUSABLE}. Your research is kept. "
-        f"{_ADD_THE_JOB_AGAIN}, then open the job and choose Finish my drafts."
-    ),
-    # The files stay in the folder (written before the size check), so no "not kept" here.
-    "validation_failed": (
-        "Your drafts came back incomplete. Your research is kept. "
-        "Open the job and choose Finish my drafts to make them again."
-    ),
-}
-_DRAFTS_FAILED_FALLBACK = f"Your drafts stopped. {_DRAFTS_UNFINISHED_TAIL}"
 _MISSING_FOLDER_BODY = (
     "Its research folder is missing, so the drafts could not start. "
     "Open the job from All jobs and choose Research it to run the research again."
 )
-
-
-def _reason_key(reason: str) -> str:
-    """``subprocess_failed:pandoc`` → ``subprocess_failed``: the detail stays in the log."""
-    return reason.split(":", 1)[0]
-
-
-def _research_failed_body(reason: str) -> str:
-    """The notice text for a Phase A failure. An unknown reason reads as an error."""
-    return _RESEARCH_FAILED_BODIES.get(_reason_key(reason), _RESEARCH_FAILED_BODIES["subprocess_failed"])
-
-
-def _drafts_failed_body(reason: str) -> str:
-    """The notice text for a Phase B failure. An unknown reason gets the general text."""
-    return _DRAFTS_FAILED_BODIES.get(_reason_key(reason), _DRAFTS_FAILED_FALLBACK)
 
 
 def _missing_files_body(*, profile: bool, resume: bool) -> str:
@@ -457,28 +414,25 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
             print(f"PREP_PHASE_A_RESUMED:{resumed_folder}")
             return True
 
-    # Sanitize company for filesystem safety (title already goes through abbrev_title)
-    safe_company = re.sub(r"[^\w\s\-&.,]", "_", company).strip()
-    date = datetime.now().strftime("%Y-%m-%d")
-    time_str = datetime.now().strftime("%H%M%S")
     companies_dir = f"{BASE}/companies"
-    folder_prefix = f"{safe_company}_{abbrev_title(title)}_"
-    outdir = f"{companies_dir}/{folder_prefix}{date}_{time_str}"
+    folder_prefix = prep_folder_prefix(company, title)
 
     # Quarantine any prior prep folders for this {company, title} that aren't
     # tracked by the DB — Regenerate and prep races otherwise leave orphans (#174).
+    # Not while another job whose folder would match is in prep: its folder isn't tracked yet.
     cleanup_conn = connect(DB_PATH, timeout=30)
     try:
-        quarantine_stale_prep_folders(cleanup_conn, companies_dir, folder_prefix, os.path.basename(outdir))
+        if not another_prep_shares_prefix(cleanup_conn, job_id, folder_prefix):
+            quarantine_stale_prep_folders(cleanup_conn, companies_dir, folder_prefix, current_folder_name="")
     finally:
         cleanup_conn.close()
 
-    os.makedirs(outdir, exist_ok=True)
+    outdir, started = create_prep_folder(companies_dir, folder_prefix, datetime.now())
 
     # Build per-file output paths using the candidate's file prefix (from profile.md).
     # Pattern: {Prefix} Resume - {Company} - {Title} - {YYYYMMDD-HHMMSS}.{ext}
     file_prefix = read_file_prefix()
-    timestamp_fn = f"{date.replace('-', '')}-{time_str}"
+    timestamp_fn = f"{started:%Y%m%d-%H%M%S}"
     fn = build_prep_filenames(company, title, timestamp_fn, file_prefix)
     out = {k: os.path.join(outdir, v) for k, v in fn.items()}
 

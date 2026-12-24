@@ -11,6 +11,7 @@ import pytest
 from findajob import actions, classification
 from findajob.web import decide, new_matches
 from findajob.web import job_actions as ja
+from findajob.web.queue_words import Waiting
 from tests.fetch_stand_ins import FETCH_STAND_INS
 from tests.job_page_seed import add_stage, make_base, seed_job
 from tests.plain_copy import plain_copy_problems
@@ -766,7 +767,7 @@ EXPECTED_CODES = {
     "posting_exists",
     "spend_ceiling",
     "sent_kept",
-    "queue_full",
+    "redo_no_posting",
     "prep_running",
     "undo_expired",
     "stale",
@@ -791,7 +792,10 @@ def test_the_notice_codes_are_the_fixed_list():
 
 def test_the_approved_sentences_are_used_as_written():
     assert ja.notice("spend_ceiling") == "Your monthly budget is used up."
-    assert ja.notice("queue_full") == "findajob is already working on other jobs. Try again in a few minutes."
+    assert ja.notice("redo_no_posting") == (
+        "findajob can't redo these drafts because the saved job description is missing or too short. "
+        "Your drafts are unchanged."
+    )
     assert ja.notice("prep_running") == "findajob is still working on this job. Try again when it finishes."
     assert ja.notice("undo_expired") == "It's too late to undo that here."
     assert ja.notice("stale") == "This job changed since the page loaded. Here's where it is now."
@@ -926,6 +930,7 @@ INVENTORY_ROUTES = {
     "keep-as-backup",
     "keep",
     "hide-like-this",
+    "leave-queue",
 }
 
 
@@ -1212,3 +1217,150 @@ def test_every_decide_button_is_a_stage_its_action_accepts(stage: str) -> None:
 
 def test_the_decide_stages_are_the_queue_stages() -> None:
     assert set(_DECIDE_STAGES) == set(new_matches.QUEUE_STAGES)
+
+
+# ── a job that waits to be prepped (#1523) ─────────────────────────────────────
+
+TAKE_OUT = ("Take out of the queue", "leave-queue")
+NEXT = Waiting(None, 0)
+OVER_BUDGET = "Your monthly budget is used up, so this job is waiting. You can start it when there is budget again."
+BUDGET_BACK = "This job is waiting because your monthly budget ran out. There is budget again, so you can start it now."
+KEEPS_DRAFTS = "Your current drafts stay until it starts. Then findajob deletes them and writes new ones."
+KEEPS_RESEARCH = "Your current research stays until it starts. Then findajob deletes it and does new research."
+
+
+def _queued(panel: ja.ActionPanel, waiting: Waiting = NEXT, action: str = "research", **kw: Any) -> ja.ActionPanel:
+    args: dict[str, Any] = {"has_drafts": False, "has_research": False}
+    args.update(kw)
+    return ja.queued_panel(panel, waiting, action, **args)
+
+
+@pytest.mark.parametrize(
+    ("stage", "kw", "action", "buttons"),
+    [
+        ("scored", {}, "research", [LATER, PASS]),
+        ("scored", {"weak_match": True}, "research", [KEEP, LATER, PASS]),
+        ("scored", {"synthetic": True}, "research", [("I sent it", "applied"), LATER, PASS]),
+        ("scored", {"has_briefing": True}, "write", [APPLIED, LATER, PASS]),
+        ("briefing_ready", {}, "write", [APPLIED, LATER, PASS]),
+        ("briefing_ready", {"synthetic": True}, "write", [("I sent it", "applied"), LATER, PASS]),
+        ("manual_review", {}, "research", [KEEP, LATER, PASS]),
+        ("materials_drafted", {}, "redo", [APPLIED, LATER, PASS]),
+        ("waitlisted", {}, "bring_back", [PASS]),
+        ("rejected", {}, "redo", [("Undo pass", "undo-pass")]),
+    ],
+)
+def test_a_queued_job_keeps_every_button_but_the_ones_that_start_prep(stage, kw, action, buttons):
+    before = _panel(stage, **kw)
+    panel = _queued(before, action=action)
+    assert _buttons(panel) == [TAKE_OUT, *buttons]
+    assert set(_buttons(before)) - set(_buttons(panel)) <= {
+        (b.label, b.route)
+        for b in before.buttons
+        if b.route in {"research", "write", "redo-drafts", "bring-back", "bring-back-research"}
+    }
+    assert (panel.pass_reasons, panel.change_reasons, panel.hide_like_this) == (
+        before.pass_reasons,
+        before.change_reasons,
+        before.hide_like_this,
+    )
+
+
+@pytest.mark.parametrize("interrupted", ["research", "drafts"])
+def test_a_queued_job_drops_the_stopped_line(interrupted):
+    before = _panel("scored", interrupted=interrupted, has_briefing=interrupted == "drafts")
+    assert before.line and _queued(before).line is None
+
+
+def test_a_queued_check_this_one_job_keeps_its_heading_and_line():
+    panel = _queued(_panel("manual_review", short_posting=True))
+    assert (panel.heading, panel.line) == (ja.HEADING_CHECK, ja.LINE_TOO_SHORT)
+
+
+def test_a_job_in_line_says_its_place_then_the_daily_limit():
+    assert _queued(_panel("scored")).queue_lines == ("Queued: starts next.",)
+    panel = _queued(_panel("scored"), Waiting(None, 2), limit_line="Free work goes on tomorrow.")
+    assert panel.queue_lines == ("Queued: starts after 2 others.", "Free work goes on tomorrow.")
+    assert not panel.start_label and not panel.see_spending
+
+
+@pytest.mark.parametrize(
+    ("block", "reason", "line", "start", "spending"),
+    [
+        ("budget", "budget", OVER_BUDGET, "", True),
+        ("budget", "credit", OVER_BUDGET, "", True),
+        (
+            "credit",
+            "budget",
+            "Your OpenRouter credit is used up, so this job is waiting. You can start it when you have added credit.",
+            "",
+            False,
+        ),
+        (None, "budget", BUDGET_BACK, "Start all 3 waiting jobs", False),
+        (
+            None,
+            "credit",
+            "This job is waiting because your OpenRouter credit ran out. "
+            "If you have added credit, you can start it now.",
+            "Start all 3 waiting jobs",
+            False,
+        ),
+    ],
+)
+def test_a_held_job_says_what_blocks_it_and_starts_only_when_nothing_does(block, reason, line, start, spending):
+    panel = _queued(_panel("scored"), Waiting(reason, 0), block=block, held_count=3)
+    assert (panel.queue_lines, panel.start_label, panel.see_spending) == ((line,), start, spending)
+
+
+@pytest.mark.parametrize("waiting", [NEXT, Waiting("budget", 0)], ids=["in-line", "held"])
+def test_only_a_redo_says_what_it_will_delete(waiting):
+    def last(action: str, **kw: Any) -> str:
+        return _queued(_panel("materials_drafted"), waiting, action, held_count=1, **kw).queue_lines[-1]
+
+    assert last("redo", has_drafts=True, has_research=True) == KEEPS_DRAFTS
+    assert last("redo", has_research=True) == KEEPS_RESEARCH
+    for text in (last("redo"), last("write", has_drafts=True, has_research=True)):
+        assert text not in (KEEPS_DRAFTS, KEEPS_RESEARCH)
+
+
+def test_the_queue_words_on_the_panel_are_plain():
+    """The credit words are left out: they are approved copy and name OpenRouter, which the check refuses."""
+    texts = [ja.done_notice("left_queue"), ja.POSTING_NEEDED]
+    for waiting, block in ((NEXT, None), (Waiting("budget", 0), "budget"), (Waiting("budget", 0), None)):
+        panel = _queued(_panel("materials_drafted"), waiting, "redo", has_drafts=True, block=block, held_count=2)
+        texts += [*panel.queue_lines, panel.start_label, *(b.label for b in panel.buttons)]
+    for text in texts:
+        assert plain_copy_problems(text) == [], text
+
+
+SHORT = "x" * 49
+NEEDED = "This needs the job description, and the saved one is missing or too short."
+
+
+def _note(stage: str = "scored", posting: str | None = SHORT, **kw: Any) -> str:
+    args: dict[str, Any] = {"synthetic": False, "dupe": False, "prep_running": False}
+    args.update(kw)
+    return ja.posting_note(stage=stage, posting=posting, **args)
+
+
+@pytest.mark.parametrize("stage", ["scored", "manual_review", "briefing_ready", "materials_drafted", "waitlisted"])
+def test_a_job_that_prep_cannot_start_without_a_posting_says_so(stage):
+    for posting in (None, "", SHORT, *FETCH_STAND_INS):
+        assert _note(stage, posting, redo_matters=True) == NEEDED, posting
+    assert _note(stage, "x" * 50, redo_matters=True) == ""
+
+
+def test_with_drafts_ready_the_posting_note_is_only_about_a_redo():
+    assert _note("materials_drafted") == ""
+    assert _note("scored") == _note("briefing_ready") == NEEDED
+
+
+def test_the_posting_note_does_not_repeat_the_short_posting_line():
+    assert _note("manual_review", line=ja.LINE_TOO_SHORT) == ""
+    assert _note("scored", line=ja.LINE_RESEARCH_STOPPED) == NEEDED
+
+
+def test_the_posting_note_is_only_for_a_job_that_needs_one():
+    assert _note(synthetic=True) == _note(dupe=True) == _note(prep_running=True) == ""
+    for stage in ("discovered", "prep_in_progress", "applied", "interview", "offer", "rejected", "withdrawn"):
+        assert _note(stage, redo_matters=True) == "", stage

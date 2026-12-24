@@ -89,7 +89,11 @@ def test_0030_runs_on_a_database_with_jobs_and_changes_no_answer(conn: sqlite3.C
     assert INDEX not in {r[1] for r in conn.execute("PRAGMA index_list(jobs)")}
     cols = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(jobs)").fetchall())
     rows = [tuple(r) for r in conn.execute(f"SELECT {cols} FROM jobs ORDER BY id")]
+    # The reads also ask who waits in the prep queue, which 0031 adds: an empty stand-in, for this one read.
+    conn.execute("CREATE TABLE prep_queue (id INTEGER PRIMARY KEY, job_id TEXT, hold_reason TEXT)")
     before = _answers(conn)
+    conn.execute("DROP TABLE prep_queue")
+    conn.commit()
     assert before[0], "the seed must keep a briefing"
     assert before[2], "the seed must give the queue something to order"
     assert any(len(b["entries"]) > 1 for b in before[3].values()), "the seed must give one company two applications"

@@ -35,7 +35,8 @@ PASSED = "passed"
 THEY_PASSED = "they_passed"
 WITHDREW = "withdrew"
 BROUGHT_BACK = "brought_back"  # Bring back from the Archived chip (#1465)
-LIST_DONE = frozenset({LATER, PASSED, THEY_PASSED, WITHDREW, BROUGHT_BACK})
+LEFT_QUEUE = "left_queue"  # Take out of the queue (#1523)
+LIST_DONE = frozenset({LATER, PASSED, THEY_PASSED, WITHDREW, BROUGHT_BACK, LEFT_QUEUE})
 # The words of the back link. One place, so they are easy to change.
 BACK_TO_ALL_JOBS = "Back to All jobs"
 BACK_TO_NEXT = "Back to Next steps"
@@ -210,7 +211,7 @@ class Origin:
         """True when this origin's list shows the result of ``code`` (one of :data:`LIST_DONE`).
 
         All jobs and Next steps show every code. The deck deals the next card and shows no line, so it
-        answers Later and Pass only: They passed, Withdrew and Bring back stay on the job page.
+        answers Later and Pass only: every other code stays on the job page.
         """
         return self.name != DECIDE or code in (LATER, PASSED)
 

@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from findajob.notifications.ntfy import _p, db_connect, send
+from findajob.prep_queue import queued_sql
 from findajob.timeutil import local_zoneinfo
 
 QUIPS = (
@@ -31,17 +32,19 @@ def cmd_apply_reminder() -> None:
 
     # Pull real counts for the daily checklist
     conn = db_connect()
-    n_dashboard = conn.execute("""
+    # A job waiting in the prep queue (#1523) is not waiting for the user, so these three leave it out.
+    not_queued = f"NOT {queued_sql('jobs.id')}"
+    n_dashboard = conn.execute(f"""
         SELECT COUNT(*) FROM jobs
         WHERE (dupe_of = '' OR dupe_of IS NULL)
           AND relevance_score >= 7 AND stage IN ('scored', 'manual_review')
-          AND archived_at IS NULL
+          AND archived_at IS NULL AND {not_queued}
     """).fetchone()[0]
     n_ready = conn.execute(
-        "SELECT COUNT(*) FROM jobs WHERE stage = 'materials_drafted' AND archived_at IS NULL"
+        f"SELECT COUNT(*) FROM jobs WHERE stage = 'materials_drafted' AND archived_at IS NULL AND {not_queued}"
     ).fetchone()[0]
     n_review = conn.execute(
-        "SELECT COUNT(*) FROM jobs WHERE stage = 'manual_review' AND archived_at IS NULL"
+        f"SELECT COUNT(*) FROM jobs WHERE stage = 'manual_review' AND archived_at IS NULL AND {not_queued}"
     ).fetchone()[0]
     n_applied = conn.execute("SELECT COUNT(*) FROM jobs WHERE stage = 'applied'").fetchone()[0]
     n_waitlisted = conn.execute(

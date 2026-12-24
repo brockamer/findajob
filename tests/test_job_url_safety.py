@@ -411,6 +411,10 @@ CREATE TABLE audit_log (
     old_value TEXT, new_value TEXT, changed_at TEXT DEFAULT (datetime('now')),
     changed_by TEXT DEFAULT 'system'
 );
+CREATE TABLE background_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, kind TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'running'
+);
 """
 JOB_ID = "url-safety-1"
 

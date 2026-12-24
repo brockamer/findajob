@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob import actions as actions_module
-from findajob import search_pause
+from findajob import prep_queue_worker, search_pause
 from findajob.actions import INTERVIEW_MARKED
 from findajob.background_tasks import running_prep_sql
 from findajob.timeutil import local_zoneinfo
@@ -32,9 +32,9 @@ from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
 from findajob.web.filters import ColumnSpec, ordered_specs, parse_filter_params
 from findajob.web.filters import registry as filter_registry
 from findajob.web.htmx_guard import require_htmx
-from findajob.web.job_actions import NOTICES, SENT_KEPT
+from findajob.web.job_actions import NOTICES, REDO_NO_POSTING, SENT_KEPT
 from findajob.web.launch_refusal import TOAST_DETAIL_HEADER, SearchPausedRefusal, free_mode_refusal
-from findajob.web.return_to import DECIDE_PATH, decide_url, wants_decide
+from findajob.web.return_to import DECIDE_PATH, decide_url, job_page_url, wants_decide
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -66,21 +66,18 @@ def _row_leaves(outcome: str) -> HTMLResponse:
     return HTMLResponse("", headers={ROW_OUTCOME_HEADER: outcome})
 
 
-def _prep_queue_full_response() -> HTMLResponse:
-    # Read the cap from findajob.actions, where the claim enforces it, so the message
-    # cannot drift from the number (the module alias above is an import-time copy).
-    return HTMLResponse(
-        f"Prep queue full ({actions_module.MAX_CONCURRENT_PREPS} in flight). Try again in a few minutes.",
-        status_code=429,
-    )
+def _to_queued_job(fingerprint: str) -> HTMLResponse:
+    """The prep waits in line (#1523): send the user to the job page, which shows its place."""
+    prep_queue_worker.wake()
+    return HTMLResponse("", headers={"HX-Redirect": job_page_url(fingerprint)})
 
 
 def _refusal_error(result: actions_module.ActionResult) -> HTTPException | None:
     """The board's error for a gate function's refusal, or ``None`` when it did not refuse.
 
     404 for an unknown fingerprint, 402 with the amounts for the spend ceiling,
-    and the free-mode 409 for a free-mode refusal. The 429 queue-full response and
-    the 409 stage detail differ per route, so each route maps those itself.
+    and the free-mode 409 for a free-mode refusal. The 409 stage detail differs per
+    route, so each route maps that itself.
     """
     if result.outcome == "not_found":
         return HTTPException(status_code=404, detail="Job not found")
@@ -287,8 +284,8 @@ def prep(
         # Applied onward keeps its own sentence; any other stage is a stale page.
         detail = _APPLIED_ONWARD_DETAIL if result.stage in actions_module.APPLIED_ONWARD_STAGES else WRONG_STAGE_TOAST
         raise HTTPException(status_code=409, detail=detail, headers={TOAST_DETAIL_HEADER: "1"})
-    if result.outcome == "queue_full":
-        return _prep_queue_full_response()
+    if result.outcome == "queued":
+        return _to_queued_job(fingerprint)
     # done, already (in flight or prepped), lost_race or prep_running (a run owns the job): the current row.
     return _render_current_dashboard_row(request, db, fingerprint)
 
@@ -303,7 +300,8 @@ def regenerate(
 
     The refusals (402, 409) come before the 404, as they always did here
     (``refusals_first=True``); see :func:`findajob.actions.request_regenerate`.
-    A prep run of the job that is still going is a 409 with the job page's sentence.
+    A prep run of the job that is still going, and a job with no usable posting, are
+    409s with the job page's sentences.
     """
     result = actions_module.request_regenerate(db, fingerprint, refusals_first=True)
     error = _refusal_error(result)
@@ -313,10 +311,12 @@ def regenerate(
         raise HTTPException(status_code=409, detail=_APPLIED_ONWARD_DETAIL, headers={TOAST_DETAIL_HEADER: "1"})
     if result.outcome == "sent_kept":
         raise HTTPException(status_code=409, detail=SENT_KEPT, headers={TOAST_DETAIL_HEADER: "1"})
+    if result.outcome == "redo_no_posting":
+        raise HTTPException(status_code=409, detail=REDO_NO_POSTING, headers={TOAST_DETAIL_HEADER: "1"})
     if result.outcome == "prep_running":
         raise HTTPException(status_code=409, detail=NOTICES["prep_running"], headers={TOAST_DETAIL_HEADER: "1"})
-    if result.outcome == "queue_full":
-        return _prep_queue_full_response()
+    if result.outcome == "queued":
+        return _to_queued_job(fingerprint)
     # done, already (a live run), or lost_race (a concurrent claim): the current row.
     return _render_current_dashboard_row(request, db, fingerprint)
 
@@ -413,8 +413,8 @@ def continue_prep(
     :func:`findajob.actions.request_continue_prep`. This route keeps its own
     order (``refusals_first=True``): 402 (spend ceiling) -> 409 (free mode) ->
     404 -> idempotent on already-advanced rows -> 409 (a prep run of the job is
-    still going; the job page's sentence, shown as a toast) -> 409 (stage) ->
-    429 (queue cap).
+    still going; the job page's sentence, shown as a toast) -> 409 (stage). When
+    every slot is taken the job waits in line and the user goes to its page.
 
     The stage change (``briefing_ready -> prep_in_progress``) happens BEFORE the
     subprocess spawn, so the watchdog and the concurrency cap see a consistent
@@ -432,8 +432,8 @@ def continue_prep(
         )
     if result.outcome == "prep_running":
         raise HTTPException(status_code=409, detail=NOTICES["prep_running"], headers={TOAST_DETAIL_HEADER: "1"})
-    if result.outcome == "queue_full":
-        return _prep_queue_full_response()
+    if result.outcome == "queued":
+        return _to_queued_job(fingerprint)
     # done, already (in flight or finished), or lost_race: the current row.
     return _render_current_dashboard_row(request, db, fingerprint)
 
@@ -625,8 +625,8 @@ def reactivate_and_prep(
 
     Gates, in :func:`findajob.actions.request_reactivate_and_prep`: 404 ->
     idempotent success on an already-advanced row -> 409 -> 402 (spend ceiling)
-    -> 409 (free mode) -> 429 (queue cap). A tripped gate leaves the row at
-    ``stage='waitlisted'``.
+    -> 409 (free mode). A tripped gate leaves the row at ``stage='waitlisted'``,
+    and so does waiting in line, which sends the user to the job page.
     """
     result = actions_module.request_reactivate_and_prep(db, fingerprint)
     error = _refusal_error(result)
@@ -634,8 +634,8 @@ def reactivate_and_prep(
         raise error
     if result.outcome == "wrong_stage":
         raise HTTPException(status_code=409, detail="Job is not waitlisted")
-    if result.outcome == "queue_full":
-        return _prep_queue_full_response()
+    if result.outcome == "queued":
+        return _to_queued_job(fingerprint)
     if result.outcome == "done":
         return _row_leaves("flagged")
     if result.outcome == "prep_running":

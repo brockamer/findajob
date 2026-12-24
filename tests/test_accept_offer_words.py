@@ -566,3 +566,26 @@ def test_an_accepted_second_offer_is_listed_with_its_badge(base: Path, db: sqlit
     _accepted(base, db, "other")
     job_id = _job(base, "got", "offer", company="Ridge Co-op")
     assert [a.status for a in words.sheet_view(db, job_id, base).applications] == ["Offer accepted"]
+
+
+# ── waiting preps (#1523) ────────────────────────────────────────────────────
+
+
+def test_the_queue_sentence_is_word_for_word() -> None:
+    assert words.QUEUE_WONT_START == (
+        "1 job in the queue won't start. Nothing you made is deleted.",
+        "{n} jobs in the queue won't start. Nothing you made is deleted.",
+    )
+
+
+def test_the_sheet_counts_every_queued_job_held_ones_included(base: Path, db: sqlite3.Connection) -> None:
+    job_id = _job(base, "got", "offer")
+    assert words.sheet_view(db, job_id, base).queue_label is None
+
+    queued = [("a", None), ("b", "budget")]
+    for count, (fp, hold) in enumerate(queued, start=1):
+        row_id = _job(base, fp, "scored")
+        db.execute("INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, 'research', ?)", (row_id, hold))
+        db.commit()
+        label = words.sheet_view(db, job_id, base).queue_label
+        assert label == words.QUEUE_WONT_START[count > 1].format(n=count)

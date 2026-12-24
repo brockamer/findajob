@@ -101,6 +101,17 @@ def test_pill_exact_values(stage, kwargs, expected):
     assert js.status_pill(stage, **kwargs) == expected
 
 
+@pytest.mark.parametrize("stage", js.STAGES)
+@pytest.mark.parametrize("group", ["new", "check", "other"])
+def test_a_queued_job_reads_queued_or_waiting_at_any_stage(stage, group):
+    assert js.status_pill(stage, queue="in_line", match_group=group) == ("Queued", "accent")
+    assert js.status_pill(stage, queue="held", match_group=group) == ("Waiting", "warn")
+
+
+def test_an_archived_job_still_reads_archived_when_queued():
+    assert js.status_pill("scored", queue="in_line", match_group="archived") == ("Archived", "")
+
+
 def test_match_group_decides_the_scored_and_check_pills():
     # The job page passes no group and keeps "New" for a job it has no chip for.
     assert js.status_pill("scored") == ("New", "")

@@ -89,6 +89,13 @@ def fixtured_db(tmp_path, monkeypatch):
             reason TEXT,
             created_at TEXT DEFAULT (datetime('now'))
         );
+        CREATE TABLE prep_queue (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id TEXT NOT NULL UNIQUE,
+            action TEXT NOT NULL,
+            queued_at TEXT DEFAULT (datetime('now')),
+            hold_reason TEXT
+        );
         INSERT INTO jobs (id, title, stage, relevance_score) VALUES ('a','t','scored',8);
         INSERT INTO jobs (id, title, stage, relevance_score, apply_flag)
             VALUES ('b','t','scored',9,1);

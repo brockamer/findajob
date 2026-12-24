@@ -3,33 +3,36 @@
 from datetime import UTC, datetime, timedelta
 
 from findajob.notifications.ntfy import _p, db_connect, send
+from findajob.prep_queue import queued_sql
 
 
 def cmd_daily_stats() -> None:
     conn = db_connect()
+    # A job waiting in the prep queue (#1523) is not waiting for the user: the "waiting" counts skip it.
+    not_queued = f"NOT {queued_sql('jobs.id')}"
 
     # Dashboard queue (score>=7 unprepped, plus all materials_drafted). An archived job (#1465) is not waiting.
-    queue_count = conn.execute("""
+    queue_count = conn.execute(f"""
         SELECT COUNT(*) FROM jobs
         WHERE (dupe_of = '' OR dupe_of IS NULL)
           AND (
             (relevance_score >= 7 AND stage IN ('scored', 'manual_review'))
             OR stage = 'materials_drafted'
           )
-          AND archived_at IS NULL
+          AND archived_at IS NULL AND {not_queued}
     """).fetchone()[0]
 
     # Jobs flagged but not yet prepped
-    flagged_unprepped = conn.execute("""
+    flagged_unprepped = conn.execute(f"""
         SELECT COUNT(*) FROM jobs
         WHERE apply_flag = 1
           AND stage NOT IN ('materials_drafted', 'applied', 'rejected', 'withdrawn')
-          AND archived_at IS NULL
+          AND archived_at IS NULL AND {not_queued}
     """).fetchone()[0]
 
     # Jobs prepped
     prepped = conn.execute(
-        "SELECT COUNT(*) FROM jobs WHERE stage = 'materials_drafted' AND archived_at IS NULL"
+        f"SELECT COUNT(*) FROM jobs WHERE stage = 'materials_drafted' AND archived_at IS NULL AND {not_queued}"
     ).fetchone()[0]
 
     # Jobs applied

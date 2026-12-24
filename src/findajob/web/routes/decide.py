@@ -9,7 +9,7 @@ module adds no unsafe route and writes nothing.
 
 ``n`` (how many cards the user has passed this session) and ``skip`` (the fingerprints skipped)
 live in the query string only. Skip is a plain link to ``?n=<n+1>&skip=…&skip=<current>``.
-Only the fixed codes in ``decide.NOTICE_CODES`` and ``done=hidden`` turn into a notice; any other
+Only the fixed codes in ``decide.NOTICE_CODES``, ``done=hidden`` and ``done=queued`` turn into a notice; any other
 value shows nothing and is never echoed.
 
 With no card left the page shows one of five ends (``_end``): the skipped end ("You skipped N

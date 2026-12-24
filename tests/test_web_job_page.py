@@ -919,7 +919,7 @@ def test_the_budget_used_up_notice_has_a_see_spending_button(
 def test_other_notices_have_no_see_spending_button(base: Path, monkeypatch: pytest.MonkeyPatch, param: str) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     _interview_job(base)
-    code = "queue_full" if param == "action_error" else "generation_failed"
+    code = "prep_running" if param == "action_error" else "generation_failed"
     r = client_for(base).get(f"/jobs/fp/?{param}={code}")
     assert r.status_code == 200
     assert _spending_buttons(r.text) == []

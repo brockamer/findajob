@@ -13,6 +13,7 @@ The queue has two groups, matches first.
   the group is exactly Strong plus Good;
 - no running prep task;
 - not a duplicate (``dupe_of`` empty);
+- not waiting in the prep queue (#1523);
 - no kept briefing. This is the predicate ``actions.resurface_briefing`` uses:
   ``prep_folder_path`` is set and ``prep.briefing.find_briefing`` finds a file in
   it. A job with a kept briefing is not a new match, because "Research it" would
@@ -23,7 +24,8 @@ Order: ``relevance_score DESC`` (the Dashboard's default sort), then
 skip is stable. They reorder nothing the Dashboard orders.
 
 **Check this one.** Every unarchived ``stage = 'manual_review'`` row, which is the Review tab's
-``REVIEW_BASE_WHERE``: no score floor and no sibling exclusion, as on that tab. A duplicate in this
+``REVIEW_BASE_WHERE``: no score floor and no sibling exclusion, as on that tab, but a job waiting in the
+prep queue is left out (#1523). A duplicate in this
 group still gets a card (``tests/test_web_decide.py``); the All jobs "Check this one" chip leaves it out.
 Order: ``created_at DESC`` (the Review tab's default sort), then ``id DESC``.
 
@@ -41,6 +43,7 @@ from typing import Literal
 from findajob.actions import DASHBOARD_SCORE_MIN
 from findajob.background_tasks import running_prep_sql
 from findajob.prep.briefing import has_kept_briefing
+from findajob.prep_queue import queued_sql
 
 # An archived job (#1465) keeps its stage but leaves every list that waits on the user. This is the one
 # shared rule: both base clauses below carry it, so decide, the Dashboard, the Review tab and the All
@@ -79,7 +82,7 @@ NOT_DUPLICATE_SQL = "(jobs.dupe_of IS NULL OR jobs.dupe_of = '')"
 # scans the applied and turned-down jobs for every row it reaches, so it must come after the score.
 MATCH_WHERE = (
     f"jobs.stage = 'scored' AND jobs.relevance_score >= ? AND {NOT_DUPLICATE_SQL} "
-    f"AND ({DASHBOARD_BASE_WHERE}) AND NOT {running_prep_sql('jobs.id')}"
+    f"AND ({DASHBOARD_BASE_WHERE}) AND NOT {running_prep_sql('jobs.id')} AND NOT {queued_sql('jobs.id')}"
 )
 
 # The stages the queue draws from: the match group is ``scored``, the check group is
@@ -94,7 +97,10 @@ _COLUMNS = "fingerprint, id, title, company, relevance_score, stage, synthetic"
 
 _MATCH_SQL = f"SELECT {_COLUMNS} FROM jobs WHERE {MATCH_WHERE} ORDER BY relevance_score DESC, created_at DESC, id DESC"
 
-_CHECK_SQL = f"SELECT {_COLUMNS} FROM jobs WHERE ({REVIEW_BASE_WHERE}) ORDER BY created_at DESC, id DESC"
+_CHECK_SQL = (
+    f"SELECT {_COLUMNS} FROM jobs WHERE ({REVIEW_BASE_WHERE}) AND NOT {queued_sql('jobs.id')} "
+    "ORDER BY created_at DESC, id DESC"
+)
 
 
 @dataclass(frozen=True)

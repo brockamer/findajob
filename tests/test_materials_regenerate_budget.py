@@ -44,9 +44,9 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, popen_calls) -> Test
     init_test_db(db_path)
     conn = sqlite3.connect(db_path)
     conn.execute(
-        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, prep_folder_path) "
-        "VALUES ('jid', 'fp', 'https://x.test', 'Sr Ops', 'Acme', 'test', 'materials_drafted', ?)",
-        (str(folder),),
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, prep_folder_path, raw_jd_text) "
+        "VALUES ('jid', 'fp', 'https://x.test', 'Sr Ops', 'Acme', 'test', 'materials_drafted', ?, ?)",
+        (str(folder), "Coordinate weekly deliveries across two warehouses and lead the operations team."),
     )
     conn.commit()
     conn.close()
