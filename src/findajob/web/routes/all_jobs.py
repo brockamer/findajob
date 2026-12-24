@@ -12,6 +12,9 @@ row choices (``show``, ``rows``) of one chip in ``view_prefs`` and never touches
 ``POST /jobs/start-waiting`` (#1523), which puts the held jobs of the prep queue back in line. A cold load of
 a chip whose URL names neither ``show`` nor ``rows`` answers 303 to the same state plus the saved
 choices, so the address bar holds the whole view. The top bar links to the page (All jobs).
+
+On the Archived chip, each archive sweep and each closed-jobs archive (#1485) that still holds jobs has a
+line with its undo (:func:`_sweep_lines`).
 """
 
 from __future__ import annotations

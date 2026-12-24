@@ -16,6 +16,9 @@ sentence, above the polled body so the poll does not replace it. ``?done=<list c
 after Later, Pass, They passed or Withdrew on a job page opened from here) shows ``job_actions.list_result``'s
 one-line result with its Undo, above the polled body too, and only while the job is still in that status.
 
+``?done=closed_archived&batch=<id>`` and ``?done=closed_undone&n=<n>`` answer the closed-jobs card's two
+posts, which go to ``routes.archive_closed`` (#1485).
+
 Both routes only read: no cookie, no write, no unsafe route. A title rule's third button posts to
 ``/learned/title-rules/{id}/narrow`` (#1537), which is in ``PLAIN_FORM_ROUTES`` too.
 A step button is a link to the page that already does the job, or (#1406c) a plain form post to an

@@ -162,6 +162,7 @@ Next steps is the home page: `/` opens it, and so does the first item of the top
 | **Your monthly budget is used up** or **nearly used**; **Your AI credit is running low** | **See spending** opens the Spending page. These cards can't be dismissed; they go when the budget or the credit does |
 | **A new version is ready** | **What's new**, **How to update**, and **Update now** when your instance is set up for it (see [Updating](operations/install-docker.md#updating)) |
 | **A setup item** | **Set up** or **Time zone settings**, for the first reminder that applies (job sources, monthly budget, time zone) |
+| **N jobs you haven't applied to have closed** | Their postings are gone. **See them** lists them on All jobs, and **Archive them** archives them all; with one job the buttons read **See it** and **Archive it**. It sits under Also. See [Archiving closed jobs](#archiving-closed-jobs) |
 
 A strip of six counts sits above the cards (Found, Researching, Ready for you, Applied, Interviewing, Offer); each opens the matching list in All jobs. When nothing needs you, the page says "All done for today." and when the next search runs; **Search now** starts one.
 
@@ -201,7 +202,7 @@ A row also shows **Closed** when the posting has gone from its company's job boa
 | **Withdrew** | Applications you withdrew |
 | **Fair matches** / **Weak matches** | Scored 5 or 6, and scored below 5, that you haven't acted on. These are what the default cutoff hides, useful when you want to browse lower-scored jobs |
 
-Above the list: a search box (title, company, location and your notes), **Sort** (best match, newest found, company, last changed, recently applied), **Filters** (match strength, remote, found date, applied date, people you know, has documents) and **Show on each row**, where you choose the extra details and compact rows for each chip. An active filter appears as a chip you remove with ✕, and **Clear all** resets the search and filters. **Copy link** copies the address, so any view can be bookmarked and shared. A page holds 50 rows; **Show more** loads the next 50.
+Above the list: a search box (title, company, location and your notes), **Sort** (best match, newest found, company, last changed, recently applied), **Filters** (match strength, remote, found date, applied date, people you know, has documents, posting closed) and **Show on each row**, where you choose the extra details and compact rows for each chip. An active filter appears as a chip you remove with ✕, and **Clear all** resets the search and filters. **Copy link** copies the address, so any view can be bookmarked and shared. A page holds 50 rows; **Show more** loads the next 50.
 
 ### Change many jobs at once
 
@@ -254,6 +255,12 @@ A posting counts as closed after it has been seen on the board once and then mis
 Two things get no label. When more than half of a company's jobs vanish at once (when findajob has five or more of that company's jobs still open), findajob takes the list to be wrong and labels none of them. And a posting that vanishes while a board you follow still offers the same role (same title, company and location) is not called closed. In both cases, a "Still open" line from the last two days can stay, or come back, until it runs out.
 
 This works for the company boards you follow other than Workday. A Workday job, a job from any other source that no followed board lists, an outreach job, a duplicate, an archived job and a job you passed on show nothing. "Closed" changes nothing about the job: it stays in the same list with the same match, and you can still act on it.
+
+#### Archiving closed jobs
+
+When a job you haven't applied to has closed, Next steps offers to archive it. **See them** shows exactly which jobs, through the **Posting closed** filter on All jobs, and **Archive them** archives them together. findajob never archives them by itself. If the closed jobs changed since the page loaded, nothing is archived and the page says so. **Undo**, on the result or on the Archived list in All jobs, brings them back.
+
+Jobs you saved for later are included, and **Archive** in the bar of a list is an ordinary archive that does not record that the posting closed. A job findajob is researching, or one in [the queue](#the-queue), is not offered until that is over.
 
 ### What you can do with a job
 

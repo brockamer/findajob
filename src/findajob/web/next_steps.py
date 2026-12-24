@@ -24,6 +24,7 @@ It also holds findajob's own questions and the rest of the page (D2, D3, D9 to D
 
 - possible rejection emails and suggested rules, which ask the user a question;
 - the money cards (budget, credit), the new-version card and the setup card, from plain values the route reads;
+- the closed-jobs card (#1485);
 - the count strip, the greeting, the empty states, the in-flight flag and the digest;
 - :func:`build`, which assembles all of it into one :class:`Home`.
 
