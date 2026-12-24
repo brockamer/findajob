@@ -29,6 +29,9 @@ KEEPS_RESEARCH = "Your current research stays until it starts. Then findajob del
 
 SAVED_TOOK_OUT = "Saved. findajob took this job out of the queue, so your changes are kept."
 SAVED_TOOK_OUT_NO_WORD = f"{SAVED_TOOK_OUT} The Word copy could not be updated, so save again to try once more."
+# PLACEHOLDER, NOT APPROVED (#1523): S17's words stand in for the sentence after making a podcast episode takes a
+# waiting Redo out. "Saved" is wrong there. Replace it with the approved sentence before the release.
+EPISODE_TOOK_OUT = SAVED_TOOK_OUT
 
 
 @dataclass(frozen=True)

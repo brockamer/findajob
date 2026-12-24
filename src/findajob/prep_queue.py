@@ -119,9 +119,15 @@ def hold_line_for_credit(db_path: str | Path) -> None:
             pass
 
 
-def release(db: sqlite3.Connection) -> int:
-    """Put every held row back in line at its own place, and return how many. The caller commits."""
-    return db.execute("UPDATE prep_queue SET hold_reason = NULL WHERE hold_reason IS NOT NULL").rowcount
+def release(db: sqlite3.Connection, *, keep: Iterable[str] = ()) -> int:
+    """Put the held rows back in line, each at its own place, and return how many. The caller commits.
+
+    A row whose action is in ``keep`` stays held.
+    """
+    kept = tuple(keep)
+    marks = ",".join("?" for _ in kept)
+    sql = f"UPDATE prep_queue SET hold_reason = NULL WHERE hold_reason IS NOT NULL AND action NOT IN ({marks})"
+    return db.execute(sql, kept).rowcount
 
 
 def clear(db: sqlite3.Connection) -> int:

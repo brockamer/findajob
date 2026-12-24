@@ -624,3 +624,49 @@ def test_an_unwritable_log_does_not_lose_the_line(world: World, monkeypatch: pyt
     monkeypatch.setattr(actions, "log_event", _log)
 
     assert start_queued_preps(world.db) == QueuePass(started=("b",), dropped=(("a", "redo_no_posting"),))
+
+
+# ── a Redo while something is written into the folder it deletes ─────────────
+
+FOLDER_KINDS = ["podcast", "study_guide", "flashcards", "interview_prep"]
+
+
+def _files(w: World) -> list[str]:
+    return sorted(p.name for p in (w.base / "companies" / "a").glob("*"))
+
+
+@pytest.mark.parametrize("kind", FOLDER_KINDS)
+def test_a_redo_waits_while_something_is_made_for_the_job(world: World, kind: str) -> None:
+    world.job("a", "materials_drafted", folder="a")
+    world.enqueue("a", "redo")
+    world.task("a", "running", kind=kind)
+    before = _files(world)
+
+    assert start_queued_preps(world.db) == QueuePass()
+    assert actions.request_regenerate(world.db, "fp_a").outcome == "prep_running"
+    assert (world.launched, world.queue(), _files(world)) == ([], {"a": None}, before)
+
+    world.finish_all()
+    assert start_queued_preps(world.db).started == ("a",)
+
+
+def test_another_jobs_podcast_does_not_stop_a_redo(world: World) -> None:
+    world.job("a", "materials_drafted", folder="a")
+    world.job("b", "interview")
+    world.task("b", "running", kind="podcast")
+
+    assert actions.request_regenerate(world.db, "fp_a").outcome == "done"
+
+
+def test_a_podcast_that_starts_after_the_gate_stops_the_claim(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gate saw nothing running; only the claim's own check can."""
+    world.job("a", "materials_drafted", folder="a")
+    before = _files(world)
+
+    def _starts_now(_db: sqlite3.Connection) -> None:
+        world.task("a", "running", kind="podcast")
+
+    monkeypatch.setattr(actions, "_spend_refusal", _starts_now)
+
+    assert actions.request_regenerate(world.db, "fp_a").outcome == "prep_running"
+    assert (world.launched, world.stage("a"), _files(world)) == ([], "materials_drafted", before)

@@ -351,9 +351,9 @@ findajob works on three jobs at a time. Ask for another and it waits in line, la
 
 If your monthly budget or your AI credit runs out, the jobs in line are labelled **Waiting** and do not start by themselves. When there is budget or credit again, start them with the button on the job's page or above the Researching list.
 
-**Redo my drafts** in the queue keeps your current drafts until it starts. If you edit and save one of them meanwhile, findajob takes the job out of the queue so your changes are kept.
+**Redo my drafts** in the queue keeps your current drafts until it starts. If you edit and save one of them meanwhile, findajob takes the job out of the queue so your changes are kept. Making a podcast episode for the job does the same, and a redo never starts while an episode is being made.
 
-If a waiting job can't start because its saved job description is unusable or something went wrong, findajob takes it out of the queue and sends a phone notice; nothing you made is deleted.
+If a waiting job can't start because its saved job description is unusable or something went wrong, findajob takes it out of the queue and sends a phone notice. This happens before the job starts, so nothing you made is deleted. A **Redo my drafts** that fails while it is starting is different: your old drafts may already be gone, and you get the usual "Prep failed" notice.
 
 **Output:** a folder under `companies/{Company}_{AbbrevTitle}_{YYYY-MM-DD}_{HHMMSS}/` containing the files below. `{Prefix}` is the name prefix onboarding set from your name, and `{stamp}` is `YYYYMMDD-HHMMSS`:
 

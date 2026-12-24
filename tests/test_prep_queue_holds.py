@@ -615,3 +615,86 @@ def test_waiting_block(world: World) -> None:
     assert world.notices == []
     assert prep_queue.rows(world.db)[0].hold_reason == "budget"
     assert actions.request_start_waiting_preps(world.db).outcome == "no_credit"
+
+
+# ── a job whose models are all free needs no credit ──────────────────────────
+
+
+def _only_drafts_are_free(w: World) -> None:
+    """Free mode where every role that writes drafts is free and the research still needs a paid model."""
+    w.free_mode(free_mode.KIND_ROLES["prep_phase_b"])
+    w.credit(True)
+
+
+def test_no_credit_holds_only_the_jobs_that_need_a_paid_model(world: World) -> None:
+    world.waiting("r1")
+    world.waiting("w", action="write")
+    world.waiting("r2", action="redo")
+    _only_drafts_are_free(world)
+
+    assert start_queued_preps(world.db) == QueuePass(started=("w",))
+
+    assert world.launched == ["w"]
+    assert world.queue() == {"r1": "credit", "r2": "credit"}
+    assert start_queued_preps(world.db) == QueuePass()  # and nothing starts them by itself
+
+
+def test_no_credit_found_at_a_gate_holds_only_the_jobs_that_need_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.waiting("r1")
+    world.waiting("w", action="write")
+    world.waiting("r2")
+    refused: list[str] = []
+
+    def _refusal(kind: str) -> str | None:
+        if kind != "prep":
+            return None
+        refused.append(kind)
+        return free_mode.D6_SENTENCE
+
+    monkeypatch.setattr(free_mode, "credit_used_up", lambda kinds: bool(refused) and "prep" in kinds)
+    monkeypatch.setattr(free_mode, "launch_refusal", _refusal)
+
+    assert start_queued_preps(world.db) == QueuePass(started=("w",))
+
+    assert refused == ["prep"]  # r2 was held with r1 and not asked about again
+    assert world.queue() == {"r1": "credit", "r2": "credit"}
+
+
+def test_the_start_click_starts_what_needs_no_credit_and_keeps_the_rest_held(world: World) -> None:
+    """After a 402 or a budget stop, which hold the whole line."""
+    world.waiting("r", hold="credit")
+    world.waiting("w", action="write", hold="credit")
+    world.waiting("b", hold="budget")
+    _only_drafts_are_free(world)
+    assert start_queued_preps(world.db) == QueuePass()
+
+    assert waiting_block(world.db) is None
+    assert request_start_waiting_preps(world.db) == ActionResult("done")
+    assert world.queue() == {"r": "credit", "w": None, "b": "budget"}
+    assert start_queued_preps(world.db).started == ("w",)
+
+    assert waiting_block(world.db) == "credit"
+    assert request_start_waiting_preps(world.db) == ActionResult("no_credit")
+    assert world.queue() == {"r": "credit", "b": "budget"}
+
+
+def test_a_job_in_line_that_needs_credit_does_not_block_the_start_click(world: World) -> None:
+    world.waiting("line")
+    world.waiting("w", action="write", hold="budget")
+    _only_drafts_are_free(world)
+
+    assert waiting_block(world.db) is None
+    assert request_start_waiting_preps(world.db) == ActionResult("done")
+
+
+def test_a_402_still_holds_the_jobs_whose_models_are_all_free(world: World) -> None:
+    world.waiting("r")
+    world.waiting("w", action="write")
+    _only_drafts_are_free(world)
+
+    prep_queue.hold_line_for_credit(world.path)
+
+    assert world.queue() == {"r": "credit", "w": "credit"}
+    assert start_queued_preps(world.db) == QueuePass()

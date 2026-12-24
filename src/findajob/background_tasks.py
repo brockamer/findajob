@@ -65,6 +65,10 @@ PREP_PHASE_ALL_HARD_CAP_MINUTES: int = 120
 # run owns the job.
 PREP_TASK_KINDS: tuple[str, ...] = ("prep", "prep_phase_b")
 
+# Task kinds that write a paid file into the job's prep folder without being a prep run. Redo deletes
+# that folder, so it does not start while one runs (#1523).
+FOLDER_TASK_KINDS: tuple[str, ...] = ("interview_prep", "podcast", "study_guide", "flashcards")
+
 # Environment variable through which the launcher passes the task_id
 # to the spawned subprocess.
 TASK_ID_ENV_VAR: str = "FINDAJOB_BG_TASK_ID"
@@ -114,6 +118,14 @@ def task_id_from_env() -> int | None:
         return None
 
 
+def running_task_sql(job_ref: str, kinds: tuple[str, ...]) -> str:
+    """SQL boolean: a task of one of ``kinds`` of the job named by ``job_ref`` is ``running``."""
+    names = ", ".join(f"'{k}'" for k in kinds)
+    return (
+        f"EXISTS (SELECT 1 FROM background_tasks WHERE job_id = {job_ref} AND status = 'running' AND kind IN ({names}))"
+    )
+
+
 def running_prep_sql(job_ref: str) -> str:
     """SQL boolean: a prep-kind task of the job named by ``job_ref`` is ``running``.
 
@@ -121,10 +133,7 @@ def running_prep_sql(job_ref: str) -> str:
     statement on ``jobs``. A guarded stage write ANDs ``NOT`` of this into its
     ``UPDATE``, so the check and the write share one statement and one writer lock.
     """
-    kinds = ", ".join(f"'{k}'" for k in PREP_TASK_KINDS)
-    return (
-        f"EXISTS (SELECT 1 FROM background_tasks WHERE job_id = {job_ref} AND status = 'running' AND kind IN ({kinds}))"
-    )
+    return running_task_sql(job_ref, PREP_TASK_KINDS)
 
 
 def prep_run_guard(task_id: int | None, *, require_running: bool) -> tuple[str, tuple[int, ...]]:

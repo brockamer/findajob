@@ -695,6 +695,7 @@ def folder_view(
             "podcasts_can_make": podcasts_can_make,
             "podcast_formats": podcast_formats,
             "podcast_error": _folder_error(request, "podcast_error", free_mode_notice),
+            "podcast_note": podcast_note(request, db, job_id),
             "study_materials": study_materials,
             "study_materials_error": _folder_error(request, "study_materials_error", free_mode_notice),
             "learned": learned,
@@ -766,6 +767,7 @@ def _back(
     code: str = "",
     old_anchor: str = "",
     job_anchor: str = "",
+    took_out: bool = False,
 ) -> str:
     """Where a generate route redirects to (#1400).
 
@@ -773,18 +775,33 @@ def _back(
     ``/materials/<fp>?<param>=<code>`` when there is a code, else
     ``/materials/<fp><old_anchor>``. With ``next=job`` it is the job page, with
     the same ``?<param>=<code>`` and ``#<job_anchor>``. ``next_name`` is a name,
-    never a URL; see :mod:`findajob.web.return_to`.
+    never a URL; see :mod:`findajob.web.return_to`. ``took_out`` adds
+    ``podcast_note=took_out``: making the episode took a waiting Redo out of the
+    prep queue, and the page says so (#1523).
     """
+    pairs = ([f"{param}={code}"] if code else []) + (["podcast_note=took_out"] if took_out else [])
+    query = "?" + "&".join(pairs) if pairs else ""
     if wants_job_page(next_name):
-        url = job_page_url(fingerprint)
-        if code:
-            url += f"?{param}={code}"
-        if job_anchor:
-            url += f"#{job_anchor}"
-        return url
-    if code:
-        return f"/materials/{fingerprint}?{param}={code}"
-    return f"/materials/{fingerprint}{old_anchor}"
+        return job_page_url(fingerprint) + query + (f"#{job_anchor}" if job_anchor else "")
+    return f"/materials/{fingerprint}{query}{'' if code else old_anchor}"
+
+
+def podcast_note(request: Request, db: sqlite3.Connection, job_id: str | None) -> str:
+    """The sentence for ``?podcast_note=took_out``, or "" for anything else or when the job is queued again."""
+    if job_id is None or request.query_params.get("podcast_note") != "took_out":
+        return ""
+    return queue_words.EPISODE_TOOK_OUT if prep_queue.entry(db, job_id) is None else ""
+
+
+def _take_out_waiting_redo(db: sqlite3.Connection, job_id: str) -> bool:
+    """Take a queued or held Redo of the job out of the prep queue, because it would delete what is about to be
+    written to the folder. ``True`` when it did. A locked database raises, with nothing changed."""
+    # Read first: with no Redo queued, nothing here needs the database's write lock.
+    entry = prep_queue.entry(db, job_id)
+    if entry is None or entry.action != "redo" or not prep_queue.remove(db, job_id, action="redo"):
+        return False
+    prep_queue_worker.wake()
+    return True
 
 
 @router.post("/materials/{fingerprint}/podcast/{podcast_format}", response_class=RedirectResponse)
@@ -800,9 +817,10 @@ def generate_podcast_from_materials(
     Launches the scriptwriter + TTS pipeline synchronously (typical ~30-60s)
     and redirects back to the materials page. Per-job concurrency guard via
     ``background_tasks`` row; spend ceiling enforced via launch gate +
-    per-call gate (two-point pattern).
+    per-call gate (two-point pattern). A Redo of the job that waits in the
+    prep queue is taken out first, and the page says so (#1523).
     """
-    from findajob.background_tasks import find_active_for_subject, record_start, writeback_sync
+    from findajob.background_tasks import find_active_for_subject, record_failed, record_start, writeback_sync
     from findajob.interview.orchestrator import generate_podcast_for_job
     from findajob.llm.tts import PODCAST_FORMATS
     from findajob.spend_ceiling import check_launch_gate
@@ -885,7 +903,26 @@ def generate_podcast_from_materials(
     master = Path(master_path).read_text(encoding="utf-8") if Path(master_path).is_file() else ""
     cached_prefix = f"CANDIDATE PROFILE:\n{profile}\n\nMASTER RESUME:\n{master}"
 
+    # A Redo in the queue would delete the new episode with the folder: take it out first, as a saved edit does (#1523).
+    # The task row comes next, so a Redo that has not claimed yet is refused; one that has is seen after it.
+    try:
+        took_out = _take_out_waiting_redo(db, job["id"])
+    except sqlite3.OperationalError as exc:
+        db.rollback()
+        if not actions.is_locked_error(exc):
+            raise
+        return RedirectResponse(
+            url=_back(fingerprint, next, param="podcast_error", code="generation_failed", job_anchor="listen"),
+            status_code=303,
+        )
     task_id = record_start(db, job_id=job["id"], kind="podcast")
+    stage = db.execute("SELECT stage FROM jobs WHERE id = ?", (job["id"],)).fetchone()["stage"]
+    if actions.prep_is_running(db, job["id"], stage):
+        record_failed(db, task_id, error_message="a prep run of the job started first")
+        return RedirectResponse(
+            url=_back(fingerprint, next, param="podcast_error", code="missing_artifacts", job_anchor="listen"),
+            status_code=303,
+        )
     try:
         with writeback_sync(db, task_id):
             generate_podcast_for_job(
@@ -907,7 +944,14 @@ def generate_podcast_from_materials(
         # #1355: the free-model limit stopped it, not a failure. ``writeback_sync``
         # recorded the task ``paused``; the page says why.
         return RedirectResponse(
-            url=_back(fingerprint, next, param="podcast_error", code=_pause_error_code(exc), job_anchor="listen"),
+            url=_back(
+                fingerprint,
+                next,
+                param="podcast_error",
+                code=_pause_error_code(exc),
+                job_anchor="listen",
+                took_out=took_out,
+            ),
             status_code=303,
         )
     except Exception as exc:  # noqa: BLE001
@@ -926,10 +970,13 @@ def generate_podcast_from_materials(
         unavailable = isinstance(exc, (DirectModelUnavailable, PodcastFormatUnavailable, GeminiKeyUnusable))
         code = "podcasts_unavailable" if unavailable else "generation_failed"
         return RedirectResponse(
-            url=_back(fingerprint, next, param="podcast_error", code=code, job_anchor="listen"), status_code=303
+            url=_back(fingerprint, next, param="podcast_error", code=code, job_anchor="listen", took_out=took_out),
+            status_code=303,
         )
 
-    return RedirectResponse(url=_back(fingerprint, next, old_anchor="#podcasts", job_anchor="listen"), status_code=303)
+    return RedirectResponse(
+        url=_back(fingerprint, next, old_anchor="#podcasts", job_anchor="listen", took_out=took_out), status_code=303
+    )
 
 
 def _build_study_materials_context(
@@ -1526,18 +1573,13 @@ def edit_save(
 
     left_queue = False
     if stage_row is not None:
-        # Read first: with no Redo queued, a save needs no write lock on the database.
-        entry = prep_queue.entry(db, stage_row["id"])
-        if entry is not None and entry.action == "redo":
-            try:
-                left_queue = prep_queue.remove(db, stage_row["id"], action="redo")
-            except sqlite3.OperationalError as exc:
-                db.rollback()
-                if not actions.is_locked_error(exc):
-                    raise
-                return _save_answer(request, next, "error", job_actions.NOTICES["save_busy"])
-            if left_queue:
-                prep_queue_worker.wake()
+        try:
+            left_queue = _take_out_waiting_redo(db, stage_row["id"])
+        except sqlite3.OperationalError as exc:
+            db.rollback()
+            if not actions.is_locked_error(exc):
+                raise
+            return _save_answer(request, next, "error", job_actions.NOTICES["save_busy"])
         # Checked again also with no row found: a Redo that has just claimed took its row along.
         stage = db.execute("SELECT stage FROM jobs WHERE id = ?", (stage_row["id"],)).fetchone()["stage"]
         if actions.prep_is_running(db, stage_row["id"], stage):

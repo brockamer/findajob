@@ -80,6 +80,7 @@ from findajob.web.routes.materials import (
     _marked_content_warnings,
     _resolve_folder_with_speculative_fallback,
     get_db,
+    podcast_note,
 )
 from findajob.web.title_drafting import draft_title_pattern
 
@@ -175,7 +176,14 @@ def _prep_pack(
 
 
 def _listen(
-    folder: Path, db: sqlite3.Connection, job_id: str, notice: str, *, notes_ready: bool, archived: bool = False
+    folder: Path,
+    db: sqlite3.Connection,
+    job_id: str,
+    notice: str,
+    *,
+    notes_ready: bool,
+    archived: bool = False,
+    note: str = "",
 ) -> dict[str, Any] | None:
     """The Listen block, or None when there is nothing to show.
 
@@ -194,9 +202,9 @@ def _listen(
         for e in entries
         if e["exists"] or can_make
     ]
-    if not rows and not notice:
+    if not rows and not notice and not note:
         return None
-    return {"rows": rows, "can_make": can_make, "error": notice}
+    return {"rows": rows, "can_make": can_make, "error": notice, "note": note}
 
 
 def _saved_day(mtime: float) -> str:
@@ -415,7 +423,13 @@ def job_page(
         podcast_notice = _error_notice(request.query_params.get("podcast_error", ""), _PODCAST_ERRORS, _PODCAST_KINDS)
         notes_ready = prep_folder is not None and any(d.key == "interview_notes" for d in docs.get("interviewing", []))
         listen = _listen(
-            folder, db, row["id"], podcast_notice, notes_ready=notes_ready, archived=row["archived_at"] is not None
+            folder,
+            db,
+            row["id"],
+            podcast_notice,
+            notes_ready=notes_ready,
+            archived=row["archived_at"] is not None,
+            note=podcast_note(request, db, row["id"]),
         )
         if listen is not None:
             next(s for s in steps if s.current).extra["listen"] = listen

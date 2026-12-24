@@ -13,7 +13,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 ### Migration required
 
 - **Migration 0029 adds the `posting_checks` table.** It applies itself when the container starts. (#1485)
-- **Migration 0031 adds the `prep_queue` table and a trigger on `jobs`.** It applies itself when the container starts and changes no existing data, so there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1523)
+- **Migration 0031 adds the `prep_queue` table and a trigger on `jobs`.** It applies itself when the container starts and changes no existing data, so there is no operator step. Back up `data/pipeline.db` first, as for any migration. An older version ignores the queue: the waiting jobs stay in the table, and those still in line start by themselves at the next upgrade. So after going back to an older version, empty the table before you upgrade again: `DELETE FROM prep_queue;` on `data/pipeline.db`. (#1523)
 
 ### Added
 

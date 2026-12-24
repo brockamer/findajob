@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from findajob import prep_queue, search_pause
 from findajob.audit import log_event, write_audit
 from findajob.background_tasks import (
+    FOLDER_TASK_KINDS,
     PREP_TASK_KINDS,
     TASK_ID_ENV_VAR,
     prep_run_guard,
@@ -53,6 +54,7 @@ from findajob.background_tasks import (
     record_start,
     record_start_if_idle,
     running_prep_sql,
+    running_task_sql,
 )
 from findajob.classification import posting_missing
 from findajob.list_digest import list_digest
@@ -1824,6 +1826,7 @@ def claim_prep_slot(
     exclude: bool = False,
     changed_by: str | None = None,
     queue_id: int | None = None,
+    blocked_by: tuple[str, ...] = PREP_TASK_KINDS,
 ) -> str:
     """Atomically claim a job for prep by flipping its stage to prep_in_progress.
 
@@ -1848,7 +1851,8 @@ def claim_prep_slot(
     caller read, and no prep task of the job to be running (:func:`running_prep_sql`). A
     row another writer moved since the read is therefore never pulled into prep, and a run
     that still owns the job (Phase B under ``--phase=all`` runs at ``briefing_ready``) is
-    never claimed over. The audit row's ``old_value`` is always true.
+    never claimed over. The audit row's ``old_value`` is always true. ``blocked_by`` is the task
+    kinds that refuse the claim: Redo adds the ones that write into the folder it deletes.
 
     On a successful claim the stage audit row is written *inside the claim's
     transaction* (``audit_old_value`` → ``prep_in_progress``, attributed to
@@ -1898,7 +1902,7 @@ def claim_prep_slot(
     cur = db.execute(
         f"UPDATE jobs SET stage='prep_in_progress', stage_updated=?, updated_at=? "
         f"WHERE id=? AND stage {op} ({placeholders}) AND stage=? "
-        f"AND NOT {running_prep_sql('jobs.id')} "
+        f"AND NOT {running_task_sql('jobs.id', blocked_by)} "
         f"AND ({busy_sql}) < ?" + row_sql,
         (now, now, job_id, *from_stages, audit_old_value, MAX_CONCURRENT_PREPS, *row_params),
     )
@@ -1910,7 +1914,7 @@ def claim_prep_slot(
         db.commit()
         return "claimed"
     db.commit()  # release the (no-op) transaction before disambiguating
-    if db.execute(f"SELECT {running_prep_sql('?')}", (job_id,)).fetchone()[0]:
+    if db.execute(f"SELECT {running_task_sql('?', blocked_by)}", (job_id,)).fetchone()[0]:
         return "prep_running"
     if db.execute(busy_sql).fetchone()[0] >= MAX_CONCURRENT_PREPS:
         return "queue_full"
@@ -2145,6 +2149,10 @@ def _undo_prep_claim(db: sqlite3.Connection, job: sqlite3.Row, restore_stage: st
     _log_quietly("prep_claim_undone", job_id=job["id"], stage=restore_stage, reason="sent_materials_kept")
 
 
+_REDO_BLOCKED_BY = (*PREP_TASK_KINDS, *FOLDER_TASK_KINDS)
+"""Running tasks of the job that refuse a Redo: each writes into the folder that Redo deletes (#1523)."""
+
+
 def _execute_regenerate(
     db: sqlite3.Connection, job: sqlite3.Row, *, source_event: str, queue_id: int | None = None
 ) -> str:
@@ -2175,6 +2183,7 @@ def _execute_regenerate(
         exclude=True,
         audit_old_value=job["stage"],
         queue_id=queue_id,
+        blocked_by=_REDO_BLOCKED_BY,
     )
     if claim != "claimed":
         return claim
@@ -2602,7 +2611,9 @@ def request_regenerate(
     task of the job (``prep_running``: the run writes into the folder Redo deletes) -> a stage at
     or after applying (``wrong_stage``: never delete sent materials) -> a folder that holds
     applied snapshots (``sent_kept``: the drafts were sent and the job left the applied
-    stages by another door; checked again after the claim) -> a real job with no usable posting
+    stages by another door; checked again after the claim) -> a podcast, study guide, flashcards or
+    interview notes being made (``prep_running``: they are written into that folder; the claim
+    refuses them too) -> a real job with no usable posting
     (``redo_no_posting``: Redo deletes the drafts first and the run could not replace them) -> spend
     ceiling -> free mode (``prep``) -> the queue (``queued``: :func:`_wait_in_line`, nothing is
     deleted) -> :func:`_execute_regenerate` (the claim first,
@@ -2612,7 +2623,7 @@ def request_regenerate(
 
     With ``refusals_first=True`` (the board's order): spend ceiling -> free mode ->
     unknown fingerprint -> already -> prep running -> applied onward -> sent snapshots ->
-    no posting -> queue -> execute.
+    being made -> no posting -> queue -> execute.
 
     ``queue_id`` claims from that ``prep_queue`` row (:func:`claim_prep_slot`).
     """
@@ -2642,6 +2653,9 @@ def request_regenerate(
     # and its undo) and keep the folder of drafts it sent. Snapshots mean "applied, not undone".
     if _folder_holds_applied_snapshot(resolve_prep_folder(job["prep_folder_path"], os.path.join(BASE, "companies"))):
         return ActionResult("sent_kept")
+    # An episode, a study guide or flashcards being made would be lost with the folder. Checked again in the claim.
+    if db.execute(f"SELECT {running_task_sql('?', FOLDER_TASK_KINDS)}", (job["id"],)).fetchone()[0]:
+        return ActionResult("prep_running", stage=job["stage"])
     if not job["synthetic"] and posting_missing(job["raw_jd_text"]):
         return ActionResult("redo_no_posting")
 
@@ -2781,6 +2795,14 @@ class QueuePass:
 
 def _queue_kinds(rows: Iterable[prep_queue.QueueEntry]) -> set[str]:
     return {QUEUE_KINDS[row.action] for row in rows}
+
+
+def _kinds_without_credit(rows: Iterable[prep_queue.QueueEntry]) -> set[str]:
+    """The kinds of ``rows`` that need a paid model while there is no credit. A kind whose models are all free
+    is never one. Can make a web request, so never call it while holding the write lock."""
+    from findajob.llm import free_mode
+
+    return {kind for kind in sorted(_queue_kinds(rows)) if free_mode.credit_used_up([kind])}
 
 
 def _start_from_row(db: sqlite3.Connection, fingerprint: str, row: prep_queue.QueueEntry) -> ActionResult:
@@ -2924,13 +2946,15 @@ def start_queued_preps(db: sqlite3.Connection) -> QueuePass:
 
     With nobody in line it reads one table and returns. Then, in this order, so that a stop is
     recorded even with every slot busy: budget used up -> hold the jobs in line for ``budget``;
-    credit used up -> hold them for ``credit``; preps pausing or failing (:func:`_recent_preps_stopped`)
-    -> wait. Otherwise each row in order goes through its action's gate with its ``queue_id``:
+    credit used up -> hold those that need a paid model for ``credit``; preps pausing or
+    failing (:func:`_recent_preps_stopped`) -> wait. Otherwise each row in order goes through its
+    action's gate with its ``queue_id``:
 
     * ``done``: launched; the claim removed the row. ``queue_full``: stop.
     * ``spend_ceiling``: hold for ``budget``, stop.
-    * ``free_refused``: with no credit, hold for ``credit`` and stop; otherwise it is the daily
-      free limit, so the row stays and later rows of that kind are passed over.
+    * ``free_refused``: with no credit, hold the rows that need a paid model for ``credit`` and go on
+      with the rest; otherwise it is the daily free limit, so the row stays and later rows of that
+      kind are passed over.
     * ``prep_running``, ``lost_race`` (the row was held, taken out or replaced): keep, go on.
     * an outcome in :data:`_QUEUE_DROPS`: remove the row by its id, go on.
     * an exception: roll back, :func:`_after_failed_start`, stop.
@@ -2938,8 +2962,6 @@ def start_queued_preps(db: sqlite3.Connection) -> QueuePass:
     Never raises for the queue's own work: an error outside a gate is rolled back, logged and
     reported as ``failed``, and touches no row. The connection must have no open transaction.
     """
-    from findajob.llm import free_mode
-
     if db.in_transaction:
         raise RuntimeError("start_queued_preps needs a connection with no open transaction")
     started: list[str] = []
@@ -2953,16 +2975,18 @@ def start_queued_preps(db: sqlite3.Connection) -> QueuePass:
         if _spend_refusal(db) is not None:
             _hold_queue(db, ids, "budget")
             return QueuePass()
-        if free_mode.credit_used_up(_queue_kinds(line)):
-            _hold_queue(db, ids, "credit")
-            return QueuePass()
+        if no_credit := _kinds_without_credit(line):
+            _hold_queue(db, [row.id for row in line if QUEUE_KINDS[row.action] in no_credit], "credit")
+            line = [row for row in line if QUEUE_KINDS[row.action] not in no_credit]
+            if not line:
+                return QueuePass()
         if _recent_preps_stopped(db):
             return QueuePass()
 
-        at_free_limit: set[str] = set()
+        passed_over: set[str] = set()  # kinds at the daily free limit, or held for credit during this pass
         for row in line:
             kind = QUEUE_KINDS[row.action]
-            if kind in at_free_limit:
+            if kind in passed_over:
                 continue
             job = db.execute("SELECT fingerprint, title, company FROM jobs WHERE id=?", (row.job_id,)).fetchone()
             before = db.execute(
@@ -2990,10 +3014,12 @@ def start_queued_preps(db: sqlite3.Connection) -> QueuePass:
                 _hold_queue(db, ids, "budget")
                 break
             elif result.outcome == "free_refused":
-                if free_mode.credit_used_up([kind]):
-                    _hold_queue(db, ids, "credit")
-                    break
-                at_free_limit.add(kind)
+                no_credit = _kinds_without_credit(line)
+                if kind in no_credit:
+                    _hold_queue(db, [r.id for r in line if QUEUE_KINDS[r.action] in no_credit], "credit")
+                    passed_over |= no_credit
+                else:
+                    passed_over.add(kind)
             elif result.outcome in _QUEUE_DROPS and _drop_queue_row(db, row, result.outcome):
                 dropped.append((row.job_id, result.outcome))
     except Exception as exc:  # noqa: BLE001 - see the docstring
@@ -3007,28 +3033,30 @@ def start_queued_preps(db: sqlite3.Connection) -> QueuePass:
 def request_start_waiting_preps(db: sqlite3.Connection) -> ActionResult:
     """The user's click that puts every held job back in line (#1523). The only thing that clears a hold.
 
-    Gate order: nothing held (``already``) -> no credit (``no_credit``; asked before the lock,
-    because it can make a web request) -> under ``BEGIN IMMEDIATE``, over budget
-    (``spend_ceiling``) -> every hold is cleared (``done``). Rows keep their id, so these jobs go
-    ahead of newer ones. A refusal clears nothing; a locked database is ``busy``. It launches
-    nothing itself: the next pass does. The connection must have no open transaction.
+    Gate order: nothing held (``already``) -> no credit and every held job needs it (``no_credit``;
+    asked before the lock, because it can make a web request) -> under ``BEGIN IMMEDIATE``, over budget
+    (``spend_ceiling``) -> the holds are cleared (``done``), except those of jobs that need credit
+    while there is none. Rows keep their id, so these jobs go ahead of newer ones. A refusal clears
+    nothing; a locked database is ``busy``. It launches nothing itself: the next pass does. The
+    connection must have no open transaction.
     """
-    from findajob.llm import free_mode
     from findajob.spend_ceiling import over_budget
 
     if db.in_transaction:
         raise RuntimeError("request_start_waiting_preps needs a connection with no open transaction")
     try:
         waiting = prep_queue.rows(db)
-        if all(row.hold_reason is None for row in waiting):
+        held = [row for row in waiting if row.hold_reason is not None]
+        if not held:
             return ActionResult("already")
-        if free_mode.credit_used_up(_queue_kinds(waiting)):
+        no_credit = _kinds_without_credit(waiting)
+        if _queue_kinds(held) <= no_credit:
             return ActionResult("no_credit")
         db.execute("BEGIN IMMEDIATE")
         if over_budget(db):
             db.rollback()
             return ActionResult("spend_ceiling")
-        count = prep_queue.release(db)
+        count = prep_queue.release(db, keep=[a for a, kind in QUEUE_KINDS.items() if kind in no_credit])
         db.commit()
     except sqlite3.OperationalError as exc:
         db.rollback()
@@ -3047,15 +3075,18 @@ def request_start_waiting_preps(db: sqlite3.Connection) -> ActionResult:
 def waiting_block(db: sqlite3.Connection) -> Literal["budget", "credit"] | None:
     """What stops the held jobs from being started now, for the pages; ``None`` when nothing does (#1523).
 
+    ``credit`` only when every held job needs a paid model: with one that does not, the start click
+    works, as in :func:`request_start_waiting_preps`.
+
     Read-only and sends no alert, but it can make a web request: call it only when a row is held,
     and never inside a transaction.
     """
-    from findajob.llm import free_mode
     from findajob.spend_ceiling import over_budget
 
     if over_budget(db):
         return "budget"
-    return "credit" if free_mode.credit_used_up(_queue_kinds(prep_queue.rows(db))) else None
+    held = [row for row in prep_queue.rows(db) if row.hold_reason is not None]
+    return "credit" if held and _queue_kinds(held) <= _kinds_without_credit(held) else None
 
 
 _INTERVIEW_NO_NOTES = (
