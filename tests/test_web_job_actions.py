@@ -716,10 +716,13 @@ def _queue(base: Path) -> list[tuple[str, str, str | None]]:
     return [tuple(r) for r in _q(base, "SELECT job_id, action, hold_reason FROM prep_queue ORDER BY id")]
 
 
-def _enqueue(base: Path, job_id: str, action: str, *, hold: str | None = None) -> None:
+def _enqueue(base: Path, job_id: str, action: str, *, hold: str | None = None, agreed: str | None = None) -> None:
     conn = sqlite3.connect(base / "pipeline.db")
     try:
-        conn.execute("INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, ?, ?)", (job_id, action, hold))
+        conn.execute(
+            "INSERT INTO prep_queue (job_id, action, hold_reason, agreed) VALUES (?, ?, ?, ?)",
+            (job_id, action, hold, agreed),
+        )
         conn.commit()
     finally:
         conn.close()
@@ -2096,14 +2099,14 @@ def test_a_waiting_redo_says_what_happens_to_what_the_job_has(
 ) -> None:
     drafts = make_folder(base, "drafts", {"Pat Doe Resume - Lakeside.md": "R", "Pat Doe Briefing - Lakeside.md": "B"})
     research = make_folder(base, "research", {"Pat Doe Briefing - Lakeside.md": "B"})
-    for fp, stage, folder, action, synthetic in (
-        ("d", "materials_drafted", drafts, "redo", 0),
-        ("r", "briefing_ready", research, "redo", 0),
-        ("o", "briefing_ready", research, "redo", 1),
-        ("w", "briefing_ready", research, "write", 0),
+    for fp, stage, folder, action, agreed, synthetic in (
+        ("d", "materials_drafted", drafts, "redo", "all", 0),
+        ("r", "briefing_ready", research, "redo", "research", 0),
+        ("o", "briefing_ready", research, "redo", "all", 1),
+        ("w", "briefing_ready", research, "write", None, 0),
     ):
         job_id = seed_job(base, fingerprint=fp, stage=stage, prep_folder_path=str(folder), synthetic=synthetic)
-        _enqueue(base, job_id, action, hold=hold)
+        _enqueue(base, job_id, action, hold=hold, agreed=agreed)
     said = {}
     for fp in ("d", "r", "o", "w"):
         text = visible_text(_actions_block(_page(client, fp=fp)))
