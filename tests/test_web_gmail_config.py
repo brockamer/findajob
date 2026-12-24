@@ -267,14 +267,27 @@ def test_a_new_password_gmail_never_saw_is_not_tested_on_every_page(client, logi
     _write_config()
     gmail_imap.save_state(gmail_imap.GmailState(**login))
 
-    saved = _save(client, gmail_imap.TestResult.CONNECTION_ERROR, **{_PW: "ponmlkjihgfedcba"})
+    form = {"address": "user@gmail.com", _PW: "ponmlkjihgfedcba", "sender_allowlist": "jobalerts-noreply@linkedin.com"}
+    with patch("findajob.gmail_imap.imaplib.IMAP4_SSL", side_effect=TimeoutError()) as gmail:
+        saved = client.post("/config/gmail/save", data=form)
 
+    assert gmail.called
     assert _pill(saved.text) == "Connection error"
     assert gmail_imap.load_config().app_password == "ponmlkjihgfedcba"
     for page in ("/config/gmail/", "/config/", "/onboarding/gmail-config/1/"):
         html = client.get(page).text
         assert _pill(html) == "Saved (not tested)", page
         assert "Connection authorized" not in html and "App password rejected" not in html, page
+
+
+def test_the_old_login_result_is_cleared_before_the_new_password_is_stored(client):
+    """The other way round, a failed write could leave the new password with the old one's result."""
+    _write_config()
+    _write_state()
+    with patch("findajob.gmail_imap.save_config", side_effect=OSError("disk full")), pytest.raises(OSError):
+        _save(client, **{_PW: "ponmlkjihgfedcba"})
+    assert gmail_imap.load_config().app_password == _SAVED_PW
+    assert gmail_imap.load_state().last_login_at is None
 
 
 @pytest.mark.parametrize("result", list(gmail_imap.TestResult))
