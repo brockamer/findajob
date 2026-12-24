@@ -143,8 +143,8 @@ def test_post_upload_rejects_linkedin_preamble(client: TestClient, base_root: Pa
         files={"connections_csv": ("Connections.csv", io.BytesIO(payload), "text/csv")},
     )
     assert response.status_code == 400
-    # Error message must mention the preamble and how to fix it.
-    assert "Notes:" in response.text
+    # The message says how to fix it (#1628).
+    assert "If there are notes above the column names, delete them" in response.text
     assert not (base_root / "data" / "connections.csv").exists()
     assert not (base_root / "data" / ".onboarding-complete").exists()
 

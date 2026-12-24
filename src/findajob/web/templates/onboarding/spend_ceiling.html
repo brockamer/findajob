@@ -30,7 +30,8 @@
       (applications/week × 4.3 weeks × ${{ "%.2f" | format(per_prep_usd) }}/prep).
     </p>
 
-    <form method="post" action="/onboarding/spend-ceiling/{{ session_id }}/" class="space-y-4">
+    {# hx-boost="false": a refused form answers 400 with this page and its reason, which htmx would not show (#1628). #}
+    <form method="post" action="/onboarding/spend-ceiling/{{ session_id }}/" class="space-y-4" hx-boost="false">
       <input type="hidden" name="action" value="save" />
       <input type="hidden" name="voice_redact_failed" value="{{ voice_redact_failed or 0 }}" />
 
@@ -102,7 +103,7 @@
       Skipping leaves AI spending without a cap. You can set one later in Settings.
       A card on Next steps reminds you until you set one.
     </p>
-    <form method="post" action="/onboarding/spend-ceiling/{{ session_id }}/">
+    <form method="post" action="/onboarding/spend-ceiling/{{ session_id }}/" hx-boost="false">
       <input type="hidden" name="action" value="skip" />
       <input type="hidden" name="voice_redact_failed" value="{{ voice_redact_failed or 0 }}" />
       <button

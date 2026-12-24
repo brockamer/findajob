@@ -135,7 +135,7 @@ async def post_spend_ceiling_step(
                     "scoring_floor_usd": SCORING_FLOOR_USD,
                     "per_prep_usd": PER_PREP_USD,
                     "voice_redact_failed": voice_redact_flag.level(voice_redact_failed),
-                    "error": f"Invalid ceiling: {ceiling_override!r}. Enter a positive number (e.g. 50).",
+                    "error": "Enter an amount above 0, for example 50.",
                 },
                 status_code=400,
             )

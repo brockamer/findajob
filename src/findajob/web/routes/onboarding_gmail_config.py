@@ -97,51 +97,50 @@ def post_skip(session_id: str, request: Request) -> Response:
     return RedirectResponse(f"/onboarding/connections/{session_id}/", status_code=303)
 
 
+_NOT_SAVED = "Enter your Gmail address and app password and click Save, or click Skip for now."
+_NOT_SIGNED_IN = (
+    "findajob needs a working sign-in to your Gmail before you continue. Click Test connection to try again. "
+    "If you change the address or app password, click Save. Or click Skip for now."
+)
+
+
 @router.post("/{session_id}/finish", response_model=None)
 def post_finish(session_id: str, request: Request) -> HTMLResponse | Response:
     """Verify Gmail config + test passed, then advance to the connections gate.
 
     The user must have (a) saved a credential pair and (b) run a successful
     IMAP test (``state.last_login_at`` is set and ``state.last_error`` is
-    not ``auth_failed``). Otherwise re-render with a specific error.
+    not ``auth_failed``). Otherwise the reason is shown (#1628).
+
+    HTMX sends Continue and gets only the reason, for the slot above the button:
+    a new page would clear a typed app password, which Google shows once.
+    Without HTMX the answer is the whole page, or a plain redirect.
 
     On success this redirects to the connections gate; the sentinel is not
     written here — that responsibility moved to the connections gate (#571).
     """
     templates = request.app.state.templates
-    config = gmail_imap.load_config()
-    if config is None:
+    htmx = bool(request.headers.get("HX-Request"))
+    reason = None
+    if gmail_imap.load_config() is None:
+        reason = _NOT_SAVED
+    else:
+        state = gmail_imap.load_state()
+        if not state.last_login_at or state.last_error == "auth_failed":
+            reason = _NOT_SIGNED_IN
+
+    if reason is None:
+        location = f"/onboarding/connections/{session_id}/"
+        if htmx:
+            return Response(status_code=200, headers={"HX-Redirect": location})
+        return RedirectResponse(location, status_code=303)
+    if htmx:
         return templates.TemplateResponse(
-            request=request,
-            name="onboarding_gmail_config/index.html",
-            context=_ctx(
-                request,
-                session_id=session_id,
-                status="off",
-                validation_error=(
-                    "Save your Gmail credentials before continuing — Save "
-                    "runs the connection test. If you don't want Gmail "
-                    "ingestion, use Skip for now."
-                ),
-            ),
-            status_code=400,
+            request=request, name="gmail_config/_validation_error.html", context={"validation_error": reason}
         )
-    state = gmail_imap.load_state()
-    if not state.last_login_at or state.last_error == "auth_failed":
-        return templates.TemplateResponse(
-            request=request,
-            name="onboarding_gmail_config/index.html",
-            context=_ctx(
-                request,
-                session_id=session_id,
-                status=_derive_status(),
-                validation_error=(
-                    "Run Test connection successfully before continuing — "
-                    "the IMAP credentials must verify against Gmail at least "
-                    "once. If you'd rather come back to this later, use Skip "
-                    "for now."
-                ),
-            ),
-            status_code=400,
-        )
-    return RedirectResponse(f"/onboarding/connections/{session_id}/", status_code=303)
+    return templates.TemplateResponse(
+        request=request,
+        name="onboarding_gmail_config/index.html",
+        context=_ctx(request, session_id=session_id, status=_derive_status(), validation_error=reason),
+        status_code=400,
+    )

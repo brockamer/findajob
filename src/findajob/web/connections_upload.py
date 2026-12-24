@@ -26,6 +26,11 @@ REQUIRED_COLUMNS = ("First Name", "Last Name", "Company", "Position", "Connected
 # inside 16 MiB.
 MAX_BYTES = 16 * 1024 * 1024
 
+_UNREADABLE = (
+    "findajob can't read this file. Upload Connections.csv from inside the ZIP file "
+    "you got from LinkedIn, not the ZIP file itself."
+)
+
 
 def validate_connections_csv(raw: bytes) -> tuple[str | None, str]:
     """Validate header + size + encoding of an uploaded connections.csv.
@@ -41,35 +46,30 @@ def validate_connections_csv(raw: bytes) -> tuple[str | None, str]:
     """
     if len(raw) > MAX_BYTES:
         return (
-            f"Upload exceeds the {MAX_BYTES // (1024 * 1024)} MiB ceiling. "
-            "Re-export with the Connections-only option (smaller).",
+            f"This file is too big (more than {MAX_BYTES // (1024 * 1024)} MB). "
+            "Export it again from LinkedIn and choose only Connections.",
             "",
         )
 
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
-        return (
-            "We couldn't read the file as UTF-8 text. Make sure you uploaded "
-            "the Connections.csv from inside the LinkedIn data-export ZIP, "
-            "not the ZIP itself.",
-            "",
-        )
+        return (_UNREADABLE, "")
 
     reader = csv.reader(io.StringIO(text))
     try:
         header = next(reader)
     except StopIteration:
-        return ("The file is empty. Re-export from LinkedIn and try again.", "")
+        return ("This file is empty. Export it again from LinkedIn and try again.", "")
+    except csv.Error:  # old Mac line endings, or one huge field
+        return (_UNREADABLE, "")
 
     missing = [col for col in REQUIRED_COLUMNS if col not in header]
     if missing:
         return (
-            f"The first row of the CSV is missing required columns: {', '.join(missing)}. "
-            "Expected the LinkedIn Connections export header — "
-            "First Name, Last Name, Company, Position, Connected On, URL. "
-            "If your file has a 'Notes:' preamble at the top, delete those lines "
-            "(plus the blank line that follows) so the column headers are on row 1.",
+            "The first row of this file should have LinkedIn's column names, but these are missing: "
+            f"{', '.join(missing)}. If there are notes above the column names, delete them and the "
+            "blank line below them, then upload the file again.",
             "",
         )
 
