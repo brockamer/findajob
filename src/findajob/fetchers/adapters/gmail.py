@@ -103,8 +103,9 @@ class GmailLinkedInAdapter:
         now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         if self._since_days is None:
             state = gmail_imap.apply_read(state, outcome, "alerts")
-        else:
-            # A backfill moves to the highest email it found and leaves a held stretch alone.
+        elif state.alerts_held_since is None and state.last_uidvalidity in (0, outcome.new_uidvalidity):
+            # A backfill moves to the highest email it found. Not past a held stretch, which has mail
+            # still to read, and not after a renumbering, where the old position means nothing.
             state = replace(state, last_uid=outcome.new_uid, last_uidvalidity=outcome.new_uidvalidity)
         gmail_imap.save_state(
             replace(

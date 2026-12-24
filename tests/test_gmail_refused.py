@@ -399,10 +399,30 @@ def test_a_backfill_leaves_a_held_stretch_alone(setup: Path, monkeypatch: pytest
     box.mail = {501: reader.a, 502: reader.b}
     box.refused_emails = {501}
     reader.run(box)
-    held = _held(reader)
+    before = gmail_imap.load_state()
+    assert before.alerts_held_since is not None
     reader.run(box, since_days=14)
     assert box.downloaded == [502, 502]  # a backfill reads everything it finds
-    assert _held(reader) == held
+    after = gmail_imap.load_state()
+    assert _held(reader) == (before.alerts_held_since, before.alerts_held_uids)
+    # Not moved past 501, which Gmail has not given yet.
+    assert (after.last_uid, after.last_uidvalidity) == (before.last_uid, before.last_uidvalidity) == (500, 7)
+
+
+@pytest.mark.parametrize(("saved_validity", "expected"), [(7, (502, 7)), (6, (900, 6))])
+def test_a_backfill_moves_the_position_only_in_its_own_numbering(
+    setup: Path, monkeypatch: pytest.MonkeyPatch, saved_validity: int, expected: tuple[int, int]
+) -> None:
+    """After a renumbering the old, higher position with the new number would hide the new alerts."""
+    reader = Reader("alerts", monkeypatch)
+    gmail_imap.save_state(
+        gmail_imap.GmailState(last_uid=500 if saved_validity == 7 else 900, last_uidvalidity=saved_validity)
+    )
+    box = Mailbox()
+    box.mail = {502: reader.a}
+    reader.run(box, since_days=14)
+    state = gmail_imap.load_state()
+    assert (state.last_uid, state.last_uidvalidity) == expected
 
 
 @pytest.mark.parametrize("how", ["card", "setup link"])
