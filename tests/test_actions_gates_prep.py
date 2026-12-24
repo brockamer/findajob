@@ -1319,11 +1319,51 @@ class TestRequestInterview:
         assert (r.stage_changed, r.launch_note) == (True, "already_running")
         assert _stage(db) == "interview"
 
-    def test_spend_refusal_changes_nothing(self, db, popen_calls, spend_refuses):
-        _job(db, "applied")
+    @pytest.mark.parametrize("stage", ["applied", "response_received", "offer"])
+    @pytest.mark.parametrize("notes", [True, False])
+    def test_a_used_up_budget_records_the_stage_but_does_not_launch(
+        self, db, popen_calls, spend_refuses, free_refuses, researched, stage, notes
+    ):
+        _job(db, stage, folder=researched, briefing=True)
+        if notes:
+            (researched / "Tester Interview Prep - Acme - Sr Ops - 20260513-120000.md").write_text("Notes.")
+        assert actions.request_interview(db, "fp") == ActionResult(
+            "done",
+            stage="interview",
+            stage_changed=True,
+            launch_note="over_budget",
+            sentence=actions.INTERVIEW_OVER_BUDGET_NOTES_KEPT if notes else actions.INTERVIEW_OVER_BUDGET,
+        )
+        assert _stage(db) == "interview"
+        assert _audit_rows(db, "id_fp") == 1
+        assert _tasks(db) == [] and popen_calls == [] and free_refuses == []
+
+    def test_a_used_up_budget_at_interview_changes_nothing(self, db, popen_calls, spend_refuses, researched):
+        _job(db, "interview", folder=researched, briefing=True)
+        assert actions.request_interview(db, "fp") == ActionResult("spend_ceiling", spend=SPEND)
+        _assert_untouched(db, popen_calls, stage="interview")
+
+    @pytest.mark.parametrize("stage", ["applied", "interview"])
+    def test_a_run_already_going_is_named_before_the_budget(self, db, popen_calls, spend_refuses, researched, stage):
+        _job(db, stage, folder=researched, briefing=True)
+        db.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('id_fp', 'interview_prep', 'running')")
+        db.commit()
         r = actions.request_interview(db, "fp")
-        assert (r.outcome, r.spend) == ("spend_ceiling", SPEND)
-        _assert_untouched(db, popen_calls, stage="applied")
+        assert (r.outcome, r.stage_changed, r.launch_note) == ("done", stage == "applied", "already_running")
+        assert _stage(db) == "interview" and popen_calls == []
+
+    @pytest.mark.parametrize("case", ["no_research", "folder_unreadable", "posting_missing"])
+    @pytest.mark.parametrize("stage", ["applied", "interview"])
+    def test_what_is_missing_is_named_before_the_budget(self, db, popen_calls, spend_refuses, researched, stage, case):
+        if case == "folder_unreadable":
+            _spoil_the_briefing(researched)
+        folder = None if case == "no_research" else researched
+        posting = None if case == "posting_missing" else REAL_POSTING
+        _job(db, stage, folder=folder, briefing=case == "posting_missing", jd=posting)
+        r = actions.request_interview(db, "fp")
+        assert (r.outcome, r.stage_changed, r.launch_note) == ("done", stage == "applied", case)
+        assert "budget" not in (r.sentence or "")
+        assert _stage(db) == "interview" and popen_calls == []
 
     def test_free_refusal_still_records_the_stage_but_does_not_launch(self, db, popen_calls, free_refuses, researched):
         _job(db, "applied", folder=researched, briefing=True)
@@ -1379,16 +1419,8 @@ class TestRequestInterview:
         _job(db, "applied", folder=researched, briefing=True)
         assert actions.request_interview(db, "fp").launch_note == "free_refused"
 
-    def test_default_order_unknown_fingerprint_before_spend(self, db, spend_refuses):
+    def test_unknown_fingerprint_before_spend(self, db, spend_refuses):
         assert actions.request_interview(db, "nope").outcome == "not_found"
-
-    def test_refusals_first_spend_before_lookup(self, db, spend_refuses):
-        assert actions.request_interview(db, "nope", refusals_first=True).outcome == "spend_ceiling"
-
-    def test_refusals_first_without_a_refusal_matches_the_default(self, db, popen_calls):
-        assert actions.request_interview(db, "nope", refusals_first=True).outcome == "not_found"
-        _job(db, "applied")
-        assert actions.request_interview(db, "fp", refusals_first=True).outcome == "done"
 
 
 # ── interview prep without research (#1585) ───────────────────────────────────

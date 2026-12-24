@@ -975,6 +975,9 @@ def interview(
         error = "interview_no_research"
     elif error is None and result.launch_note == "folder_unreadable":
         error = "folder_unreadable"
+    elif error is None and result.launch_note == "over_budget":
+        kept = result.sentence == actions.INTERVIEW_OVER_BUDGET_NOTES_KEPT
+        error = "interview_over_budget_notes_kept" if kept else "interview_over_budget"
     if error in _MOVED_NOTICES and result.stage_changed:
         error += "_moved"
     return _back(fingerprint, error=error, origin=origin)

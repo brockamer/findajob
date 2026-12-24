@@ -766,14 +766,14 @@ class TestSourceStages:
             db.commit()
 
         if name == "interview":
-            # request_interview reads its own row; the spend check runs between that read and the write.
-            real_spend = actions._spend_refusal
+            # request_interview reads its own row; the job moves between that read and the write.
+            real_write = actions._transition_stage
 
-            def racing_spend(conn: sqlite3.Connection):
+            def racing_write(*args, **kwargs):
                 move()
-                return real_spend(conn)
+                return real_write(*args, **kwargs)
 
-            monkeypatch.setattr(actions, "_spend_refusal", racing_spend)
+            monkeypatch.setattr(actions, "_transition_stage", racing_write)
         else:
             real = actions._transition_job
 

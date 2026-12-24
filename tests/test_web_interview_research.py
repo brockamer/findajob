@@ -423,6 +423,67 @@ def test_interview_scheduled_says_why_it_started_nothing(
     assert_plain(html)
 
 
+OVER_BUDGET = (
+    "Marked as interviewing. Your monthly budget is used up, so findajob hasn't started your interview notes. "
+    "You can start them next month, or sooner if you raise the budget."
+)
+OVER_BUDGET_NOTES_KEPT = (
+    "Marked as interviewing. Your monthly budget is used up, so findajob didn't update your interview notes. "
+    "The ones you have are still here."
+)
+NO_POSTING = "Marked as interviewing. We couldn't make your interview notes because the saved job description is"
+
+
+@pytest.mark.parametrize("page", ["job page", "old board"])
+@pytest.mark.parametrize(
+    ("state", "sentence"),
+    [
+        (STATES["no-notes"], OVER_BUDGET),
+        (STATES["outreach-with-approved-research"], OVER_BUDGET),
+        (STATES["complete"], OVER_BUDGET_NOTES_KEPT),
+        (STATES["missing"], MARKED + NO_RESEARCH),
+        (STATES["unreadable"], MARKED + UNREADABLE),
+        (State((), files=BRIEFING, has_posting=False), NO_POSTING),
+    ],
+    ids=["no-notes", "outreach", "earlier-notes", "no-research", "unreadable", "no-posting"],
+)
+def test_a_used_up_budget_still_saves_the_interview(
+    base: Path,
+    client: TestClient,
+    popen_calls: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    state: State,
+    sentence: str,
+    page: str,
+) -> None:
+    _seed(base, monkeypatch, state, stage="applied")
+    refusal = LaunchGateRefusal(ceiling_usd=50.0, current_sum_usd=51.0)
+    monkeypatch.setattr("findajob.spend_ceiling.check_launch_gate", lambda _db: refusal)
+    if page == "job page":
+        r = client.post("/jobs/fp/interview")
+        assert r.status_code == 303
+        html = _page(client, r.headers["location"])
+        found = re.search(r'<p class="job-notice" role="status">(.*?)</p>\s*(<p>.*?</p>)?', html, re.S)
+        assert found is not None
+        said = html_lib.unescape(found.group(1))
+        assert ("See spending" in (found.group(2) or "")) is ("budget" in sentence)
+        assert_plain(html)
+    else:
+        r = client.post("/board/jobs/fp/interview", headers={"HX-Request": "true"})
+        assert r.status_code == 200
+        said = html_lib.unescape(r.text)
+    assert sentence in said
+    assert ("budget" in said) is ("budget" in sentence)
+
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        assert conn.execute("SELECT stage FROM jobs WHERE fingerprint='fp'").fetchone()[0] == "interview"
+        assert conn.execute("SELECT COUNT(*) FROM background_tasks").fetchone()[0] == 0
+    finally:
+        conn.close()
+    assert popen_calls == []
+
+
 # ── reading the page ───────────────────────────────────────────────────────────
 
 

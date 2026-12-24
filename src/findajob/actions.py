@@ -1222,6 +1222,17 @@ def reset_prep_to_briefing_ready(
     return True
 
 
+def _only_an_empty_briefing(stored: str) -> bool:
+    """Whether the job's folder is known to hold no research and nothing else a reset could lose (#1621).
+
+    "Briefing ready" offers drafts, which are paid for and would have no research behind them. ``False`` when
+    the briefing cannot be read, and when the folder also holds drafts or interview files: a reset to
+    ``scored`` clears the path, which would take those off the job's page.
+    """
+    companies = os.path.join(BASE, "companies")
+    return research_state(stored, companies) == "missing" and folder_contents(stored, companies) in ("none", "gone")
+
+
 def reset_stranded_prep(
     conn: sqlite3.Connection,
     job_id: str,
@@ -1238,7 +1249,8 @@ def reset_stranded_prep(
 
     The target is ``briefing_ready`` (``prep_folder_path`` kept) only when the
     stored folder holds a briefing on disk (:func:`findajob.prep.briefing.find_briefing`);
-    otherwise ``scored`` with ``prep_folder_path`` cleared. The stage audit row
+    otherwise ``scored`` with ``prep_folder_path`` cleared. An empty briefing file with nothing else
+    beside it does not count (:func:`_only_an_empty_briefing`, #1621). The stage audit row
     commits with the ``UPDATE``.
 
     A briefing folder under a stage directory (``companies/_waitlisted/``,
@@ -1265,7 +1277,7 @@ def reset_stranded_prep(
     restored = _restore_research_redo(conn, job_id, guard, (seen_stage_updated, stored))
     if restored is not None:
         return restored or None
-    briefing = find_briefing(stored) if stored else None
+    briefing = find_briefing(stored) if stored and not _only_an_empty_briefing(stored) else None
     target = "briefing_ready" if briefing is not None else "scored"
     new_path: str | None = stored if target == "briefing_ready" else None
     move_from: str | None = None
@@ -2170,7 +2182,9 @@ def claim_prep_slot(
     row another writer moved since the read is therefore never pulled into prep, and a run
     that still owns the job (Phase B under ``--phase=all`` runs at ``briefing_ready``) is
     never claimed over. The audit row's ``old_value`` is always true. ``blocked_by`` is the task
-    kinds that refuse the claim: Redo adds the ones that write into the folder it deletes.
+    kinds that refuse the claim: Redo adds the ones that write into the folder it deletes. The row must
+    also not be archived (#1621): the user may have archived it since the caller read it, and an
+    archived job offers only Bring back.
 
     On a successful claim the stage audit row is written *inside the claim's
     transaction* (``audit_old_value`` → ``prep_in_progress``, attributed to
@@ -2181,13 +2195,13 @@ def claim_prep_slot(
     ``UPDATE`` until both land, then re-evaluates to 0 rows. Callers must therefore
     NOT write their own stage audit row — doing so would double it.
 
-    **The queue (#1523).** ``queue_id`` is the ``prep_queue`` row a queued start claims from;
-    a direct click passes none. With one, the same ``UPDATE`` also requires that row to still
-    be this job's and in line, so a row that was taken out, held or replaced claims nothing,
-    and the job not to be archived; and the cap counts jobs at ``prep_in_progress`` *or* with
-    a running prep task, because Redo and "Bring back and research" go on writing drafts after
-    the stage moves on. Every won claim, direct or queued, deletes the job's row in the claim's
-    transaction, so one row launches at most once even without the ``prep_queue_leave`` trigger.
+    **The queue (#1523).** ``queue_id`` is the ``prep_queue`` row a queued start claims from; a
+    direct click passes none. With one, the same ``UPDATE`` also requires that row to still be
+    this job's and in line, so a row that was taken out, held or replaced claims nothing; and the
+    cap counts jobs at ``prep_in_progress`` *or* with a running prep task, because Redo and "Bring
+    back and research" go on writing drafts after the stage moves on. Every won claim, direct or
+    queued, deletes the job's row in the claim's transaction, so one row launches at most once
+    even without the ``prep_queue_leave`` trigger.
 
     Returns one of:
       ``"claimed"``       — this caller won; stage is now ``prep_in_progress`` and
@@ -2196,7 +2210,7 @@ def claim_prep_slot(
       ``"queue_full"``    — claim missed and the concurrency cap is saturated.
       ``"invalid_stage"`` — claim missed because the stage was not claimable
                             (e.g. a concurrent caller already claimed it, or the row is
-                            no longer at the stage the caller read).
+                            no longer at the stage the caller read), or the job is archived.
 
     The miss disambiguation re-reads the in-flight count purely to pick the right
     response (queue the job vs an idempotent row); the claim itself is authoritative, so a
@@ -2212,14 +2226,11 @@ def claim_prep_slot(
         busy_sql = (
             f"SELECT COUNT(*) FROM jobs AS busy WHERE busy.stage='prep_in_progress' OR {running_prep_sql('busy.id')}"
         )
-        row_sql = (
-            " AND jobs.archived_at IS NULL"
-            " AND EXISTS (SELECT 1 FROM prep_queue WHERE id = ? AND job_id = jobs.id AND hold_reason IS NULL)"
-        )
+        row_sql = " AND EXISTS (SELECT 1 FROM prep_queue WHERE id = ? AND job_id = jobs.id AND hold_reason IS NULL)"
         row_params = (queue_id,)
     cur = db.execute(
         f"UPDATE jobs SET stage='prep_in_progress', stage_updated=?, updated_at=? "
-        f"WHERE id=? AND stage {op} ({placeholders}) AND stage=? "
+        f"WHERE id=? AND stage {op} ({placeholders}) AND stage=? AND jobs.archived_at IS NULL "
         f"AND NOT {running_task_sql('jobs.id', blocked_by)} "
         f"AND ({busy_sql}) < ?" + row_sql,
         (now, now, job_id, *from_stages, audit_old_value, MAX_CONCURRENT_PREPS, *row_params),
@@ -2258,7 +2269,9 @@ def _reset_after_launch_failure(db: sqlite3.Connection, job_id: str, kind: str, 
         keep_briefing = kind == "prep_phase_b"
         if not keep_briefing and research_redo_origin(db, job_id) is None:
             row = db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
-            keep_briefing = bool(row and row[0] and find_briefing(row[0]) is not None)
+            keep_briefing = bool(
+                row and row[0] and not _only_an_empty_briefing(row[0]) and find_briefing(row[0]) is not None
+            )
         if keep_briefing:
             reset_prep_to_briefing_ready(db, job_id, reason=reason, task_id=task_id, require_running=False)
         else:
@@ -2710,16 +2723,17 @@ class ActionResult:
     :func:`request_start_waiting_preps`."""
     sentence: str | None = None
     """The free-mode sentence on ``free_refused``, the words of ``folder_unreadable``, and what an interview
-    ``launch_note`` says. With ``no_research`` and ``folder_unreadable`` it is the whole notice, with
-    :data:`INTERVIEW_MARKED` already in front when the stage moved; with the other notes it is not."""
+    ``launch_note`` says. With ``no_research``, ``folder_unreadable`` and ``over_budget`` it is the whole
+    notice, with :data:`INTERVIEW_MARKED` already in front when the stage moved; with the other notes it is not."""
     stage_changed: bool = False
     """``request_interview`` only: the call moved the job into ``interview``."""
     launch_note: (
-        Literal["free_refused", "already_running", "posting_missing", "no_research", "folder_unreadable"] | None
+        Literal["free_refused", "already_running", "posting_missing", "no_research", "folder_unreadable", "over_budget"]
+        | None
     ) = None
     """``request_interview`` only: why no interview-prep run was started. ``no_research``: the company was
     never researched, which needs its own click (:func:`request_interview_research`). ``folder_unreadable``:
-    findajob cannot tell whether it was."""
+    findajob cannot tell whether it was. ``over_budget``: the stage moved and the monthly budget is used up."""
     held: bool = False
     """``queued`` only: the job already had a row and it is held, so it does not start by itself."""
     missing: Literal["source", "target"] | None = None
@@ -3592,6 +3606,16 @@ INTERVIEW_FOLDER_UNREADABLE = (
     "It started nothing, so you don't pay twice."
 )
 """Said when the job's folder cannot be read, so nothing is started (#1585)."""
+INTERVIEW_OVER_BUDGET = (
+    f"{INTERVIEW_MARKED}Your monthly budget is used up, so findajob hasn't started your interview notes. "
+    "You can start them next month, or sooner if you raise the budget."
+)
+"""Said when the stage moved and the budget stopped the notes (#1612)."""
+INTERVIEW_OVER_BUDGET_NOTES_KEPT = (
+    f"{INTERVIEW_MARKED}Your monthly budget is used up, so findajob didn't update your interview notes. "
+    "The ones you have are still here."
+)
+"""The same, for a job that has notes from an earlier run."""
 
 
 def interview_research_state(db: sqlite3.Connection, job: Any) -> "InterviewResearch":
@@ -3610,39 +3634,44 @@ def _interview_run_going(db: sqlite3.Connection, job_id: str) -> bool:
     return bool(db.execute(f"SELECT {running_task_sql('?', ('interview_prep',))}", (job_id,)).fetchone()[0])
 
 
-def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_first: bool = False) -> ActionResult:
+def _has_interview_notes(job: Any) -> bool:
+    """Whether the job's folder holds interview notes. ``False`` when it cannot be listed. Reads only."""
+    try:
+        folder = resolve_prep_folder(job["prep_folder_path"], os.path.join(BASE, "companies"))
+        names = os.listdir(folder) if folder else []
+    except (OSError, ValueError):  # ValueError: a NUL byte in the path
+        return False
+    return any(" Interview Prep - " in name and name.endswith((".md", ".docx")) for name in names)
+
+
+def request_interview(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     """Mark a job as Interviewing and start (or refresh) its interview prep.
 
-    Callers: board ``/interview`` (``refusals_first=True``) and the job page
-    "Interview scheduled".
+    Callers: board ``/interview`` and the job page "Interview scheduled".
 
-    Gate order, default: unknown fingerprint (``not_found``) -> a stage outside
-    :data:`INTERVIEW_FROM` (``wrong_stage``) -> spend ceiling (refuses everything, so
-    nothing changes) -> the stage moves to ``interview`` when it is not there already
+    Gate order: unknown fingerprint (``not_found``) -> a stage outside
+    :data:`INTERVIEW_FROM` (``wrong_stage``) -> the stage moves to ``interview`` when it is not there already
     (a record, not LLM work; the write needs the stage read here, and a miss is named
     by :func:`_missed_write`) -> the company research is not there or cannot be told
     (:func:`interview_research_state`; no spend) -> a missing posting (a non-synthetic job whose stored posting is a
-    fetch stand-in or under the prep floor; ``launch_note='posting_missing'``, no spend) -> free
-    mode (``interview_prep``) -> the launch, which is
-    atomic on the running task row (#1171). With ``refusals_first=True`` (the board's
-    order) the spend ceiling comes before the lookup.
+    fetch stand-in or under the prep floor; ``launch_note='posting_missing'``, no spend) -> spend
+    ceiling (``already_running`` instead while a run is going) -> free mode (``interview_prep``) -> the launch, which is
+    atomic on the running task row (#1171).
 
     The result is ``done`` with ``stage_changed`` set when the stage moved. Without
     research only the launch stops: ``launch_note='already_running'`` while a run is going,
     otherwise ``'no_research'`` or ``'folder_unreadable'`` with the whole notice as ``sentence``.
     Buying the research is :func:`request_interview_research`, on its own click. A
     missing posting stops only the launch (``launch_note='posting_missing'``, with
-    :func:`interview_posting_sentence` as ``sentence``). A free-mode refusal stops only the launch
+    :func:`interview_posting_sentence` as ``sentence``). A used-up monthly budget stops only the launch
+    when the stage moved (``launch_note='over_budget'``, with the whole notice as ``sentence``, #1612); on
+    a job already at ``interview`` there is nothing to record, so it is the ``spend_ceiling`` refusal.
+    A free-mode refusal stops only the launch
     (``launch_note='free_refused'``, with
     ``sentence``), and a run already in flight starts nothing
     (``launch_note='already_running'``): a re-click regenerates the artifact
     unless a run is live.
     """
-    if refusals_first:
-        refused = _spend_refusal(db)
-        if refused is not None:
-            return refused
-
     job = db.execute(
         "SELECT id, fingerprint, title, company, url, stage, synthetic, raw_jd_text, archived_at, prep_folder_path "
         "FROM jobs WHERE fingerprint=?",
@@ -3652,11 +3681,6 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
         return ActionResult("not_found")
     if job["stage"] not in INTERVIEW_FROM:
         return ActionResult("wrong_stage", stage=job["stage"])
-
-    if not refusals_first:
-        refused = _spend_refusal(db)
-        if refused is not None:
-            return refused
 
     stage_changed = job["stage"] != "interview"
     if stage_changed:
@@ -3684,6 +3708,19 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
             stage_changed=stage_changed,
             launch_note="posting_missing",
             sentence=interview_posting_sentence(job),
+        )
+    refused = _spend_refusal(db)
+    if refused is not None:
+        if _interview_run_going(db, job["id"]):  # "hasn't started your notes" would not be true
+            return ActionResult("done", stage="interview", stage_changed=stage_changed, launch_note="already_running")
+        if not stage_changed:
+            return refused
+        return ActionResult(
+            "done",
+            stage="interview",
+            stage_changed=True,
+            launch_note="over_budget",
+            sentence=INTERVIEW_OVER_BUDGET_NOTES_KEPT if _has_interview_notes(job) else INTERVIEW_OVER_BUDGET,
         )
     free = _free_refusal("interview_prep")
     if free is not None:

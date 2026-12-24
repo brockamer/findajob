@@ -25,6 +25,8 @@ from findajob.actions import (
     INTERVIEW_FOLDER_UNREADABLE,
     INTERVIEW_MARKED,
     INTERVIEW_NO_RESEARCH,
+    INTERVIEW_OVER_BUDGET,
+    INTERVIEW_OVER_BUDGET_NOTES_KEPT,
     INTERVIEW_POSTING_MISSING,
     INTERVIEW_POSTING_PASTE,
     POST_APPLICATION_STAGES,
@@ -172,6 +174,8 @@ NOTICES: dict[str, str] = {
     "interview_paste_posting_moved": INTERVIEW_MARKED + INTERVIEW_POSTING_PASTE,
     "interview_no_research": INTERVIEW_NO_RESEARCH,
     "interview_no_research_moved": INTERVIEW_MARKED + INTERVIEW_NO_RESEARCH,
+    "interview_over_budget": INTERVIEW_OVER_BUDGET,
+    "interview_over_budget_notes_kept": INTERVIEW_OVER_BUDGET_NOTES_KEPT,
     "folder_unreadable": INTERVIEW_FOLDER_UNREADABLE,
     "folder_unreadable_moved": INTERVIEW_MARKED + INTERVIEW_FOLDER_UNREADABLE,
     "posting_too_short": POSTING_TOO_SHORT,
@@ -208,8 +212,8 @@ def notice(code: str) -> str:
 
 
 def is_budget_notice(text: str) -> bool:
-    """True for the budget-used-up sentence: its notice carries a "See spending" button."""
-    return text == BUDGET_USED_UP
+    """True for a sentence that says the budget is used up: its notice carries a "See spending" button."""
+    return text in (BUDGET_USED_UP, INTERVIEW_OVER_BUDGET, INTERVIEW_OVER_BUDGET_NOTES_KEPT)
 
 
 def done_notice(code: str) -> str:

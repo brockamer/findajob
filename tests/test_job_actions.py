@@ -839,6 +839,8 @@ EXPECTED_CODES = {
     "interview_paste_posting_moved",
     "interview_no_research",
     "interview_no_research_moved",
+    "interview_over_budget",
+    "interview_over_budget_notes_kept",
     "folder_unreadable",
     "folder_unreadable_moved",
 }
@@ -852,6 +854,14 @@ def test_the_notice_codes_are_the_fixed_list():
 
 def test_the_approved_sentences_are_used_as_written():
     assert ja.notice("spend_ceiling") == "Your monthly budget is used up."
+    assert ja.notice("interview_over_budget") == (
+        "Marked as interviewing. Your monthly budget is used up, so findajob hasn't started your interview notes. "
+        "You can start them next month, or sooner if you raise the budget."
+    )
+    assert ja.notice("interview_over_budget_notes_kept") == (
+        "Marked as interviewing. Your monthly budget is used up, so findajob didn't update your interview notes. "
+        "The ones you have are still here."
+    )
     assert ja.notice("redo_no_posting") == (
         "findajob can't redo these drafts because the saved job description is missing or too short. "
         "Your drafts are unchanged."

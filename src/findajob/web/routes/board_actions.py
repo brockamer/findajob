@@ -530,8 +530,8 @@ def interview(
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
-    # The spend refusal (402) comes before the 404 here (``refusals_first=True``).
-    result = actions_module.request_interview(db, fingerprint, refusals_first=True)
+    # A used-up budget is a 402 only on a job already at Interviewing; otherwise the stage is recorded (#1612).
+    result = actions_module.request_interview(db, fingerprint)
     error = _refusal_error(result)
     if error is not None:
         raise error
@@ -555,7 +555,7 @@ def interview(
     elif result.launch_note == "no_research":
         # For this and the next, ``sentence`` already starts with "Marked as interviewing. " when the stage moved.
         message = f"{result.sentence} {_OPEN_THE_JOB}"
-    elif result.launch_note == "folder_unreadable":
+    elif result.launch_note in ("folder_unreadable", "over_budget"):
         message = result.sentence
     elif result.launch_note == "already_running":
         refused = "Interview prep is already running; no new run started."

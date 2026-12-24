@@ -254,7 +254,7 @@ def test_redo_at_interview_launches_the_notes_again_and_comes_back_to_the_page(
 def test_redo_at_interview_stops_at_the_spend_ceiling(
     client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seed_job(base, stage="interview")
+    seed_job(base, stage="interview", prep_folder_path=_research(base))
     launched: list[str] = []
     monkeypatch.setattr(actions, "_launch_interview_prep_subprocess", lambda _db, job: launched.append("x"))
     _spend_refuses(monkeypatch)
@@ -619,7 +619,6 @@ def _free_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
         ("write", "briefing_ready"),
         ("redo-drafts", "materials_drafted"),
         ("bring-back-research", "waitlisted"),
-        ("interview", "applied"),
         ("interview-research", "interview"),
     ],
 )
@@ -1245,6 +1244,7 @@ def test_every_code_a_route_can_send_has_a_sentence(monkeypatch: pytest.MonkeyPa
     codes |= set(job_actions.FREE_KINDS)  # the interview route's own free code
     codes |= {"interview_no_posting", "interview_no_posting_moved"}  # the interview route's own codes
     codes |= {"interview_paste_posting", "interview_paste_posting_moved"}
+    codes |= {"interview_over_budget", "interview_over_budget_notes_kept"}
     assert {"stale", "prep_running", "redo_no_posting", "spend_ceiling", "undo_expired", "pick_job"} <= codes
     codes |= {f"{code}_moved" for code in jobs_routes._MOVED_NOTICES} | {"interview_no_research"}
     assert {"missing_target", "free_prep", "free_drafts", "free_interview", "free_interview_research"} <= codes
