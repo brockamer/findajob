@@ -39,6 +39,7 @@ def score_null_manual_review_rows(
           AND relevance_score IS NULL
           AND stage_updated > ?
           AND (dupe_of = '' OR dupe_of IS NULL)
+        ORDER BY rowid
         LIMIT ?
         """,
         (cutoff, limit),
