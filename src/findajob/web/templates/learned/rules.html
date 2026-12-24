@@ -28,6 +28,7 @@
 <section class="rules-section" id="in-use">
   <h2 class="label">{{ t.IN_USE }}</h2>
   {% if notice %}<p class="job-notice" role="status">{{ notice }}</p>{% endif %}
+  {% if rules_unreadable %}<div class="card pad"><p>{{ rules_unreadable }}</p></div>{% endif %}
   {% if rules or my_rules or setup_rules %}
   <ul class="card pad learned-rules">
     {%- for rule in rules %}
@@ -63,7 +64,7 @@
     </li>
     {%- endfor %}
   </ul>
-  {% else %}
+  {% elif not rules_unreadable %}
     <div class="card pad"><p>{{ t.NO_RULES_IN_USE }}</p></div>
   {% endif %}
 </section>

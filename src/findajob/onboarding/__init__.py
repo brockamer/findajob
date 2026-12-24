@@ -15,6 +15,7 @@ from __future__ import annotations
 from findajob.onboarding.injector import (
     DiscoveryStatus,
     InjectResult,
+    RulesUnusable,
     inject,
     is_complete,
     mark_complete,
@@ -28,6 +29,7 @@ __all__ = [
     "InjectResult",
     "OnboardingSmokeCheckFailed",
     "ParsedEmission",
+    "RulesUnusable",
     "inject",
     "is_complete",
     "mark_complete",

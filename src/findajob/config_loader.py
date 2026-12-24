@@ -194,6 +194,12 @@ class ConfigError(Exception):
     """Raised when a config file is malformed (bad YAML, bad regex, wrong shape)."""
 
 
+# What the regex compiler raises on a pattern it cannot use: a repeat count that is too large is an
+# OverflowError, very deep nesting a RecursionError, and flags that exclude each other a ValueError, not a
+# ``re.error``. Catch these wherever a rule from a file or from the user is compiled (#1420).
+REGEX_ERRORS = (re.error, ValueError, OverflowError, RecursionError)
+
+
 class PatternError(ConfigError):
     """A title pattern the prefilter cannot use: it does not compile, breaks the joined rule, or is empty-matching."""
 
@@ -399,7 +405,7 @@ def load_hard_reject_patterns() -> tuple[list[tuple[str, str]], list[str]]:
                 raise ConfigError(f"prefilter_rules.yaml: pattern in '{category}' is not a string: {p!r}")
             try:
                 re.compile(p)
-            except re.error as e:
+            except REGEX_ERRORS as e:
                 raise ConfigError(
                     f"prefilter_rules.yaml: invalid regex in hard_rejects['{category}']: {p!r} — {e}"
                 ) from e
@@ -587,9 +593,11 @@ def load_excluded_employers() -> tuple[frozenset[str], re.Pattern[str] | None]:
     saves take effect on the next request without a process restart (#729).
     """
     data = _safe_load_yaml(_EXCLUDED_EMPLOYERS_PATH, "excluded_employers.yaml")
-    if data is None:
-        return (frozenset(), None)
+    return (frozenset(), None) if data is None else _build_excluded_employers(data)
 
+
+def _build_excluded_employers(data: dict) -> tuple[frozenset[str], re.Pattern[str] | None]:
+    """Validate a parsed ``excluded_employers.yaml`` mapping and compile it: (exact_set, regex_re)."""
     exact = data.get("exact", []) or []
     if not isinstance(exact, list):
         raise ConfigError(f"excluded_employers.yaml: 'exact' must be a list, got {type(exact).__name__}")
@@ -998,6 +1006,7 @@ def save_excluded_employers(exact: tuple[str, ...], regex: tuple[str, ...]) -> N
       - No duplicate `exact` entries (case-insensitive, post-strip)
       - Each `regex` entry: non-empty after strip, compiles via re.compile
       - No duplicate `regex` entries (post-strip)
+      - The `regex` entries still compile together, as the scorer joins them (#1420)
 
     Empty `exact` and empty `regex` are both valid — yields an explicit
     `exact: []\\nregex: []\\n` no-op file (operator-configured "no exclusions").
@@ -1016,7 +1025,7 @@ def save_excluded_employers(exact: tuple[str, ...], regex: tuple[str, ...]) -> N
     for p in cleaned_regex:
         try:
             re.compile(p)
-        except re.error as e:
+        except REGEX_ERRORS as e:
             raise ConfigError(f"excluded_employers: invalid regex {p!r} — {e}") from e
 
     lines = []
@@ -1033,6 +1042,11 @@ def save_excluded_employers(exact: tuple[str, ...], regex: tuple[str, ...]) -> N
     else:
         lines.append("regex: []")
     body = "\n".join(lines) + "\n"
+    # Each entry compiles alone, but the scorer joins them: refuse a set it could not use (#1420).
+    from findajob import rule_files  # it imports this module
+
+    if (problem := rule_files.problem_in(rule_files.EXCLUDED_EMPLOYERS, body)) is not None:
+        raise ConfigError(rule_files.not_saved(problem))
 
     _EXCLUDED_EMPLOYERS_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
@@ -1063,16 +1077,19 @@ def _matches_empty_span(pattern: str) -> bool:
 
 
 def _read_rules_mapping() -> dict:
-    """The parsed ``prefilter_rules.yaml`` as a mapping (``{}`` when the file is missing).
+    """The parsed ``prefilter_rules.yaml`` as a mapping (``{}`` when the file is missing or blank).
 
     Raises ConfigError on a YAML error or a top level that is not a mapping. Shared by
     :func:`add_prefilter_title_pattern` and :func:`prefilter_title_pattern_present`.
     """
     if not _RULES_PATH.exists():
         return {}
+    text = _RULES_PATH.read_text()  # OSError and UnicodeError pass: the callers answer them
+    if not text.strip():
+        return {}
     try:
-        data = yaml.safe_load(_RULES_PATH.read_text()) or {}
-    except yaml.YAMLError as e:
+        data = yaml.safe_load(text) or {}
+    except Exception as e:  # noqa: BLE001 - see _safe_load_yaml
         raise ConfigError(f"prefilter_rules.yaml: YAML parse error: {e}") from e
     if not isinstance(data, dict):
         raise ConfigError(f"prefilter_rules.yaml: top-level must be a mapping, got {type(data).__name__}")
@@ -1221,7 +1238,7 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
     _check_one_line(cleaned)
     try:
         re.compile(cleaned)
-    except re.error as e:
+    except REGEX_ERRORS as e:
         raise PatternError(f"prefilter_rules: invalid regex {cleaned!r} — {e}") from e
     if _matches_empty_span(cleaned):
         raise PatternError(f"prefilter_rules: pattern {cleaned!r} matches an empty span")
@@ -1292,12 +1309,7 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
 
     if not _RULES_PATH.exists():
         raise RuleNotFound("prefilter_rules.yaml: file does not exist — nothing to remove")
-    try:
-        data = yaml.safe_load(_RULES_PATH.read_text()) or {}
-    except yaml.YAMLError as e:
-        raise ConfigError(f"prefilter_rules.yaml: YAML parse error: {e}") from e
-    if not isinstance(data, dict):
-        raise ConfigError(f"prefilter_rules.yaml: top-level must be a mapping, got {type(data).__name__}")
+    data = _read_rules_mapping()
 
     hard_rejects = data.get("hard_rejects") or {}
     if not isinstance(hard_rejects, dict):
@@ -1518,12 +1530,14 @@ def _reset_cache() -> None:
 
 def _safe_load_yaml(path: Path, label: str) -> dict | None:
     """Read YAML. Returns None if file missing (with warning) or empty.
-    Raises ConfigError on parse error or non-mapping top-level."""
+    Raises ConfigError on a file that cannot be read, a parse error or a non-mapping top-level."""
     try:
         text = path.read_text()
     except FileNotFoundError:
         _warn_once(f"config/{label} missing — prefilter will be a no-op for this config")
         return None
+    except (OSError, UnicodeError) as e:
+        raise ConfigError(f"config/{label}: cannot be read: {type(e).__name__}") from e
 
     if not text.strip():
         _warn_once(f"config/{label} is empty — prefilter will be a no-op for this config")
@@ -1531,7 +1545,7 @@ def _safe_load_yaml(path: Path, label: str) -> dict | None:
 
     try:
         data = yaml.safe_load(text)
-    except yaml.YAMLError as e:
+    except Exception as e:  # noqa: BLE001 - a value the reader cannot build raises ValueError, KeyError and others
         raise ConfigError(f"config/{label}: YAML parse error: {e}") from e
 
     if data is None:
@@ -1552,11 +1566,11 @@ def _compile_patterns(patterns: list[str], path: Path, label: str) -> re.Pattern
     for p in patterns:
         try:
             re.compile(p)
-        except re.error as e:
+        except REGEX_ERRORS as e:
             raise ConfigError(f"{path.name}: invalid regex in {label}: {p!r} — {e}") from e
     try:
         return re.compile("|".join(f"(?:{p})" for p in patterns), re.IGNORECASE)
-    except re.error as e:  # each is valid alone, but not inside its group or beside the others
+    except REGEX_ERRORS as e:  # each is valid alone, but not inside its group or beside the others
         shown = repr(patterns[0]) if len(patterns) == 1 else f"{len(patterns)} patterns together"
         raise ConfigError(f"{path.name}: invalid regex in {label}: {shown} — {e}") from e
 

@@ -310,6 +310,7 @@ rule_exceptions:
 - findajob writes this key when you choose **Show only the ones like the good matches** on a flagged rule, and clears it with **Hide those jobs too**. You can also edit it by hand.
 - Two entries for one rule merge. An entry for a rule that is not in the file does nothing. Removing a rule drops its entry, and a rule added again starts with none.
 - A missing key in an entry, a wrong type or a pattern that does not compile makes the whole file unreadable, as a bad suppressor does.
+- **An unreadable file stops scoring.** findajob joins the `hard_rejects` patterns into one, so a pattern can be valid alone and still break the set: an inline flag such as `(?i)dock` (case is ignored anyway), or one group name used twice. While the file can't be used, no job is scored; Next steps and the health check say so, and the waiting jobs are scored by the first run after the fix. `/config/` and onboarding refuse to save such a file (`findajob.rule_files`). The same holds for `excluded_employers.yaml`.
 - Other keys in an entry are ignored and kept when findajob rewrites the file. The log gets `rule_exceptions_unknown_key` with their names.
 - **Rolling back the image.** A version without `rule_exceptions` loads the file, ignores the key and hides everything the rule matches. If that version then adds or removes a rule, the exceptions are lost; otherwise they work again after the next upgrade. Jobs already restored keep their scores.
 

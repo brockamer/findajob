@@ -26,7 +26,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
-from findajob import user_rules
+from findajob import rule_files, user_rules
 from findajob.config_loader import (
     ConfigError,
     add_prefilter_title_pattern,
@@ -115,6 +115,8 @@ def exclude_apply(
     if locus not in ("title", "jd"):
         return _render_error(request, row, "Invalid locus — must be 'title' or 'jd'")
 
+    if locus == "title" and rule_files.title_rules_broken():  # broken before this pattern (#1420)
+        return _render_error(request, row, rule_files.CANNOT_ADD)
     try:
         if locus == "title":
             # A rule with this text that was narrowed must hide them all again, as with "Hide jobs like this"

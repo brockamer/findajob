@@ -28,7 +28,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import search_pause, user_rules
+from findajob import rule_files, search_pause, user_rules
 from findajob.config_loader import ConfigError, load_hard_reject_patterns, load_rule_exceptions
 from findajob.db import read_snapshot
 from findajob.timeutil import local_tz, local_zoneinfo, today_local
@@ -136,7 +136,7 @@ def learned_page(
             "rules": card.rules,
             "my_rules": card.mine,
             "setup_rules": card.setup,
-            "rules_line": card.line,
+            "rules_line": rule_files.TITLE_RULES_UNREADABLE if rule_files.title_rules_broken() else card.line,
             "companies": companies,
             "emails": emails,
         },
