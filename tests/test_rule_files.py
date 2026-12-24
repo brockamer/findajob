@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from findajob import config_loader, rule_files
 from findajob.rule_files import EXCLUDED_EMPLOYERS, TITLE_RULES, Problem, problem_in
 from tests.job_page_seed import client_for, make_base, seed_job
+from tests.plain_copy import assert_plain
 from tests.test_health_check_search_pause import _run as run_health_check
 from tests.test_onboarding_finalize_402 import _prepare_finalize_ready_session
 from tests.test_onboarding_injector import _MIN_FILES
@@ -371,6 +372,7 @@ def test_the_health_check_is_quiet_about_good_files(tmp_path, monkeypatch, files
 def test_the_card_names_the_rule_and_leaves_after_a_good_save(client, files) -> None:
     files(INLINE_FLAG)
     page = client.get("/next/").text
+    assert_plain(page)
     assert rule_files.CARD_TITLE in page
     assert "It can&#39;t read your title rules, the list that hides jobs by their title." in page
     assert "The rule it can&#39;t use: “(?i)dock”. New jobs are kept" in page
@@ -388,6 +390,7 @@ def test_the_card_names_the_rule_and_leaves_after_a_good_save(client, files) -> 
 def test_two_broken_files_give_one_card(client, files) -> None:
     files("hard_rejects: [\n", BAD_LIST)
     page = client.get("/next/").text
+    assert_plain(page)
     assert page.count(rule_files.CARD_TITLE) == 1
     assert "by their title, or your list of excluded employers." in page
     assert "The entry it can&#39;t use: “(?i)Beta”." in page
@@ -412,6 +415,7 @@ def test_the_rules_pages_do_not_say_no_rules(client, files, url: str, text: str)
     page = client.get(url).text
     assert "findajob can&#39;t read your title rules right now. Next steps has a button to fix them." in page
     assert "No rules hide jobs yet" not in page
+    assert_plain(page)
     files(GOOD)
     assert "can&#39;t read your title rules" not in client.get(url).text
 

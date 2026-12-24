@@ -136,7 +136,7 @@ def title_rules_broken() -> bool:
 
 # ── Words ─────────────────────────────────────────────────────────────────────
 
-CARD_TITLE = "findajob has stopped scoring new jobs"
+CARD_TITLE = "findajob has stopped judging new jobs"
 FIX_RULES = "Fix the rules"
 FIX_LIST = "Fix the list"
 TITLE_RULES_UNREADABLE = "findajob can't read your title rules right now. Next steps has a button to fix them."
@@ -163,7 +163,7 @@ def card_line(problems: Sequence[Problem]) -> str:
     names = [_NAME_ON_CARD[p.file] for p in problems]
     parts = [f"It can't read {names[0]}." if len(names) == 1 else f"It can't read {names[0]}, or {names[1]}."]
     parts += [f"The {_ENTRY[p.file]} it can't use: “{_shown(p.entry)}”." for p in problems if p.entry is not None]
-    parts.append(f"New jobs are kept, and findajob scores them at the next search after {_fixed(problems)}.")
+    parts.append(f"New jobs are kept, and findajob judges them at the next search after {_fixed(problems)}.")
     parts.append("If you're not sure how, ask the person who runs your findajob.")
     return " ".join(parts)
 
