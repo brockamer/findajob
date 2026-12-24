@@ -16,9 +16,11 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from findajob import config_loader
+from findajob import config_loader, user_rules
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
+from tests.job_page_seed import _connect, client_for, make_base, seed_job
+from tests.plain_copy import visible_text
 
 
 @pytest.fixture
@@ -191,3 +193,74 @@ def test_post_jd_missing_section_in_profile_surfaces_error(client: TestClient, p
     )
     assert resp.status_code == 200
     assert "section" in resp.text.lower()
+
+
+def test_adding_a_rule_that_was_narrowed_takes_its_exceptions_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The answer stays "duplicate", but the rule hides everything it matches again (#1537)."""
+    base = make_base(tmp_path, monkeypatch)
+    rules = base / "config" / "prefilter_rules.yaml"
+    monkeypatch.setattr(config_loader, "_RULES_PATH", rules)
+    pattern = r"\bdevelopment\s+director\b"
+    rules.write_text(
+        f"hard_rejects:\n  operator_added:\n    - '{pattern}'\n"
+        f"rule_exceptions:\n  - category: operator_added\n    pattern: '{pattern}'\n"
+        "    except:\n      - '\\bcommunitys?\\b'\n"
+    )
+    config_loader._reset_cache()
+    seed_job(base, fingerprint="fp1", url="https://example.org/fp1", title="Development Director")
+
+    resp = client_for(base).post(
+        "/board/jobs/fp1/exclude",
+        data={"locus": "title", "pattern": f" {pattern} "},
+        headers={"HX-Request": "true"},
+    )
+
+    assert resp.status_code == 200 and "duplicate pattern" in resp.text
+    assert config_loader.load_rule_exceptions() == {}
+    conn = _connect(base)
+    try:
+        assert [r[0] for r in conn.execute("SELECT decision FROM title_rule_decisions")] == ["kept"]
+    finally:
+        conn.close()
+
+
+def test_a_narrowed_rule_whose_exceptions_cannot_be_cleared_says_it_was_not_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = make_base(tmp_path, monkeypatch)
+    rules = base / "config" / "prefilter_rules.yaml"
+    monkeypatch.setattr(config_loader, "_RULES_PATH", rules)
+    pattern = r"\bdevelopment\s+director\b"
+    rules.write_text(
+        f"hard_rejects:\n  operator_added:\n    - '{pattern}'\n"
+        f"rule_exceptions:\n  - category: operator_added\n    pattern: '{pattern}'\n"
+        "    except:\n      - '\\bcommunitys?\\b'\n"
+    )
+    config_loader._reset_cache()
+    seed_job(base, fingerprint="fp1", url="https://example.org/fp1", title="Development Director")
+    monkeypatch.setattr(user_rules, "request_clear_title_rule_exceptions", lambda *_a: "not_saved")
+    before = rules.read_text()
+
+    resp = client_for(base).post(
+        "/board/jobs/fp1/exclude",
+        data={"locus": "title", "pattern": pattern},
+        headers={"HX-Request": "true"},
+    )
+
+    text = visible_text(resp.text)
+    assert resp.status_code == 200
+    assert "findajob couldn't save that change. Please try again." in text and "duplicate" not in text
+    assert rules.read_text() == before
+
+
+def test_an_ordinary_duplicate_does_not_go_to_the_gate(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def clear(*args: object) -> None:
+        raise AssertionError("a rule without exceptions has nothing to clear")
+
+    monkeypatch.setattr(user_rules, "request_clear_title_rule_exceptions", clear)
+    data = {"locus": "title", "pattern": r"\bsales\b"}
+    client.post("/board/jobs/fp1/exclude", data=data)
+    resp = client.post("/board/jobs/fp1/exclude", data=data)
+    assert resp.status_code == 200 and "duplicate pattern" in resp.text

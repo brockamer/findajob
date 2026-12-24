@@ -8,7 +8,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from findajob import paths, search_pause
-from findajob.config_loader import ConfigError, load_hard_reject_patterns
+from findajob.config_loader import ConfigError, load_hard_reject_patterns, load_rule_exceptions
 from findajob.fetchers import dead_boards_store
 from findajob.fetchers.adapters.registry import SkippedSource
 from findajob.fetchers.board_health import listed_addresses
@@ -214,7 +214,9 @@ def _prefilter_target_overlap_issues(profile_text: str) -> list[str]:
     suppressor co-occurring with one role in that list must not cancel an
     unrelated hard-reject match on a different role in the same list —
     checking the suppressor against the whole line (instead of the matched
-    phrase) would hide a real conflict (#1265 F1).
+    phrase) would hide a real conflict (#1265 F1). A rule's own exceptions
+    (``rule_exceptions``, #1537) cancel that rule alone, over the same text
+    a suppressor is checked against.
 
     A job title can itself contain a comma ("Director, Platform
     Engineering"), and production matches it whole. So each line also gets
@@ -233,6 +235,7 @@ def _prefilter_target_overlap_issues(profile_text: str) -> list[str]:
 
     try:
         rules, suppressor_patterns = load_hard_reject_patterns()
+        rule_exceptions = load_rule_exceptions()
     except ConfigError:
         return ["WARN: prefilter_rules.yaml unreadable — target-role overlap check skipped"]
     if not rules:
@@ -247,6 +250,12 @@ def _prefilter_target_overlap_issues(profile_text: str) -> list[str]:
 
     matches: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
+
+    def cancelled(category: str, pattern: str, text: str) -> bool:
+        own = rule_exceptions.get((category, pattern.strip()), ())
+        return any(sup.search(text) for sup in compiled_suppressors) or any(
+            re.search(e, text, re.IGNORECASE) for e in own
+        )
 
     def record(category: str, pattern: str) -> None:
         key = (category, pattern)
@@ -263,7 +272,7 @@ def _prefilter_target_overlap_issues(profile_text: str) -> list[str]:
             for category, pattern in rules:
                 if not re.search(pattern, phrase, re.IGNORECASE):
                     continue
-                if any(sup.search(phrase) for sup in compiled_suppressors):
+                if cancelled(category, pattern, phrase):
                     continue
                 record(category, pattern)
         # Whole-line pass for rules that only match across a comma (#1285).
@@ -277,7 +286,7 @@ def _prefilter_target_overlap_issues(profile_text: str) -> list[str]:
                 if "," not in m.group(0):
                     continue
                 span = _touched_phrases(line, m.start(), m.end())
-                if any(sup.search(span) for sup in compiled_suppressors):
+                if cancelled(category, pattern, span):
                     continue
                 record(category, pattern)
                 break

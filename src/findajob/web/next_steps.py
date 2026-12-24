@@ -45,7 +45,8 @@ from findajob import cost_rollups, user_rules
 from findajob.background_tasks import PREP_TASK_KINDS, running_prep_sql
 from findajob.openrouter_credits import CreditLookup
 from findajob.timeutil import local_tz, local_zoneinfo, parse_utc
-from findajob.title_rule_audit import FlaggedRule, flagged_rules
+from findajob.title_rule_audit import FlaggedRule, Rule, flagged_rules
+from findajob.title_rule_narrow import NoOffer, Offer
 from findajob.web import (
     all_jobs,
     decide,
@@ -167,6 +168,7 @@ RULE_CHECK_LINE_ONE = "{words}. findajob checked a few jobs this rule hid, and 1
 RULE_CHECK_SUMMARY = "{n} rules may be hiding jobs you'd want"
 SHOW_AGAIN = learned.SHOW_AGAIN
 KEEP_HIDING = learned.KEEP_HIDING
+NARROW = learned.NARROW
 HIDE_THEM = rule_button_words.HIDE_THEM
 SKIP = rule_button_words.SKIP
 
@@ -185,6 +187,8 @@ NOTICES: dict[str, str] = {
     "stale": STALE,
     "update_failed": UPDATE_FAILED,
     "rule_gone": learned.NOTICES["rule_gone"],
+    "rule_changed": learned.NOTICES["rule_changed"],
+    "rule_not_saved": learned.NOTICES["rule_not_saved"],
     "resume_failed": pause_words.RESUME_FAILED,
 }
 RULE_SKIPPED = "OK, findajob will keep showing them. It will ask again only if you pass on more jobs like these."
@@ -227,6 +231,7 @@ TWO_MORE_SETUP = " Two more setup items are waiting."
 # Where each button goes: the page that already does the job (D4).
 SHOW_URL = "/learned/title-rules/{id}/show"
 KEEP_URL = "/learned/title-rules/{id}/keep"
+NARROW_URL = "/learned/title-rules/{id}/narrow"
 REJECTIONS_URL = "/board/rejections-review/"
 RULES_URL = "/board/filter-proposals/"
 HOW_TO_UPDATE_URL = "/docs/operations/install-docker#updating"
@@ -414,7 +419,7 @@ def page_notice(
 
     An error code is read from :data:`NOTICES`, then from ``job_actions.NOTICES``; ``done`` shows
     ``update_started``, ``search_resumed`` (worded by ``when``, the next search's time or ``None``) and the
-    two title-rule answers (``learned.rule_notice``, worded by ``n``, the validated count of good matches
+    title-rule answers (``learned.rule_notice``, worded by ``n``, the validated count of good matches
     that came back). A code in the wrong parameter and any unknown value
     show nothing and are never echoed. An error wins over ``done``.
     """
@@ -424,7 +429,7 @@ def page_notice(
         sentence = NOTICES.get(error) or job_actions.notice(error)
         if sentence:
             return sentence
-    if done in ("rule_shown", "rule_kept"):
+    if done in learned.TITLE_RULE_DONE:
         return learned.rule_notice(done, n)
     if done in ("restore_paused", "restore_resumed"):
         # Shown only while it is still true: a reload or bookmark after the pause changed again shows nothing.
@@ -856,13 +861,22 @@ def rule_steps(db: sqlite3.Connection) -> tuple[Step, ...]:
     return tuple(_rule_card(r) for r in rows)
 
 
-def rule_check_steps(flagged: Sequence[FlaggedRule]) -> tuple[Step, ...]:
+def rule_check_steps(
+    flagged: Sequence[FlaggedRule],
+    offers: Mapping[Rule, Offer | NoOffer] | None = None,
+    exceptions: Mapping[Rule, Sequence[str]] | None = None,
+) -> tuple[Step, ...]:
     """A card per title rule that may be hiding good matches, or one summary card (#1474).
 
     Up to ``PER_KIND_MAX`` rules each get a card in plain words, with "Show these jobs again" and "Keep
     hiding them" as plain forms to the two title-rule routes. More than that become one summary card that
     opens Learned, where each rule can be undone. The count in a line is ``FlaggedRule.good``, never the
     number of titles. A card's key is the rule's id, the summary's is ``rule_check:all``.
+
+    ``offers`` and ``exceptions`` are by ``(category, pattern)``. A card with an offer has a third button
+    between the two and says which words it would let through; without one it says why (#1537), and keeps the
+    button only when the rule already lets every good match through (:func:`learned.offer_seen`). A rule
+    missing from ``offers`` gets neither. The summary card has none of this.
     """
     if not flagged:
         return ()
@@ -879,15 +893,25 @@ def rule_check_steps(flagged: Sequence[FlaggedRule]) -> tuple[Step, ...]:
     cards: list[Step] = []
     for rule in flagged:
         rid = user_rules.rule_id(rule.category, rule.pattern)
-        words = learned.rule_words(rule.pattern, rule.titles)
         template = RULE_CHECK_LINE_ONE if rule.good == 1 else RULE_CHECK_LINE
+        key = (rule.category, rule.pattern)
+        offer = (offers or {}).get(key)
+        current = (exceptions or {}).get(key, ())
+        line = template.format(words=learned.rule_words(rule.pattern, rule.titles, current), n=rule.good)
+        if note := learned.offer_note(offer, current):
+            line = f"{line} {note}"
+        narrow: tuple[Action, ...] = ()
+        if seen := learned.offer_seen(offer, current):
+            fields = (("next", "next"), ("seen", seen))
+            narrow = (Action(NARROW, NARROW_URL.format(id=rid), method="post", fields=fields),)
         cards.append(
             _step(
                 RULE_CHECK,
                 rid,
                 RULE_CHECK_TITLE,
-                template.format(words=words, n=rule.good),
+                line,
                 Action(SHOW_AGAIN, SHOW_URL.format(id=rid), "primary", method="post", fields=(("next", "next"),)),
+                *narrow,
                 Action(KEEP_HIDING, KEEP_URL.format(id=rid), method="post", fields=(("next", "next"),)),
             )
         )
@@ -1114,6 +1138,7 @@ def build(
     can_update: bool = False,
     sources_empty: bool = False,
     title_rules: Sequence[tuple[str, str]] = (),
+    exceptions: Mapping[Rule, Sequence[str]] | None = None,
     paused: bool = False,
 ) -> Home:
     """The whole page. The route supplies the clock, the setup facts and the search facts, so this stays pure.
@@ -1135,6 +1160,8 @@ def build(
     ``title_rules`` is the ``(category, pattern)`` pairs of the rules file, read by the route before the
     snapshot; the rules that keep hiding good matches get a card (:func:`rule_check_steps`), right after the
     suggested-rule cards. The main cards come in the order of D2, and ``count`` is how many there are.
+    ``exceptions`` is the rules' own exceptions from the same file, read with ``title_rules``; offers are
+    worked out only for flagged rules that get their own card (#1537).
     ``paused`` is ``search_pause.is_paused(base_root)``, read by the route before the snapshot (#1467).
     """
     ready = ready_steps(db, kept, reasons)
@@ -1153,9 +1180,15 @@ def build(
     spent = (
         cost_rollups.spend_this_month(db, zone, now=now.replace(tzinfo=ZoneInfo(zone))) if ceiling is not None else 0.0
     )
+    flagged = flagged_rules(db, title_rules) if title_rules else []
+    excepted = exceptions or {}
+    offers: dict[Rule, Offer | NoOffer] = {}
+    if len(flagged) <= PER_KIND_MAX:  # more than that is one summary card, which offers nothing
+        keys = [(f.category, f.pattern) for f in flagged]
+        offers = learned.offers_for(db, keys, excepted, now=now.replace(tzinfo=ZoneInfo(zone)))
     also = (
         *rules,
-        *rule_check_steps(flagged_rules(db, title_rules) if title_rules else ()),
+        *rule_check_steps(flagged, offers, excepted),
         *money_steps(spending.budget_state(spent, ceiling), credit),
         *setup_steps(
             update=update,

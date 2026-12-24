@@ -134,6 +134,12 @@ def test_settings_page_paused_without_a_date_or_time(
     assert "since" not in text.split("Your search is paused.")[1].split("findajob isn't")[0]
 
 
+def test_the_classic_settings_page_draws_resume_as_a_button(client: TestClient, base: Path) -> None:
+    _pause(base)
+    form = _form(client.get("/settings/pause/").text, "/settings/pause/resume")
+    assert form is not None and "border-slate-300" in form and 'class="btn' not in form
+
+
 def test_settings_page_resume_failed_shows_the_sentence(client: TestClient, base: Path) -> None:
     _pause(base)
     assert FAILED in visible_text(client.get("/settings/pause/?action_error=resume_failed").text)

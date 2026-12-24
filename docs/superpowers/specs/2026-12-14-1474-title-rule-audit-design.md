@@ -301,7 +301,7 @@ because both read the same "Not open to" line too broadly, is not found.
 
 ## Follow-ups
 
-- #1537: narrow a title rule instead of removing it, with per-rule exceptions (Low).
+- #1537: narrow a title rule instead of removing it, with per-rule exceptions (Low). Plan: [`2026-12-22-1537-narrow-title-rule.md`](../plans/2026-12-22-1537-narrow-title-rule.md).
 
 ## Decisions made during implementation
 

@@ -97,7 +97,7 @@ action is the `request_*` gate function first (built on a `findajob.actions`
 helper), then the web handlers. Confirming a rejection email, with or without
 a different job picked, is one gate, `request_record_rejection_email`, called by
 both the rejection-email page and the Next steps card. Accepting an offer is one gate, `request_accept_offer`; "accepted" is not a stage but an `offer_accepted` row in `audit_log` on a job at Offer. Removing a title rule, any title rule, whatever wrote it, goes through
-`findajob.user_rules.request_remove_title_rule`, the one removal gate, from Learned, Next steps and the rules page. "No, this one's fine" on a job the learning trial ranked lower is `findajob.actions.request_keep_learned_score` (job page, `POST /jobs/{fingerprint}/score-fine`): the gate writes the score back and the operator mark, never a `feedback_log` row, and the web recompute hooks (`actions.recompute_learned_scores`) do nothing unless `FINDAJOB_LEARNED_ADJUSTMENT=on`. The one exception is Undo on a suggested rule, from the rules page or from Learned (both post to the `filter_proposals` revert route), which calls `filter_proposals.revert_proposal` because the proposal's status has to change with the rule.
+`findajob.user_rules.request_remove_title_rule`, the one removal gate, from Learned, Next steps and the rules page. In the app, a rule's exceptions are added by one gate, `user_rules.request_narrow_title_rule`, and cleared by `user_rules.request_clear_title_rule_exceptions` (removing a rule drops them too). "No, this one's fine" on a job the learning trial ranked lower is `findajob.actions.request_keep_learned_score` (job page, `POST /jobs/{fingerprint}/score-fine`): the gate writes the score back and the operator mark, never a `feedback_log` row, and the web recompute hooks (`actions.recompute_learned_scores`) do nothing unless `FINDAJOB_LEARNED_ADJUSTMENT=on`. The one exception is Undo on a suggested rule, from the rules page or from Learned (both post to the `filter_proposals` revert route), which calls `filter_proposals.revert_proposal` because the proposal's status has to change with the rule.
 Which transitions spawn generator subprocesses (prep, interview prep, speculative research) is in [`docs/architecture/board-lifecycle.md`](docs/architecture/board-lifecycle.md).
 
 ### Path Resolution
@@ -122,7 +122,7 @@ A RapidAPI adapter sends every request through `findajob.fetchers.rapidapi_quota
 
 ### Hard Rejects are Code
 `scorer_prefilter.py` handles hard rejects deterministically before any LLM call.
-Stage 1: title regex → score 1, no LLM. Location gate (#1217): a US state, country or
+Stage 1: title regex → score 1, no LLM. A rule's own `rule_exceptions` (#1537) cancel that rule only; `context_suppressors` cancel every rule. Location gate (#1217): a US state, country or
 non-US region outside `config/target_locations.txt` → score 2, `location_mismatch`, no LLM.
 Stage 2: in-domain + no JD → score 5/6, no LLM.
 The location gate is a recognizer, not a matcher: it compares states and countries, never

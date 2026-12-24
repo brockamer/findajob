@@ -566,3 +566,95 @@ class TestLocationGate:
 
     def test_location_defaults_to_empty(self, denver_targets):
         assert prefilter_score("Product Manager", "Acme", True) == (None, None)
+
+
+# ── A title rule's own exceptions (#1537) ─────────────────────────────────────
+
+_DIRECTOR = r"\bprogram\s+director\b"
+_FOOD = r"\bfood\s+bank\b"
+
+
+def _narrowed_config(tmp_path, monkeypatch, *, rules, exceptions=(), suppressors=()):
+    """Write a rules file: ``rules`` and ``exceptions`` as (category, pattern[, excepts]) tuples."""
+    import yaml
+
+    hard: dict[str, list[str]] = {}
+    for category, pattern in rules:
+        hard.setdefault(category, []).append(pattern)
+    data = {
+        "hard_rejects": hard,
+        "context_suppressors": list(suppressors),
+        "rule_exceptions": [{"category": c, "pattern": p, "except": list(e)} for c, p, e in exceptions],
+    }
+    path = tmp_path / "rules.yaml"
+    path.write_text(yaml.safe_dump(data))
+    monkeypatch.setattr(config_loader, "_RULES_PATH", path)
+    config_loader._reset_cache()
+
+
+class TestRuleExceptions:
+    def test_an_excepted_title_passes_its_own_rule_only(self, tmp_path, monkeypatch):
+        _narrowed_config(
+            tmp_path,
+            monkeypatch,
+            rules=[("a", _DIRECTOR)],
+            exceptions=[("a", _DIRECTOR, [r"\bgrants?\b"])],
+        )
+        assert _hard_reject_match("Grant Program Director") is None
+        assert _hard_reject_match("GRANTS PROGRAM DIRECTOR") is None
+        assert _hard_reject_match("Youth Program Director") == "Program Director"
+
+    @pytest.mark.parametrize("other_is_narrowed", [False, True])
+    @pytest.mark.parametrize("other_first", [False, True])
+    def test_another_rule_still_hides_it_and_is_the_one_named(
+        self, tmp_path, monkeypatch, other_is_narrowed, other_first
+    ):
+        rules = [("a", _DIRECTOR), ("b", _FOOD)]
+        exceptions = [("a", _DIRECTOR, [r"\bgrants?\b"])]
+        if other_is_narrowed:
+            exceptions.append(("b", _FOOD, [r"\bvolunteer\b"]))
+        _narrowed_config(tmp_path, monkeypatch, rules=rules[::-1] if other_first else rules, exceptions=exceptions)
+        assert _hard_reject_match("Grant Program Director, Food Bank") == "Food Bank"
+        result, _ = prefilter_score("Grant Program Director, Food Bank", "Example Corp", True)
+        assert result is not None and result["ai_notes"] == 'Pre-filter hard reject: title matched "Food Bank"'
+
+    def test_the_same_pattern_in_a_second_category_still_hides(self, tmp_path, monkeypatch):
+        _narrowed_config(
+            tmp_path,
+            monkeypatch,
+            rules=[("a", _DIRECTOR), ("b", _DIRECTOR)],
+            exceptions=[("a", _DIRECTOR, [r"\bgrants?\b"])],
+        )
+        assert _hard_reject_match("Grant Program Director") == "Program Director"
+
+    def test_context_suppressors_still_override_every_rule(self, tmp_path, monkeypatch):
+        _narrowed_config(
+            tmp_path,
+            monkeypatch,
+            rules=[("a", _DIRECTOR), ("b", _FOOD)],
+            exceptions=[("a", _DIRECTOR, [r"\bgrants?\b"])],
+            suppressors=[r"\binterim\b"],
+        )
+        assert _hard_reject_match("Interim Youth Program Director, Food Bank") is None
+
+    def test_a_title_no_single_rule_matches_stays_rejected(self, tmp_path, monkeypatch):
+        # "(?(1)...)" reads the first group of the joined rule, which is another rule's once they are joined.
+        conditional = r"()(?(1)never|qq)"
+        _narrowed_config(
+            tmp_path,
+            monkeypatch,
+            rules=[("a", r"(xx)y"), ("b", conditional), ("c", _DIRECTOR)],
+            exceptions=[("c", _DIRECTOR, [r"\bgrants?\b"])],
+        )
+        reject_re, _ = config_loader.load_hard_reject_rules()
+        title = "qq opening"
+        assert reject_re.search(title) is not None
+        assert not config_loader.title_pattern_matches(conditional, title)
+        assert _hard_reject_match(title) == "qq"
+
+    def test_a_file_without_exceptions_never_reaches_the_second_step(self, tmp_path, monkeypatch):
+        from findajob import scorer_prefilter
+
+        _narrowed_config(tmp_path, monkeypatch, rules=[("a", _DIRECTOR)])
+        monkeypatch.setattr(scorer_prefilter, "_still_hidden_by", lambda *_: pytest.fail("second step"), raising=False)
+        assert _hard_reject_match("Grant Program Director") == "Program Director"

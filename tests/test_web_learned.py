@@ -454,14 +454,18 @@ def test_only_the_rule_forms_are_unsafe_under_learned(base: Path) -> None:
     ]
     assert sorted(found) == [
         ("POST", "/learned/my-rules/{rule_id}/undo"),
+        ("POST", "/learned/title-rules/{rule_id}/hide-all"),
         ("POST", "/learned/title-rules/{rule_id}/keep"),
+        ("POST", "/learned/title-rules/{rule_id}/narrow"),
         ("POST", "/learned/title-rules/{rule_id}/show"),
     ]
     paths = sorted(route.path for route in app.routes if route.path.startswith("/learned"))  # type: ignore[attr-defined]
     assert paths == [
         "/learned/",
         "/learned/my-rules/{rule_id}/undo",
+        "/learned/title-rules/{rule_id}/hide-all",
         "/learned/title-rules/{rule_id}/keep",
+        "/learned/title-rules/{rule_id}/narrow",
         "/learned/title-rules/{rule_id}/show",
     ]
 

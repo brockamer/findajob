@@ -157,7 +157,7 @@ Next steps is the home page: `/` opens it, and so does the first item of the top
 | **Help findajob learn: is this a rejection?** | A possible rejection email. **Yes, it's a rejection**, **No**, **Different job…** or **Applied outside findajob** (see [Auto-detected company rejections](#auto-detected-company-rejections-boardrejections-review)) |
 | **Researching {Company}** / **Writing drafts for {Company}** | Work in progress; the page refreshes itself every 10 seconds while it runs |
 | **findajob suggests a rule** | **Hide them** or **Skip**. A rule that would also hide good matches you haven't looked at yet opens the rules page first, which says so, and nothing is hidden until you confirm |
-| **A rule may be hiding jobs you'd want** | findajob checked a few jobs a title rule hid and some looked like good matches. **Show these jobs again** removes the rule and brings those jobs back; **Keep hiding them** leaves it, and findajob asks again only if more good matches turn up. More than three of these become one card that opens Learned |
+| **A rule may be hiding jobs you'd want** | findajob checked a few jobs a title rule hid and some looked like good matches. **Show these jobs again** removes the rule and brings those jobs back; **Keep hiding them** leaves it, and findajob asks again only if more good matches turn up. Sometimes there is a third button, **Show only the ones like the good matches**. It keeps the rule, but the rule stops hiding new jobs with certain words in the title. The card names the words. The good matches findajob checked come back. Other jobs the rule already hid stay hidden. You can undo this on Learned. If no words set the good matches apart, the card says so. More than three of these become one card that opens Learned |
 | **Your monthly budget is used up** or **nearly used**; **Your AI credit is running low** | **See spending** opens the Spending page. These cards can't be dismissed; they go when the budget or the credit does |
 | **A new version is ready** | **What's new**, **How to update**, and **Update now** when your instance is set up for it (see [Updating](operations/install-docker.md#updating)) |
 | **A setup item** | **Set up** or **Time zone settings**, for the first reminder that applies (job sources, monthly budget, time zone) |
@@ -305,7 +305,7 @@ To take things back:
 - **Hide titles like '<words>'** — block a title pattern before the AI scores anything. The sheet suggests the words from the job's title and, under **Advanced**, the pattern, which you can edit. A new job whose title matches scores 1 with no AI call. The rule is saved to `config/prefilter_rules.yaml`.
 - **Describe what to avoid** — write a short sentence, such as "Reject roles requiring on-call rotation.", that is added to the *Excluded Categories* section of your profile. The AI scorer reads it for every job.
 
-If the rule can't be saved, the page says why. A saved rule applies to jobs scored from then on; it doesn't re-score this job or the jobs already in your lists. A title rule you added yourself appears on Learned with an **Undo**.
+If the rule can't be saved, the page says why. A saved rule applies to jobs scored from then on; it doesn't re-score this job or the jobs already in your lists. A title rule you added yourself appears on Learned with an **Undo**. If you add a rule you had narrowed, it hides all matching titles again.
 
 ### Your reject reasons
 
@@ -433,7 +433,7 @@ Learned keeps the record of what findajob has learned from your choices; its que
 
 - **Is the match working?** — one sentence on whether your stronger matches have led to more interviews, with **Details** (see below).
 - **Why you passed** — the reasons you gave most, with **See all** for the full list of jobs you passed on.
-- **Rules in use** — every rule that hides jobs, each with an **Undo**. Rules you added yourself with **Hide jobs like this…** are tagged "You added this" and have an **Undo** too. Undo stops hiding new jobs like it; jobs it already hid stay hidden. When findajob has checked a few of the jobs a rule hid and some looked like good matches, the rule says so, with **Show these jobs again** (removes the rule and brings those matches back) and **Keep hiding them**; the Undo confirm tells you how many come back.
+- **Rules in use** — every rule that hides jobs, each with an **Undo**. Rules you added yourself with **Hide jobs like this…** are tagged "You added this" and have an **Undo** too. Undo stops hiding new jobs like it; jobs it already hid stay hidden. When findajob has checked a few of the jobs a rule hid and some looked like good matches, the rule says so, with **Show these jobs again** (removes the rule and brings those matches back) and **Keep hiding them**; the Undo confirm tells you how many come back. When findajob can, it also offers **Show only the ones like the good matches**. A rule you narrowed this way says which titles it no longer hides. **Hide those jobs too** undoes it. Jobs already on your list stay there.
 - **Companies found for you** — the companies the weekly company search suggested.
 - **Emails you confirmed** — how many company rejections from your inbox you confirmed, with **Answer** when some are waiting.
 

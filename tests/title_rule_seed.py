@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from findajob import config_loader
+from findajob import config_loader, scorer_prefilter
 from findajob.title_rule_audit import Decision, Rule, stamp
 from tests.job_page_seed import _connect, seed_job
 
@@ -73,3 +73,57 @@ def seed_flagged(base: Path, pattern: str, *, good: int = 2, tag: str = "a") -> 
             seed_check(conn, job_id, (CATEGORY, pattern), 8, datetime.now(UTC) - timedelta(days=1))
     finally:
         conn.close()
+
+
+def seed_narrowable(base: Path, pattern: str, *, low: bool = True) -> None:
+    """A flagged "development director" rule with two good matches it hid, which can come back.
+
+    With ``low`` there is also a low-rated title and two unchecked ones, so the words "community" and
+    "housing" set the good matches apart. Without it there is nothing to compare them with.
+    """
+    jobs: list[tuple[str, str, int | None]] = [
+        ("good1", "Community Development Director", 8),
+        ("good2", "Community Housing Development Director", 8),
+    ]
+    if low:
+        jobs += [
+            ("low", "Development Director, Annual Giving", 2),
+            ("other1", "Development Director, Events", None),
+            ("other2", "Development Director, Major Gifts", None),
+        ]
+    answer = {
+        "relevance_score": 8,
+        "interview_likelihood": 7,
+        "strengths_alignment": "Ran programmes for two sites.",
+        "industry_sector": "",
+        "comp_estimate": "",
+        "ai_notes": "Looks right",
+        "score_status": "scored",
+        "score_flag_reason": "",
+        "remote_status": "Unknown",
+        "scored_by": "llm",
+        "company_tier": "unknown",
+    }
+    for tag, title, score in jobs:
+        job_id = seed_job(
+            base,
+            fingerprint=tag,
+            url=f"https://example.org/{tag}",
+            stage="scored",
+            title=title,
+            company="Example Corp",
+            location="Springfield",
+            relevance_score=1,
+            scored_by="prefilter_stage1",
+            ai_notes=scorer_prefilter.TITLE_REJECT_NOTE_PREFIX + " a rule",
+            raw_jd_text="Plan the yearly programme with partner groups and report progress each quarter.",
+        )
+        conn = _connect(base)
+        try:
+            conn.execute("UPDATE jobs SET created_at = ? WHERE id = ?", (stamp(datetime.now(UTC)), job_id))
+            conn.commit()
+            if score is not None:
+                at = datetime.now(UTC) - timedelta(days=1)
+                seed_check(conn, job_id, (CATEGORY, pattern), score, at, result={**answer, "relevance_score": score})
+        finally:
+            conn.close()

@@ -1208,6 +1208,14 @@ def hide_like_this(
     added = False
     try:
         if choice == "title":
+            # A rule with this text that was narrowed must hide them all again: the page says it will (#1537).
+            # Only then is the gate called, since it takes the database's write lock.
+            if any(rule.pattern == value for rule in user_rules.title_rules()) and (
+                config_loader.load_rule_exceptions().get((user_rules.CATEGORY, value))
+            ):
+                rule_id = user_rules.rule_id(user_rules.CATEGORY, value)
+                if user_rules.request_clear_title_rule_exceptions(db, rule_id) == "not_saved":
+                    return answer(error="hide_failed")
             # The rule is already there: the user's goal is met, so it is not an error.
             if not config_loader.prefilter_title_pattern_present(value):
                 config_loader.add_prefilter_title_pattern(value)

@@ -7,6 +7,11 @@
 #       - '<regex>'
 #   context_suppressors:   (optional; list of regex that override a reject)
 #     - '<regex>'
+#   rule_exceptions:       (optional; regex that override a reject by ONE rule)
+#     - category: '<category_name>'
+#       pattern: '<the rule, exactly as written under hard_rejects>'
+#       except:
+#         - '<regex>'
 #
 # If any hard_reject pattern matches a job's title, the job scores 1
 # with no LLM call. If a context_suppressor also matches, the reject
@@ -56,3 +61,14 @@ hard_rejects:
 #   - '\bwarehouse\b'
 #   - '\bfreight\b'
 
+# ── Exceptions for one rule ──────────────────────────────────────────────────
+# A context suppressor applies to EVERY rule. An exception applies to the ONE
+# rule it names: a title it matches is not rejected by that rule, but any other
+# rule that matches still rejects it. Example: keep hiding "program director"
+# jobs, except the ones about grants.
+#
+# rule_exceptions:
+#   - category: 'operator_added'
+#     pattern: '\bprogram\s+director\b'
+#     except:
+#       - '\bgrants?\b'

@@ -373,6 +373,13 @@ button.chip:hover {
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+/* Three buttons leave no room for the text beside them, so they go below it. */
+@media (min-width: 761px) {
+  .step .acts:has(> form:nth-of-type(3)) {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
+  }
+}
 
 /* --- sheet: a dialog; a panel from the bottom edge on a phone --- */
 .sheet {
