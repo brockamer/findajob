@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from findajob.prep_naming import build_outreach_filename, build_prep_filenames
 from findajob.profile import read_file_prefix
 
 
@@ -126,3 +129,64 @@ def test_display_name_resolved_relative_to_profile_path(tmp_path: Path) -> None:
     profile.write_text("# Profile\n", encoding="utf-8")
     (other_dir / "display_name.txt").write_text("Alt Path Person", encoding="utf-8")
     assert read_file_prefix(str(profile)) == "Person"
+
+
+# ── 4. The prefix is safe in a file name (#1616) ──────────────────────────
+
+
+@pytest.mark.parametrize(
+    "word",
+    ["Doe", "O'Neil", "Doe-Roe", "Jr.", "St.John", "(Doe)", "Doe,", "M\u00fcller", "\u5c71\u7530", "-", "_doe"],
+)
+def test_a_name_that_works_keeps_its_file_names(tmp_path: Path, word: str) -> None:
+    profile = _write_profile(tmp_path, f"# Profile\n\nName: Pat {word}\n")
+    assert read_file_prefix(str(profile)) == word
+    _write_profile(tmp_path, f"# Profile\n\nFile Prefix: Pat {word}\n")
+    assert read_file_prefix(str(profile)) == f"Pat {word}"  # the whole line, as before
+    _write_display_name(tmp_path, f"Pat {word}\n")
+    assert read_file_prefix(str(profile)) == word
+
+
+@pytest.mark.parametrize(
+    ("name", "prefix"),
+    [
+        ("Pat Doe she/her", "she-her"),
+        ("Pat Doe\\Roe", "Doe-Roe"),
+        ("Pat /Doe/", "Doe"),
+        ("Pat ../../Doe", "Doe"),
+        ("Pat .Doe", "Doe"),
+        ("Pat D\x00o\x1b\x7fe", "Doe"),
+        ("Pat Doe /", "Doe"),
+        ("Pat Doe ..", "Doe"),
+    ],
+)
+def test_an_unsafe_name_gives_file_names_that_can_be_saved(tmp_path: Path, name: str, prefix: str) -> None:
+    profile = _write_profile(tmp_path, f"# Profile\n\nName: {name}\n")
+    assert read_file_prefix(str(profile)) == prefix
+    _write_display_name(tmp_path, name)
+    assert read_file_prefix(str(profile)) == prefix
+
+    folder = tmp_path / "job"
+    folder.mkdir()
+    stamp = "20260101-000000"
+    names = [
+        *build_prep_filenames("Lakeside Supply", "Coordinator", stamp, prefix).values(),
+        build_outreach_filename("Sam Roe", "Lakeside Supply", stamp, prefix),
+        *(f"{prefix} {kind} - Lakeside Supply" for kind in ("Interview Prep", "Study Guide", "Flashcards")),
+    ]
+    for filename in names:
+        (folder / filename).write_text("x")
+    assert sorted(p.name for p in folder.iterdir()) == sorted(names)
+
+
+def test_a_file_prefix_line_is_made_safe(tmp_path: Path) -> None:
+    profile = _write_profile(tmp_path, "# Profile\n\nFile Prefix: Pat Doe / Roe\n")
+    assert read_file_prefix(str(profile)) == "Pat Doe-Roe"
+
+
+def test_a_source_with_nothing_safe_falls_through(tmp_path: Path) -> None:
+    profile = _write_profile(tmp_path, "# Profile\n\nName: Pat Doe\nFile Prefix: ../\n")
+    _write_display_name(tmp_path, "/ .. \\")
+    assert read_file_prefix(str(profile)) == "Doe"
+    _write_profile(tmp_path, "# Profile\n\nName: /\n")
+    assert read_file_prefix(str(profile)) == "Candidate"

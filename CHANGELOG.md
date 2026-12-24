@@ -34,6 +34,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **A slash in your name no longer loses paid research.** When the last word of your name held a slash, as in "she/her", findajob paid for the research or the interview notes and then couldn't save them. File names now get a hyphen there, as in "she-her". Ordinary names keep the file names they have. (#1616)
 - **A refused search or email no longer makes findajob skip mail.** When Gmail would not run one of the searches, or would not hand over one of the emails, findajob could move past mail it never read, so a rejection or a job alert was missed. It now keeps its place and tries again on later runs, without downloading again the emails it already has. After 3 days it moves on. No migration is required. (#1444)
 - **Reading older job alerts by hand no longer moves findajob's place in your mailbox.** `scripts/triage.py --gmail-since-days N` could move it past alerts not read yet. The next normal search may read some of those emails once more. No migration is required. (#1444)
 - **A research or draft run that a restart stops now gives up its place within about 10 minutes.** Before, the job could look busy for about 70 minutes and hold one of the three places. findajob does not start it again, so nothing is spent without your click. When two or more runs stopped, queued jobs wait about 10 minutes more. Runs already going when you install this update may still hold their place for up to about 70 minutes, once. No migration is required. (#1586)
