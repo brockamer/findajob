@@ -22,7 +22,7 @@ from findajob import actions, openrouter_credits
 from findajob.openrouter_credits import CreditInfo, CreditLookup
 from findajob.web import decide, next_steps, update_check
 from findajob.web.routes import next_steps as next_route
-from tests.job_page_seed import add_stage, make_folder, seed_job
+from tests.job_page_seed import add_posting_check, add_stage, make_folder, seed_job
 from tests.plain_copy import assert_plain, visible_text
 from tests.test_web_next_steps import (  # noqa: F401  # fixtures are used by name
     CHANGELOG,
@@ -85,6 +85,12 @@ MARKERS: dict[str, tuple[str, ...]] = {
     ),
     "empty": ("All done for today.", "Your first search hasn't run yet.", "findajob is searching now."),
     "queue": ("queued", "waiting because", "waiting for you to start"),
+    "closed": (
+        "you haven't applied to has closed",
+        "you haven't applied to have closed",
+        "Archive it",
+        "Archive them",
+    ),
 }
 
 # What no Next steps page says, whatever it shows.
@@ -178,6 +184,17 @@ def _mail(
         company,
         matched,
     )
+
+
+def _closed(n: int) -> Setup:
+    """``n`` jobs saved for later whose posting closed: nothing else on the page asks about them."""
+
+    def setup(base: Path, _mp: pytest.MonkeyPatch, _cfg: dict[str, Path]) -> None:
+        for i in range(n):
+            job_id = seed_job(base, fingerprint=f"cl{i}", url=f"https://example.org/cl{i}", stage="waitlisted")
+            add_posting_check(base, job_id, missed="2026-03-19 09:00:00", closed="2026-03-19 09:00:00")
+
+    return setup
 
 
 def _decide(strong: int, good: int, check: int) -> Setup:
@@ -848,6 +865,30 @@ VARIANTS: tuple[Variant, ...] = (
         _kinds("money", "empty"),
         ("Your monthly budget is used up", "Your AI credit is running low", "See spending"),
         ("nearly used", "Set a monthly budget"),
+    ),
+    Variant(
+        "one-closed-job",
+        _closed(1),
+        _kinds("closed", "empty"),
+        (
+            "1 job you haven't applied to has closed",
+            "Its posting is gone. You can archive it, and undo that later.",
+            "See it",
+            "Archive it",
+        ),
+        ("have closed", "Archive them"),
+    ),
+    Variant(
+        "several-closed-jobs",
+        _closed(2),
+        _kinds("closed", "empty"),
+        (
+            "2 jobs you haven't applied to have closed",
+            "Their postings are gone. You can archive them, and undo that later.",
+            "See them",
+            "Archive them",
+        ),
+        ("has closed", "Archive it"),
     ),
 )
 

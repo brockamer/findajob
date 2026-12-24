@@ -17,6 +17,7 @@ from tests.plain_copy import assert_plain
 
 A = "sweep-" + "a" * 32
 B = "sweep-" + "b" * 32
+C = "closed-" + "c" * 32
 
 
 @pytest.fixture(autouse=True)
@@ -174,3 +175,36 @@ def test_the_archived_chip_links_to_the_sweep_page(client: TestClient, base: Pat
     seed_job(base, fingerprint="a1", archived_at="2026-03-10T10:00:00+00:00", archive_batch=A)
     both = _sweeps(_get(client, "/jobs/?view=archived&show=none"))
     assert len(both.lines) == 1 and both.links == [("/settings/archive-old/", "Archive old jobs")]
+
+
+# ── closed-jobs archives (#1485) ──────────────────────────────────────────────
+
+
+def test_a_closed_jobs_archive_sits_in_date_order_with_its_own_undo(client: TestClient, base: Path) -> None:
+    _seed(base)
+    # Between the two sweeps in time.
+    seed_job(base, fingerprint="c1", archived_at="2026-03-10T15:00:00+00:00", archive_batch=C)
+    seed_job(base, fingerprint="c2", archived_at="2026-03-10T15:00:00+00:00", archive_batch=C)
+
+    lines = _sweeps(_get(client, "/jobs/?view=archived&show=none")).lines
+
+    assert [line["forms"] for line in lines] == [
+        [f"/settings/archive-old/undo/{B}"],
+        [f"/archive-closed/undo/{C}"],
+        [f"/settings/archive-old/undo/{A}"],
+    ]
+    texts = [" ".join(str(line["text"]).split()) for line in lines]
+    assert texts[1] == "2 closed jobs archived on Mar 10 · Undo"
+    assert texts[0].endswith("Undo this sweep") and texts[2].endswith("Undo this sweep")
+
+
+def test_one_closed_job_reads_in_the_singular_and_the_line_goes_after_undo(client: TestClient, base: Path) -> None:
+    seed_job(base, fingerprint="c1", archived_at="2026-03-10T15:00:00+00:00", archive_batch=C)
+    lines = _sweeps(_get(client, "/jobs/?view=archived&show=none")).lines
+    assert [" ".join(str(line["text"]).split()) for line in lines] == ["1 closed job archived on Mar 10 · Undo"]
+
+    response = client.post(f"/archive-closed/undo/{C}")
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/next/?done=closed_undone&n=1"
+    assert _sweeps(_get(client, "/jobs/?view=archived&show=none")).lines == []

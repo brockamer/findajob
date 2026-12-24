@@ -30,7 +30,7 @@ from findajob.web.return_to import NEXT_ORIGIN, job_page_url
 from findajob.web.routes import materials
 from findajob.web.routes import next_steps as next_route
 from tests.conftest import init_test_db
-from tests.job_page_seed import add_stage, client_for, make_base, make_folder, seed_job
+from tests.job_page_seed import add_posting_check, add_stage, client_for, make_base, make_folder, seed_job
 from tests.plain_copy import assert_plain, visible_text
 
 HX = {"HX-Request": "true"}
@@ -1280,3 +1280,58 @@ def test_the_page_polls_for_a_row_in_line_and_stops_when_it_is_held(
     assert held.status_code == 200
     assert "hx-get" not in _body_attrs(held.text)
     assert "hx-get" not in _body_attrs(_page(client))
+
+
+# ── closed postings (#1485) ───────────────────────────────────────────────────
+
+
+def _closed(base: Path, fingerprint: str, *, closed: bool = True) -> str:
+    """A job saved for later, with its posting closed or still listed."""
+    job_id = seed_job(base, fingerprint=fingerprint, stage="waitlisted")
+    at = "2026-03-11 08:00:00" if closed else None
+    add_posting_check(base, job_id, missed=at, closed=at)
+    return job_id
+
+
+def _closed_form(html: str) -> str:
+    """The ``seen`` value of the card's "Archive" form."""
+    found = re.findall(r'action="/archive-closed/"><input type="hidden" name="seen" value="([0-9a-f]{16})"', html)
+    assert len(found) == 1, found
+    return found[0]
+
+
+def test_archive_and_undo_from_the_closed_card(base: Path, client: TestClient) -> None:
+    _closed(base, "g1")
+    _closed(base, "g2")
+    html = _page(client)
+    assert "2 jobs you haven't applied to have closed" in visible_text(html)
+    assert 'href="/jobs/?view=all&amp;closed=1"' in html
+
+    done = client.post("/archive-closed/", data={"seen": _closed_form(html)})
+
+    text = visible_text(done.text)
+    assert "Archived 2 jobs. They're in the Archived list on All jobs." in text
+    assert "have closed" not in text
+    (undo,) = re.findall(r'action="(/archive-closed/undo/closed-[0-9a-f]{32})"', done.text)
+
+    back = visible_text(client.post(undo).text)
+
+    assert "Undone. The jobs are back in your lists." in back
+    assert "2 jobs you haven't applied to have closed" in back
+
+
+def test_the_poll_answers_again_when_one_closed_job_replaces_another(base: Path, client: TestClient) -> None:
+    first = _closed(base, "a")
+    other = _closed(base, "b", closed=False)
+    working = seed_job(base, fingerprint="w", stage="prep_in_progress")
+    _task(base, working, "prep")
+    url = str(_body_attrs(_page(client))["hx-get"])
+    assert client.get(url, headers=HX).status_code == 204
+
+    _sql(base, "DELETE FROM posting_checks WHERE job_id=?", first)
+    add_posting_check(base, other, missed="2026-03-11 08:00:00", closed="2026-03-11 08:00:00")
+
+    response = client.get(url, headers=HX)
+
+    assert response.status_code == 200
+    assert "1 job you haven't applied to has closed" in visible_text(response.text)

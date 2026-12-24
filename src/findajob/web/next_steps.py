@@ -45,6 +45,7 @@ from zoneinfo import ZoneInfo
 
 from findajob import actions, cost_rollups, prep_queue, user_rules
 from findajob.background_tasks import PREP_TASK_KINDS, running_prep_sql
+from findajob.list_digest import list_digest
 from findajob.openrouter_credits import CreditLookup
 from findajob.timeutil import local_tz, local_zoneinfo, parse_utc
 from findajob.title_rule_audit import FlaggedRule, Rule, flagged_rules
@@ -84,6 +85,7 @@ RULE_CHECK = "rule_check"
 MONEY = "money"
 UPDATE = "update"
 SETUP = "setup"
+CLOSED = "closed"
 
 # ── Words (the plan's string table, rows 7 to 19 and 23 to 27) ─────────────────
 
@@ -252,6 +254,15 @@ SPENDING_URL = "/spending/"
 TIMEZONE_URL = "/settings/timezone/"
 ARCHIVE_CLOSED_URL = "/archive-closed/"
 
+# The closed-jobs card (#1485), one job and several.
+CLOSED_TITLE_ONE = "1 job you haven't applied to has closed"
+CLOSED_TITLE = "{n} jobs you haven't applied to have closed"
+CLOSED_LINE_ONE = "Its posting is gone. You can archive it, and undo that later."
+CLOSED_LINE = "Their postings are gone. You can archive them, and undo that later."
+ARCHIVE_IT = "Archive it"
+ARCHIVE_THEM = "Archive them"
+SEE_IT = "See it"
+
 # The page (plan rows 2 to 6 and 37).
 GREETING_MORNING = "Good morning"
 GREETING_AFTERNOON = "Good afternoon"
@@ -287,6 +298,7 @@ _LOOK: dict[str, tuple[str, str]] = {
     MONEY: ("!", "warn"),
     UPDATE: ("↑", "good"),
     SETUP: ("⚙", "neutral"),
+    CLOSED: ("✕", "neutral"),
 }
 
 
@@ -1063,6 +1075,33 @@ def setup_steps(
     return tuple(cards)
 
 
+# ── Closed postings (#1485) ───────────────────────────────────────────────────
+
+
+def closed_step(db: sqlite3.Connection) -> Step | None:
+    """The card for the jobs whose posting closed (``actions.CLOSED_JOBS_SQL``), or ``None``.
+
+    "See them" opens All jobs with the "Posting closed" filter. "Archive them" is a plain form post that
+    carries the digest of these job ids, so the click archives nothing if the set has changed since. The
+    key holds the digest too: one job replaced by another changes the page's digest, so the poll swaps in
+    the new form although the words did not change. Neither button is primary.
+    """
+    ids = actions.closed_job_ids(db)
+    if not ids:
+        return None
+    seen = list_digest(ids)
+    n = len(ids)
+    one = n == 1
+    return _step(
+        CLOSED,
+        f"{CLOSED}:{seen}",
+        CLOSED_TITLE_ONE if one else CLOSED_TITLE.format(n=n),
+        CLOSED_LINE_ONE if one else CLOSED_LINE,
+        Action(SEE_IT if one else SEE_THEM, all_jobs.ListState(closed=True).url()),
+        Action(ARCHIVE_IT if one else ARCHIVE_THEM, ARCHIVE_CLOSED_URL, method="post", fields=(("seen", seen),)),
+    )
+
+
 # ── The strip, the greeting and the in-flight flag ────────────────────────────
 
 
@@ -1271,6 +1310,7 @@ def build(
             can_update=can_update,
             sources_empty=sources_empty,
         ),
+        *((closed_card,) if (closed_card := closed_step(db)) else ()),
     )
     n = len(main)
     word = greeting(now)
