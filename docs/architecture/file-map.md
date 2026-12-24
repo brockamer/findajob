@@ -410,6 +410,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 
 # ── Entry point scripts (called by supercronic, the web app or the CLI) ──────────────────────────
 <repo>/scripts/triage.py                    # daily ingest → score → DB
+<repo>/scripts/check_compiled_modules.py    # CI only: fails when a module the web app loads has no current compiled file in the image (#1593)
 <repo>/scripts/watchdog.py                  # resets stuck prep_in_progress jobs > 60 min and undecided briefings past the decision window (every 10 min cron)
 <repo>/scripts/prep_application.py          # entry-point shim → findajob.prep.orchestrator
 <repo>/scripts/find_contacts.py             # entry-point shim → findajob.find_contacts

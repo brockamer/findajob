@@ -40,7 +40,10 @@
 # pyproject.toml + uv.lock, so it is reused across src-only edits — important for
 # the QEMU-emulated linux/arm64 build leg.
 FROM python:3.12-slim-bookworm AS builder
+# UV_COMPILE_BYTECODE=1 makes `uv sync` save compiled bytecode for the
+# dependencies; the runtime stage compiles the rest (see the compileall step).
 ENV UV_PYTHON_DOWNLOADS=0 \
+    UV_COMPILE_BYTECODE=1 \
     UV_PROJECT_ENVIRONMENT=/app/.venv
 WORKDIR /app
 # --break-system-packages: this base image's pip carries a PEP 668
@@ -115,6 +118,12 @@ ENV PATH="/app/.venv/bin:$PATH"
 # `import findajob` and to expose the package data (web templates, migrations,
 # static assets) that a built wheel would not carry.
 COPY src/ /app/src/
+
+# Compile what `uv sync` does not: the standard library, which the base image
+# ships without bytecode, and the editable findajob source. The app runs as a
+# non-root user that cannot write to these directories, so without this step
+# every Python start compiles its modules again (#1593).
+RUN python3 -m compileall -q /usr/local/lib/python3.12 /app/src
 
 # App code and bundled config.
 # /opt/findajob/bundled-config/ holds tracked config files (roles/,
