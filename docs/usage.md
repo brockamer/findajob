@@ -278,7 +278,7 @@ The buttons depend on where the job is.
 | **New** | **Research it**, **Later**, **Pass ▾**; **I sent it** too for a speculative job; **Looks fine — keep it** when the job scored below the default cutoff |
 | **Check this one** | **Looks fine — keep it**, **Research it**, **Later**, **Pass ▾** |
 | **Briefing ready** | **Write my application** (Phase B: resume, cover letter, critique, outreach), **I applied**, **Redo the research…** (asks first), **Later**, **Pass ▾** |
-| **Drafts ready** | **I applied**, **Redo my drafts…** (asks first; when there are no drafts, **Redo the research…** replaces it), **Later**, **Pass ▾** |
+| **Drafts ready** | **I applied**, **Redo my drafts…** (asks first; on a job that has research and no drafts, **Redo the research…** can take its place), **Later**, **Pass ▾** |
 | **Later** | **Bring back**, **Bring back and research**, **Pass ▾** |
 | **Applied** | **Interview scheduled**, **Got an offer**, **They passed**, **I withdrew**, **I withdrew — keep as a backup** |
 | **Interviewing** | **Got an offer**, **They passed**, **I withdrew**, **I withdrew — keep as a backup**, **Undo interview** |

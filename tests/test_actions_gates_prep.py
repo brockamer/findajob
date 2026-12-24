@@ -787,13 +787,21 @@ class TestResearchRedo:
         self._assert_handed_back(db, popen_calls, removed, stage="materials_drafted", mark=actions.RESEARCH_REDO)
 
     @pytest.mark.parametrize(
-        ("asked", "agreed"),
-        [({"research_only": True}, "research"), ({"agreed": "research"}, "research"), ({}, "all")],
+        ("asked", "drafts", "agreed"),
+        [
+            ({"research_only": True}, False, "research"),
+            ({"agreed": "research"}, False, "research"),
+            # Told "deleted", but there are no drafts: the page of the waiting job says the research stays.
+            ({}, False, "research"),
+            ({}, True, "all"),
+        ],
     )
     @pytest.mark.parametrize("full", [True, False])
-    def test_the_row_remembers_what_the_user_agreed_to(self, db, popen_calls, tmp_path, asked, agreed, full):
+    def test_the_row_remembers_what_the_user_agreed_to(self, db, popen_calls, tmp_path, asked, drafts, agreed, full):
         """Whether a full cap or a job in line sent the click to the queue. A second click changes nothing."""
-        self._researched(db, tmp_path)
+        folder = self._researched(db, tmp_path)
+        if drafts:
+            (folder / DRAFT).write_text("draft")
         if full:
             _fill_queue(db)
         else:
@@ -801,8 +809,9 @@ class TestResearchRedo:
             _in_line(db, "first")
 
         assert actions.request_regenerate(db, "fp", **asked).outcome == "queued"
-        for again in ({"agreed": "research"}, {"agreed": "all"}):
-            assert actions.request_regenerate(db, "fp", **again).outcome == "queued"
+        second = {"agreed": "all" if agreed == "research" else "research"}
+        # A click for less than the folder now asks for is refused before the queue. Either way the row stays.
+        assert actions.request_regenerate(db, "fp", **second).outcome == ("redo_changed" if drafts else "queued")
 
         row = prep_queue.entry(db, "id_fp")
         assert row is not None and (row.action, row.agreed) == ("redo", agreed)

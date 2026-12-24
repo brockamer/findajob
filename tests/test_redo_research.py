@@ -256,8 +256,7 @@ def test_a_marker_in_the_company_or_the_title_does_not_change_the_kind(
         assert _alone(f"{name}.bak") == "drafts", name
     tail = f"{safe_filename_part(company, 40)} - {safe_filename_part(title, 60)} - {stamp}.md"
     for kind in ("Interview Prep", "Study Guide", "Flashcards"):
-        # A drafts marker in the company or the title makes it unclear, and then it is drafts.
-        assert _alone(f"{prefix} {kind} - {tail}") in ("interview", "drafts"), kind
+        assert _alone(f"{prefix} {kind} - {tail}") == "interview", kind
     assert _alone(f"{prefix} Study Guide - Acme - Sr Ops - {stamp}.md") == "interview"
     # A snapshot of what was sent counts under every name, the briefing's too.
     assert _alone(f"{prefix} Briefing - {company} - {title} - {stamp}.applied-2026-01-03.md") == "sent"

@@ -56,24 +56,25 @@ def folder_contents(stored: str | None, companies_root: str | os.PathLike[str]) 
         return "unknown"
     if any(_APPLIED_SNAPSHOT_RE.search(name) for name in names):
         return "sent"
-    names = [name for name in names if not _is_research_or_posting(name)]
-    if _any_marked(names, DRAFT_MARKERS):
+    kinds = {_kind(name) for name in names}
+    if "drafts" in kinds:
         return "drafts"
-    return "interview" if _any_marked(names, INTERVIEW_MARKERS) else "none"
+    return "interview" if "interview" in kinds else "none"
 
 
-def _is_research_or_posting(name: str) -> bool:
-    """Whether the file is the briefing or the saved posting (``prep_naming.build_prep_filenames``).
+def _kind(name: str) -> Literal["drafts", "interview", "none"]:
+    """What one file is, from the first marker in its name (``prep_naming.build_prep_filenames``).
 
     The company and the title stand in every name and can hold a marker, as in "Outreach to Veterans
-    Coordinator". The kind stands before them, so a name is the briefing's only when its marker comes first.
+    Coordinator". The kind stands before them, so the first marker is the file's own. The briefing and the
+    saved posting are ``none``.
     """
     if name.startswith("JD - ") and name.endswith(".txt"):
-        return True
-    briefing = name.find(" Briefing - ")
-    others = [name.find(marker) for marker in (*DRAFT_MARKERS, *INTERVIEW_MARKERS) if marker in name]
-    return briefing >= 0 and all(briefing < other for other in others)
-
-
-def _any_marked(names: list[str], markers: tuple[str, ...]) -> bool:
-    return any(marker in name for name in names for marker in markers)
+        return "none"
+    kinds: dict[str, Literal["drafts", "interview", "none"]] = {
+        " Briefing - ": "none",
+        **dict.fromkeys(DRAFT_MARKERS, "drafts"),
+        **dict.fromkeys(INTERVIEW_MARKERS, "interview"),
+    }
+    found = [(name.find(marker), kind) for marker, kind in kinds.items() if marker in name]
+    return min(found)[1] if found else "none"

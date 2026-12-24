@@ -3126,6 +3126,9 @@ def request_regenerate(
         if refused is not None:
             return refused
 
+    if scope == "research":
+        # From here on the pages say that the research stays, so a row must not be able to delete it.
+        agreed = "research"
     waits = _wait_in_line(db, job["id"], "redo", job["stage"], queue_id, agreed)
     if waits is not None:
         return waits
