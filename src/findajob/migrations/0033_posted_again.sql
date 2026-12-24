@@ -2,7 +2,7 @@
 --
 -- posted_again_at is when findajob brought the job back from the archive; a later closing clears it.
 -- text_is_older is 1 once the job took over a new posting address, because the stored posting text is
--- then of an earlier posting; it returns to 0 only when the user replaces that text.
+-- then of an earlier posting; it returns to 0 only when that text is replaced.
 -- findajob.posting_checks stays the only writer. Times are naive UTC 'YYYY-MM-DD HH:MM:SS'.
 --
 -- The change is additive: no row is rewritten. No BEGIN, COMMIT or PRAGMA belongs in this file, and
