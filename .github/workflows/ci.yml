@@ -136,3 +136,6 @@ jobs:
             findajob:ci-smoke \
             stat -c '%u' /app/logs/pipeline.jsonl)
           [ "$owner" = "1001" ] || { echo "FAIL: expected owner 1001, got $owner"; exit 1; }
+
+      - name: Smoke — a container restart frees the prep it stopped (#1586)
+        run: scripts/test_prep_restart.sh findajob:ci-smoke

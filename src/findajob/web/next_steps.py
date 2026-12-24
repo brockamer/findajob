@@ -24,6 +24,7 @@ It also holds findajob's own questions and the rest of the page (D2, D3, D9 to D
 
 - possible rejection emails and suggested rules, which ask the user a question;
 - the money cards (budget, credit), the new-version card and the setup card, from plain values the route reads;
+- the closed-jobs card (#1485);
 - the count strip, the greeting, the empty states, the in-flight flag and the digest;
 - :func:`build`, which assembles all of it into one :class:`Home`.
 
@@ -43,8 +44,9 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from findajob import cost_rollups, prep_queue, user_rules
+from findajob import actions, cost_rollups, prep_queue, user_rules
 from findajob.background_tasks import PREP_TASK_KINDS, running_prep_sql
+from findajob.list_digest import list_digest
 from findajob.openrouter_credits import CreditLookup
 from findajob.timeutil import local_tz, local_zoneinfo, parse_utc
 from findajob.title_rule_audit import FlaggedRule, Rule, flagged_rules
@@ -84,6 +86,7 @@ RULE_CHECK = "rule_check"
 MONEY = "money"
 UPDATE = "update"
 SETUP = "setup"
+CLOSED = "closed"
 
 # ── Words (the plan's string table, rows 7 to 19 and 23 to 27) ─────────────────
 
@@ -193,7 +196,14 @@ NOTICES: dict[str, str] = {
     "rule_changed": learned.NOTICES["rule_changed"],
     "rule_not_saved": learned.NOTICES["rule_not_saved"],
     "resume_failed": pause_words.RESUME_FAILED,
+    "closed_changed": (
+        "Nothing was archived. The closed jobs have changed since this page loaded. Check them and try again."
+    ),
+    "closed_none": ("No closed jobs are left to archive. Any you archived are in the Archived list on All jobs."),
+    "closed_undo_none": job_story.NOTHING_TO_UNDO,
 }
+CLOSED_UNDONE_ONE = "Undone. The job is back in your lists."
+CLOSED_UNDONE = "Undone. The jobs are back in your lists."
 RULE_SKIPPED = "OK, findajob will keep showing them. It will ask again only if you pass on more jobs like these."
 RULE_HIDDEN = "Done. findajob hides jobs with “{words}” in the title now and any new ones it finds."
 RULE_HIDDEN_NO_WORDS = "Done. findajob hides jobs like these now and any new ones it finds."
@@ -243,6 +253,16 @@ SOURCES_URL = "/settings/active-sources/"
 BUDGET_URL = "/settings/spend-ceiling/"
 SPENDING_URL = "/spending/"
 TIMEZONE_URL = "/settings/timezone/"
+ARCHIVE_CLOSED_URL = "/archive-closed/"
+
+# The closed-jobs card (#1485), one job and several.
+CLOSED_TITLE_ONE = "1 job you haven't applied to has closed"
+CLOSED_TITLE = "{n} jobs you haven't applied to have closed"
+CLOSED_LINE_ONE = "Its posting is gone. You can archive it, and undo that later."
+CLOSED_LINE = "Their postings are gone. You can archive them, and undo that later."
+ARCHIVE_IT = "Archive it"
+ARCHIVE_THEM = "Archive them"
+SEE_IT = "See it"
 
 # The page (plan rows 2 to 6 and 37).
 GREETING_MORNING = "Good morning"
@@ -279,6 +299,7 @@ _LOOK: dict[str, tuple[str, str]] = {
     MONEY: ("!", "warn"),
     UPDATE: ("↑", "good"),
     SETUP: ("⚙", "neutral"),
+    CLOSED: ("✕", "neutral"),
 }
 
 
@@ -421,7 +442,8 @@ def page_notice(
     """The sentence for the ``done`` and ``action_error`` query values of ``/next/``, or ``""``.
 
     An error code is read from :data:`NOTICES`, then from ``job_actions.NOTICES``; ``done`` shows
-    ``update_started``, ``search_resumed`` (worded by ``when``, the next search's time or ``None``) and the
+    ``update_started``, ``closed_undone`` (worded by ``n``, the jobs brought back),
+    ``search_resumed`` (worded by ``when``, the next search's time or ``None``) and the
     title-rule answers (``learned.rule_notice``, worded by ``n``, the validated count of good matches
     that came back). A code in the wrong parameter and any unknown value
     show nothing and are never echoed. An error wins over ``done``.
@@ -434,6 +456,8 @@ def page_notice(
             return sentence
     if done in learned.TITLE_RULE_DONE:
         return learned.rule_notice(done, n)
+    if done == "closed_undone":
+        return CLOSED_UNDONE_ONE if n == 1 else CLOSED_UNDONE  # plural too when ``n`` was not carried
     if done in ("restore_paused", "restore_resumed"):
         # Shown only while it is still true: a reload or bookmark after the pause changed again shows nothing.
         # ``paused`` is the live pause state; a caller that does not pass it gets no restore sentence.
@@ -465,6 +489,22 @@ def rule_result(db: sqlite3.Connection, done: str | None, raw_rule: str | None) 
     words = learned.rule_phrase(str(row[0] or ""))
     text = RULE_HIDDEN.format(words=words) if words else RULE_HIDDEN_NO_WORDS
     return text, Action(UNDO_LABEL, f"{RULES_URL}{rule_id}/revert", "", method="post", fields=IN_PLACE)
+
+
+def closed_result(db: sqlite3.Connection, done: str | None, raw_batch: str | None) -> tuple[str, Action] | None:
+    """The confirmation after "Archive them" (#1485): its sentence and its Undo button, or ``None``.
+
+    Shown only for ``done=closed_archived`` and only while a job is still archived under that batch, with
+    the number that still is, so a reload after Undo and a malformed or unknown ``batch`` show nothing.
+    Nothing from the request is echoed. Undo is a plain form post.
+    """
+    if done != "closed_archived" or raw_batch is None or not actions.CLOSED_BATCH_RE.match(raw_batch):
+        return None
+    for batch, count, _at in actions.closed_archives(db):
+        if batch == raw_batch:
+            text = job_story.ARCHIVED_ONE if count == 1 else job_story.ARCHIVED_MANY.format(n=count)
+            return text, Action(UNDO_LABEL, f"{ARCHIVE_CLOSED_URL}undo/{batch}", "", method="post")
+    return None
 
 
 # ── Building blocks ───────────────────────────────────────────────────────────
@@ -1036,6 +1076,33 @@ def setup_steps(
     return tuple(cards)
 
 
+# ── Closed postings (#1485) ───────────────────────────────────────────────────
+
+
+def closed_step(db: sqlite3.Connection) -> Step | None:
+    """The card for the jobs whose posting closed (``actions.CLOSED_JOBS_SQL``), or ``None``.
+
+    "See them" opens All jobs with the "Posting closed" filter. "Archive them" is a plain form post that
+    carries the digest of these job ids, so the click archives nothing if the set has changed since. The
+    key holds the digest too: one job replaced by another changes the page's digest, so the poll swaps in
+    the new form although the words did not change. Neither button is primary.
+    """
+    ids = actions.closed_job_ids(db)
+    if not ids:
+        return None
+    seen = list_digest(ids)
+    n = len(ids)
+    one = n == 1
+    return _step(
+        CLOSED,
+        f"{CLOSED}:{seen}",
+        CLOSED_TITLE_ONE if one else CLOSED_TITLE.format(n=n),
+        CLOSED_LINE_ONE if one else CLOSED_LINE,
+        Action(SEE_IT if one else SEE_THEM, all_jobs.ListState(closed=True).url()),
+        Action(ARCHIVE_IT if one else ARCHIVE_THEM, ARCHIVE_CLOSED_URL, method="post", fields=(("seen", seen),)),
+    )
+
+
 # ── The strip, the greeting and the in-flight flag ────────────────────────────
 
 
@@ -1244,6 +1311,7 @@ def build(
             can_update=can_update,
             sources_empty=sources_empty,
         ),
+        *((closed_card,) if (closed_card := closed_step(db)) else ()),
     )
     n = len(main)
     word = greeting(now)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from findajob.actions import APPLIED_ONWARD_STAGES
+from findajob.actions import APPLIED_ONWARD_STAGES, NOT_YET_APPLIED_STAGES
 from findajob.posting_checks import PostingCheck
 from findajob.timeutil import parse_utc
 from findajob.web import job_story
@@ -21,18 +21,7 @@ STILL_OPEN_LINE = "Still open. Checked {day}."
 
 # A sighting counts for two local days; after that the page says nothing.
 _RECENT_DAYS = frozenset({"today", "yesterday", "2 days ago"})
-_NOT_YET_APPLIED = frozenset(
-    {
-        "discovered",
-        "enriched",
-        "scored",
-        "manual_review",
-        "waitlisted",
-        "prep_in_progress",
-        "briefing_ready",
-        "materials_drafted",
-    }
-)
+_NOT_YET_APPLIED = frozenset(NOT_YET_APPLIED_STAGES)
 
 
 def row_pill(

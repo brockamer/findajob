@@ -129,6 +129,9 @@ PLAIN_FORM_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/jobs/{fingerprint}/leave-queue"),
         ("POST", "/settings/archive-old/"),
         ("POST", "/settings/archive-old/undo/{batch}"),
+        # plain forms on Next steps and the Archived chip (#1485)
+        ("POST", "/archive-closed/"),
+        ("POST", "/archive-closed/undo/{batch}"),
         ("POST", "/jobs/{fingerprint}/hide-like-this"),
         ("POST", "/jobs/{fingerprint}/notes"),
     }

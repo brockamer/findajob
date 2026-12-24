@@ -634,18 +634,62 @@ SWEEP_BATCH_RE = re.compile(r"^sweep-[0-9a-f]{32}\Z")
 # ``tests/test_actions_archive_sweep.py`` pins the two equal.
 _SWEEP_NOT_DUPLICATE_SQL = "(jobs.dupe_of IS NULL OR jobs.dupe_of = '')"
 
+NOT_YET_APPLIED_STAGES: tuple[str, ...] = (
+    "discovered",
+    "enriched",
+    "scored",
+    "manual_review",
+    "waitlisted",
+    "prep_in_progress",
+    "briefing_ready",
+    "materials_drafted",
+)
+"""The stages of a job not yet applied to. A closed posting shows its "Closed" pill at these
+(``findajob.web.posting_state``)."""
+
+CLOSED_CHANGED_BY = "archive_closed"
+"""``audit_log.changed_by`` for archiving closed jobs and for its undo."""
+
+CLOSED_BATCH_RE = re.compile(r"^closed-[0-9a-f]{32}\Z")
+"""The ``archive_batch`` of jobs archived because their posting closed: ``closed-`` and 32 hex digits."""
+
+# ``prep_in_progress`` is left out by stage, not only by its task: the prep claim commits the stage
+# before the task row exists.
+_CLOSED_STAGES_SQL = ", ".join(f"'{s}'" for s in NOT_YET_APPLIED_STAGES if s != "prep_in_progress")
+
+# The few closed postings drive the query and each job is looked up by its id. SQLite 3.50 does that
+# without the ``+`` too; it only keeps another version from reading every job in those stages.
+CLOSED_JOBS_SQL = (
+    "jobs.id IN (SELECT pc.job_id FROM posting_checks pc WHERE pc.closed_at IS NOT NULL) "
+    f"AND +jobs.stage IN ({_CLOSED_STAGES_SQL}) "
+    f"AND jobs.archived_at IS NULL AND {_SWEEP_NOT_DUPLICATE_SQL} AND jobs.synthetic = 0 "
+    f"AND NOT {running_prep_sql('jobs.id')} "
+    f"AND NOT {prep_queue.queued_sql('jobs.id')}"
+)
+"""A condition on ``jobs``, with no bound params: the job's posting closed and the job can be archived
+for that. The Next steps card, the All jobs "Posting closed" filter and the click all read this one.
+
+A job not yet applied to, not archived, not a duplicate, not synthetic, with no prep running and not
+waiting in the prep queue: archiving a waiting job would take it out of the queue
+(``prep_queue_leave``), and Undo could not put it back. It joins when it leaves the queue."""
+
+# The index (0032) holds every column of the condition, so the long posting text is not read (#1593).
+_CLOSED_IDS_SQL = f"SELECT jobs.id FROM jobs INDEXED BY idx_jobs_closed WHERE {CLOSED_JOBS_SQL} ORDER BY jobs.id"
+
 
 @dataclass(frozen=True)
 class SweepResult:
-    """Outcome of :func:`request_archive_sweep` or :func:`request_undo_archive_sweep`.
+    """Outcome of a batch archive or its undo: :func:`request_archive_sweep`,
+    :func:`request_archive_closed` and the two undo gates.
 
     ``done``: ``count`` jobs were written under ``batch``. ``nothing``: no job matched, nothing was
-    written (``batch`` is the asked-for batch on an undo, ``None`` on a sweep). ``busy``: another
+    written (``batch`` is the asked-for batch on an undo, ``None`` on an archive). ``busy``: another
     writer held the database, nothing was written. ``not_found``: an undo was asked for a batch id
-    that is not a sweep id; no query ran.
+    of the wrong kind; no query ran. ``changed`` (closed jobs only): the jobs that match are not the
+    ones the page showed; nothing was written.
     """
 
-    outcome: Literal["done", "nothing", "busy", "not_found"]
+    outcome: Literal["done", "nothing", "busy", "not_found", "changed"]
     batch: str | None = None
     count: int = 0
 
@@ -708,6 +752,113 @@ def is_locked_error(exc: sqlite3.OperationalError) -> bool:
     return "locked" in str(exc)
 
 
+def _require_no_transaction(db: sqlite3.Connection, gate: str) -> None:
+    """Refuse a connection with an open transaction: a batch gate takes and ends its own.
+
+    A transaction of the caller's is not ours to join: the select would sit outside our lock and the
+    commit would end the caller's work.
+    """
+    if db.in_transaction:
+        raise RuntimeError(f"{gate} needs a connection with no open transaction")
+
+
+def _log_batch(event: str, batch: str, count: int, **fields: object) -> None:
+    try:
+        log_event(event, batch=batch, count=count, **fields)
+    except Exception:
+        pass  # the writes are committed; a log failure must not hide that they landed
+
+
+def _archive_batch(
+    db: sqlite3.Connection,
+    *,
+    gate: str,
+    select_sql: str,
+    params: Sequence[object],
+    prefix: str,
+    changed_by: str,
+    event: str,
+    seen: str | None = None,
+    **event_fields: object,
+) -> SweepResult:
+    """Archive the jobs ``select_sql`` names as one batch, under SQLite's write lock.
+
+    ``BEGIN IMMEDIATE``, the select, :func:`archive_jobs` with ``commit=False``, one commit, then one
+    ``event``. The batch id is ``prefix`` and 32 hex digits. With ``seen`` (the
+    :func:`~findajob.list_digest.list_digest` of the ids a page showed), a selection that is not
+    empty and has another digest is ``changed`` and nothing is written. The comparison is inside
+    the lock, so nothing can move between it and the write.
+    """
+    _require_no_transaction(db, gate)
+    batch = prefix + uuid.uuid4().hex
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        ids = [r[0] for r in db.execute(select_sql, params)]
+        if ids and seen is not None and list_digest(ids) != seen:
+            db.rollback()
+            return SweepResult("changed")
+        landed = archive_jobs(db, ids, batch=batch, changed_by=changed_by, commit=False) if ids else []
+        db.commit()  # explicit: no path may leave the write lock held
+    except sqlite3.OperationalError as exc:
+        db.rollback()
+        if not is_locked_error(exc):
+            raise
+        return SweepResult("busy")
+    except Exception:
+        db.rollback()
+        raise
+    if not landed:
+        return SweepResult("nothing")
+    _log_batch(event, batch, len(landed), **event_fields)
+    return SweepResult("done", batch, len(landed))
+
+
+def _undo_batch(
+    db: sqlite3.Connection, batch: str, *, gate: str, batch_re: re.Pattern[str], changed_by: str, event: str
+) -> SweepResult:
+    """Bring back every job still archived under ``batch``, under SQLite's write lock.
+
+    A ``batch`` that ``batch_re`` does not match is ``not_found`` and runs no query, so neither kind
+    of batch can be undone through the other's gate.
+    """
+    if not isinstance(batch, str) or not batch_re.match(batch):
+        return SweepResult("not_found")
+    _require_no_transaction(db, gate)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        ids = [
+            r[0]
+            for r in db.execute(
+                "SELECT id FROM jobs WHERE archive_batch=? AND archived_at IS NOT NULL ORDER BY id", (batch,)
+            )
+        ]
+        landed = unarchive_jobs(db, ids, changed_by=changed_by, commit=False) if ids else []
+        db.commit()  # explicit: no path may leave the write lock held
+    except sqlite3.OperationalError as exc:
+        db.rollback()
+        if not is_locked_error(exc):
+            raise
+        return SweepResult("busy", batch)
+    except Exception:
+        db.rollback()
+        raise
+    if not landed:
+        return SweepResult("nothing", batch)
+    _log_batch(event, batch, len(landed))
+    return SweepResult("done", batch, len(landed))
+
+
+def _batch_list(db: sqlite3.Connection, prefix: str, batch_re: re.Pattern[str]) -> list[tuple[str, int, str]]:
+    """``(batch, count, archived_at)`` for every batch of one kind with a job still archived, newest first."""
+    rows = db.execute(
+        "SELECT archive_batch, COUNT(*), MIN(archived_at) AS at FROM jobs "
+        "WHERE archived_at IS NOT NULL AND archive_batch LIKE ? "
+        "GROUP BY archive_batch ORDER BY at DESC, archive_batch DESC",
+        (prefix + "%",),
+    ).fetchall()
+    return [(r[0], r[1], r[2]) for r in rows if batch_re.match(r[0])]
+
+
 def request_archive_sweep(
     db: sqlite3.Connection,
     days: int,
@@ -737,41 +888,23 @@ def request_archive_sweep(
     found, including today and a job with no found date; ``days`` is then ignored.
     """
     cutoff = "" if any_age else _sweep_cutoff(days, now)
-    if db.in_transaction:
-        # Not ours to join: the select would sit outside our lock and the commit would end the caller's work.
-        raise RuntimeError("request_archive_sweep needs a connection with no open transaction")
+    _require_no_transaction(db, "request_archive_sweep")
     stages = [stage for name, stages in SWEEP_LISTS.items() if name in set(lists) for stage in stages]
     if not stages:
         return SweepResult("nothing")
     where, params = _sweep_where(stages, cutoff, any_age=any_age)
-    batch = "sweep-" + uuid.uuid4().hex
-    try:
-        db.execute("BEGIN IMMEDIATE")
-        ids = [r[0] for r in db.execute(f"SELECT jobs.id FROM jobs WHERE {where} ORDER BY jobs.id", params)]
-        landed = archive_jobs(db, ids, batch=batch, changed_by=SWEEP_CHANGED_BY, commit=False) if ids else []
-        db.commit()  # explicit: no path may leave the write lock held
-    except sqlite3.OperationalError as exc:
-        db.rollback()
-        if not is_locked_error(exc):
-            raise
-        return SweepResult("busy")
-    except Exception:
-        db.rollback()
-        raise
-    if not landed:
-        return SweepResult("nothing")
-    try:
-        log_event(
-            "archive_sweep",
-            batch=batch,
-            count=len(landed),
-            days=None if any_age else days,
-            any_age=any_age,
-            lists=sorted(set(lists) & SWEEP_LISTS.keys()),
-        )
-    except Exception:
-        pass  # the writes are committed; a log failure must not hide that they landed
-    return SweepResult("done", batch, len(landed))
+    return _archive_batch(
+        db,
+        gate="request_archive_sweep",
+        select_sql=f"SELECT jobs.id FROM jobs WHERE {where} ORDER BY jobs.id",
+        params=params,
+        prefix="sweep-",
+        changed_by=SWEEP_CHANGED_BY,
+        event="archive_sweep",
+        days=None if any_age else days,
+        any_age=any_age,
+        lists=sorted(set(lists) & SWEEP_LISTS.keys()),
+    )
 
 
 def request_undo_archive_sweep(db: sqlite3.Connection, batch: str) -> SweepResult:
@@ -789,35 +922,14 @@ def request_undo_archive_sweep(db: sqlite3.Connection, batch: str) -> SweepResul
     has that sweep's id. None of them is touched. Writes no ``feedback_log`` row and no ``stage``
     audit row, moves no folder, and leaves ``stage``, ``stage_updated`` and ``updated_at`` alone.
     """
-    if not isinstance(batch, str) or not SWEEP_BATCH_RE.match(batch):
-        return SweepResult("not_found")
-    if db.in_transaction:
-        raise RuntimeError("request_undo_archive_sweep needs a connection with no open transaction")
-    try:
-        db.execute("BEGIN IMMEDIATE")
-        ids = [
-            r[0]
-            for r in db.execute(
-                "SELECT id FROM jobs WHERE archive_batch=? AND archived_at IS NOT NULL ORDER BY id", (batch,)
-            )
-        ]
-        landed = unarchive_jobs(db, ids, changed_by=SWEEP_CHANGED_BY, commit=False) if ids else []
-        db.commit()  # explicit: no path may leave the write lock held
-    except sqlite3.OperationalError as exc:
-        db.rollback()
-        if not is_locked_error(exc):
-            raise
-        return SweepResult("busy", batch)
-    except Exception:
-        db.rollback()
-        raise
-    if not landed:
-        return SweepResult("nothing", batch)
-    try:
-        log_event("archive_sweep_undone", batch=batch, count=len(landed))
-    except Exception:
-        pass  # the writes are committed; a log failure must not hide that they landed
-    return SweepResult("done", batch, len(landed))
+    return _undo_batch(
+        db,
+        batch,
+        gate="request_undo_archive_sweep",
+        batch_re=SWEEP_BATCH_RE,
+        changed_by=SWEEP_CHANGED_BY,
+        event="archive_sweep_undone",
+    )
 
 
 def archive_sweeps(db: sqlite3.Connection) -> list[tuple[str, int, str]]:
@@ -828,12 +940,62 @@ def archive_sweeps(db: sqlite3.Connection) -> list[tuple[str, int, str]]:
     row of a sweep shares one). A batch that is not a sweep id, and a job with no batch, are never
     listed. Read-only.
     """
-    rows = db.execute(
-        "SELECT archive_batch, COUNT(*), MIN(archived_at) AS at FROM jobs "
-        "WHERE archived_at IS NOT NULL AND archive_batch LIKE 'sweep-%' "
-        "GROUP BY archive_batch ORDER BY at DESC, archive_batch DESC"
-    ).fetchall()
-    return [(r[0], r[1], r[2]) for r in rows if SWEEP_BATCH_RE.match(r[0])]
+    return _batch_list(db, "sweep-", SWEEP_BATCH_RE)
+
+
+# ── Archive the jobs whose posting closed, as one batch (#1485) ────────────────
+
+
+def closed_job_ids(db: sqlite3.Connection) -> list[str]:
+    """The ids of the jobs :data:`CLOSED_JOBS_SQL` names, in id order. Read-only."""
+    return [str(r[0]) for r in db.execute(_CLOSED_IDS_SQL)]
+
+
+def request_archive_closed(db: sqlite3.Connection, seen: str) -> SweepResult:
+    """Archive every job whose posting closed (:data:`CLOSED_JOBS_SQL`) as one batch (#1485).
+
+    ``seen`` is the :func:`~findajob.list_digest.list_digest` of the job ids the page showed. The ids
+    are selected again under the write lock. None is left: ``nothing``. Another set than the page's:
+    ``changed``. Both write nothing, so no job the user was not told about is archived. Otherwise
+    each job gets the archive flag, an ``archived`` audit row by :data:`CLOSED_CHANGED_BY` and the
+    batch ``closed-`` plus 32 hex digits, which records why it was archived. One ``archive_closed``
+    event follows the commit. ``busy``, the open-transaction ``RuntimeError`` and the rollback are
+    as in :func:`request_archive_sweep`.
+
+    Writes no ``feedback_log`` row and no ``stage`` audit row, moves no folder, leaves ``stage``,
+    ``stage_updated``, ``updated_at`` and ``posting_checks`` alone, and calls nothing outside.
+    """
+    return _archive_batch(
+        db,
+        gate="request_archive_closed",
+        select_sql=_CLOSED_IDS_SQL,
+        params=(),
+        prefix="closed-",
+        changed_by=CLOSED_CHANGED_BY,
+        event="archive_closed",
+        seen=seen,
+    )
+
+
+def request_undo_archive_closed(db: sqlite3.Connection, batch: str) -> SweepResult:
+    """Bring back every job still archived under one closed-postings batch (#1485).
+
+    A ``batch`` that is not :data:`CLOSED_BATCH_RE` is ``not_found`` and runs no query. Otherwise as
+    :func:`request_undo_archive_sweep`, with the ``archive_closed_undone`` event.
+    """
+    return _undo_batch(
+        db,
+        batch,
+        gate="request_undo_archive_closed",
+        batch_re=CLOSED_BATCH_RE,
+        changed_by=CLOSED_CHANGED_BY,
+        event="archive_closed_undone",
+    )
+
+
+def closed_archives(db: sqlite3.Connection) -> list[tuple[str, int, str]]:
+    """Every closed-postings batch with a job still archived, as :func:`archive_sweeps` gives sweeps."""
+    return _batch_list(db, "closed-", CLOSED_BATCH_RE)
 
 
 def reset_prep_to_scored(

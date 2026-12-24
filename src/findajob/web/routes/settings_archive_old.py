@@ -22,6 +22,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from findajob import actions
 from findajob.actions import SWEEP_BATCH_RE, SWEEP_DEFAULT_DAYS, SWEEP_DEFAULT_LISTS, SWEEP_LISTS, SWEEP_MAX_DAYS
+from findajob.web import job_story
 from findajob.web.routes.materials import get_db
 
 router = APIRouter(prefix="/settings/archive-old", tags=["settings"])
@@ -41,7 +42,7 @@ LIST_WORDS: dict[str, tuple[str, str]] = {
 # done code -> (tone, text) for the codes that need no data from the database.
 NOTICES: dict[str, tuple[str, str]] = {
     "undone": ("good", "Undone. The jobs from that sweep are back in your lists."),
-    "nothing_to_undo": ("warn", "Nothing to undo. Those jobs are already back in your lists."),
+    "nothing_to_undo": ("warn", job_story.NOTHING_TO_UNDO),
     "none_ticked": ("bad", "Tick at least one list to archive."),
     "nothing": ("warn", "Nothing was archived. No jobs in the ticked lists were found that long ago."),
     "busy": ("bad", "findajob is busy right now. Try again in a minute."),
@@ -118,11 +119,9 @@ def archive_old(request: Request, db: sqlite3.Connection = Depends(get_db)) -> R
             "notice": notice,
             "swept_text": None
             if swept is None
-            else (
-                "Archived 1 job. It's in the Archived list on All jobs."
-                if swept[1] == 1
-                else f"Archived {swept[1]} jobs. They're in the Archived list on All jobs."
-            ),
+            else job_story.ARCHIVED_ONE
+            if swept[1] == 1
+            else job_story.ARCHIVED_MANY.format(n=swept[1]),
             "undo_action": f"/settings/archive-old/undo/{swept[0]}" if swept else None,
         },
     )
