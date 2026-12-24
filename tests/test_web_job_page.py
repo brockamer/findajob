@@ -1518,3 +1518,38 @@ def test_the_job_page_of_an_archived_accepted_offer_keeps_the_badge(base: Path) 
     finally:
         conn.close()
     assert re.search(r'class="pill[^"]*">\s*Offer accepted\s*<', _page(base))
+
+
+# ── a job that was posted again (#1485) ───────────────────────────────────────
+
+_POSTED = "2026-03-19 08:00:00"
+
+
+def _words(html: str) -> str:
+    return " ".join(visible_text(html).split())
+
+
+def test_a_job_with_drafts_says_they_are_for_the_earlier_posting(base: Path) -> None:
+    add_posting_check(base, _drafts_job(base), posted_again=_POSTED, text_is_older=True)
+    assert "Posted again on Mar 19. Your drafts were written for the earlier posting." in _words(_page(base))
+
+
+def test_a_briefing_alone_is_not_drafts(base: Path) -> None:
+    folder = make_folder(base, "lakeside", {_n("Briefing", "md"): "# Briefing"})
+    job_id = seed_job(base, stage="briefing_ready", prep_folder_path=str(folder))
+    add_posting_check(base, job_id, posted_again=_POSTED, text_is_older=True)
+    assert "Posted again on Mar 19. The job description here is from the earlier posting." in _words(_page(base))
+
+
+def test_a_job_with_no_saved_posting_does_not_speak_of_one(base: Path) -> None:
+    add_posting_check(base, seed_job(base, raw_jd_text=""), posted_again=_POSTED, text_is_older=True)
+    text = _words(_page(base))
+    assert "Posted again on Mar 19." in text
+    assert "earlier posting" not in text
+
+
+def test_a_job_back_at_the_same_address_says_only_the_day(base: Path) -> None:
+    add_posting_check(base, _drafts_job(base), posted_again=_POSTED)
+    text = _words(_page(base))
+    assert "Posted again on Mar 19." in text
+    assert "earlier posting" not in text

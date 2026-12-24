@@ -22,7 +22,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from findajob import posting_checks, title_rule_audit
+from findajob import actions, posting_checks, title_rule_audit
 from findajob.audit import log_event, write_audit
 from findajob.classification import is_aggregator_company, is_ingest_noise_title
 from findajob.cleaning import (
@@ -112,17 +112,22 @@ def _run_title_rule_audit(conn: sqlite3.Connection, candidate_profile: str, job_
 
 def _record_posting_checks(
     conn: sqlite3.Connection, reports: list[BoardReport], rows: list[dict], run_at: datetime | None
-) -> None:
-    """Record which stored postings each board still lists (#1485). Never raises; a failure rolls back."""
+) -> dict[str, str | None]:
+    """Record which stored postings each board still lists (#1485). Never raises; a failure rolls back.
+
+    Returns ``RunCounts.listed``, or nothing when the step failed or did not run.
+    """
     if not reports or run_at is None:
-        return
+        return {}
     try:
         counts = posting_checks.record_run(conn, reports, rows, run_at=run_at)
         boards = {r.board for r in reports}
         incomplete = {r.board for r in reports if not r.complete}
+        recorded = asdict(counts)
+        del recorded["listed"]
         log_event(
             "posting_checks_recorded",
-            **asdict(counts),
+            **recorded,
             boards=len(boards),
             boards_complete=len(boards - incomplete),
         )
@@ -132,6 +137,23 @@ def _record_posting_checks(
         except Exception:  # noqa: BLE001
             pass
         log_event("posting_checks_error", error=f"{type(e).__name__}: {e}")
+        return {}
+    return counts.listed
+
+
+def _bring_back_posted_again(conn: sqlite3.Connection, listed: dict[str, str | None], run_at: datetime | None) -> None:
+    """Bring back closed jobs that are listed again (#1485). Never raises; the next run tries again."""
+    if not listed or run_at is None:
+        return
+    try:
+        if actions.bring_back_posted_again(conn, listed, run_at).outcome == "busy":
+            log_event("posted_again_error", error="database busy")
+    except Exception as e:  # noqa: BLE001 - must never crash triage
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        log_event("posted_again_error", error=f"{type(e).__name__}: {e}")
 
 
 def _flush_duplicate_groups(conn: sqlite3.Connection, pending: list[tuple[str, str]]) -> None:
@@ -647,7 +669,9 @@ def main(gmail_since_days: int | None = None):
 
     # Offline, a board list says nothing about what has closed.
     if not offline:
-        _record_posting_checks(conn, board_reports, raw_jobs, parse_utc(run_started_at))
+        run_at = parse_utc(run_started_at)
+        listed = _record_posting_checks(conn, board_reports, raw_jobs, run_at)
+        _bring_back_posted_again(conn, listed, run_at)
 
     # ── Phase 2: Parallel scoring ──────────────────────────────────────────
     # Collect all enriched jobs (newly ingested + orphans from prior crashed runs)

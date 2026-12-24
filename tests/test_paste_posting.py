@@ -18,7 +18,7 @@ from findajob import actions, audit
 from findajob.classification import PREP_MIN_JD_CHARS
 from findajob.interview import orchestrator
 from tests.fetch_stand_ins import FETCH_STAND_INS
-from tests.job_page_seed import add_stage, make_base, make_folder, seed_job
+from tests.job_page_seed import add_posting_check, add_stage, make_base, make_folder, seed_job
 from tests.plain_copy import visible_text
 
 BOX_NONE = "No job description saved. Paste it here to use interview prep, the study guide, flashcards and the podcast."
@@ -547,3 +547,11 @@ def test_the_interview_notice_names_the_box_only_when_it_shows(
 
     roles, sent = _first_model_calls(base, job_id, monkeypatch)
     assert roles == [] and [a[1] for a in sent] == [_NTFY_LEAD + words]
+
+
+def test_a_pasted_posting_is_not_an_earlier_one(base: Path) -> None:
+    """#1485: the user's own text replaces the one kept from an earlier posting address."""
+    job_id = _seed(base, stage="applied", raw_jd_text="")
+    add_posting_check(base, job_id, posted_again="2026-03-09 08:00:00", text_is_older=True)
+    assert _save(base, GOOD).outcome == "done"
+    assert [r["text_is_older"] for r in _all(base, "posting_checks")] == [0]

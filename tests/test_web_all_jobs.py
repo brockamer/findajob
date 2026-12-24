@@ -1385,3 +1385,31 @@ def test_archive_in_the_bulk_bar_of_the_closed_list_records_no_reason(base: Path
     finally:
         conn.close()
     assert row[0] is not None and row[1] is None
+
+
+# ── a job that was posted again (#1485) ───────────────────────────────────────
+
+_POSTED_PILL = '<span class="pill warn">Posted again on Mar 9</span>'
+
+
+@pytest.mark.parametrize("url", ["/jobs/", "/jobs/?rows=compact"], ids=("full", "compact"))
+def test_a_job_that_came_back_shows_the_day(base: Path, client: TestClient, url: str) -> None:
+    add_posting_check(base, seed_job(base, fingerprint="s9"), posted_again="2026-03-09 08:00:00")
+    assert _get(client, url).count(_POSTED_PILL) == 1
+
+
+def test_a_compact_row_with_a_posting_label_keeps_room_for_its_title(base: Path, client: TestClient) -> None:
+    add_posting_check(base, seed_job(base, fingerprint="s9"), posted_again="2026-03-09 08:00:00")
+    closed = seed_job(base, fingerprint="s8")
+    add_posting_check(base, closed, missed="2026-03-08 08:00:00", closed="2026-03-09 08:00:00")
+    seed_job(base, fingerprint="s7")
+    html = _get(client, "/jobs/?rows=compact")
+    assert html.count('<li class="jrow compact jstacked">') == 2
+    assert html.count('<li class="jrow compact">') == 1
+
+
+def test_an_applied_job_that_came_back_earlier_shows_no_mark(base: Path, client: TestClient) -> None:
+    add_posting_check(base, seed_job(base, fingerprint="s9", stage="applied"), posted_again="2026-03-09 08:00:00")
+    html = _get(client, "/jobs/?view=applied")
+    assert 'href="/jobs/s9/' in html
+    assert "Posted again" not in html
