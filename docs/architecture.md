@@ -166,7 +166,7 @@ User chooses "Research it" on a job page, a Next steps card or the decide deck
 POST /jobs/{fp}/research  (findajob.web.routes.jobs; the classic board calls the same
   gate from POST /board/jobs/{fp}/prep) → findajob.actions.request_prep
   idempotency guard: no-op if stage in (prep_in_progress, materials_drafted)
-  concurrency cap: 3 preps in flight (the job page shows the "findajob is already working on other jobs" notice; the classic board route answers 429)
+  concurrency cap: 3 preps in flight; past it the job waits in the prep queue and starts by itself
   stage → prep_in_progress; spawns scripts/prep_application.py --phase=a via Popen
           │
           ▼

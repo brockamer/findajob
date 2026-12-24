@@ -36,7 +36,7 @@ Every LLM call, in triage and in prep, goes through one function, `complete()` i
 
 ## Prep
 
-Prep starts when you click **Research it** on a job (**Flag for Prep** on the classic board). The click runs a web handler that claims one of three prep slots and starts [`prep/orchestrator.py`](../../src/findajob/prep/orchestrator.py) in the background (`claim_prep_slot` in [`actions.py`](../../src/findajob/actions.py)). Prep reads the description stored at triage and puts your profile and master resume straight into the prompts that need them, with no search index in between.
+Prep starts when you click **Research it** on a job (**Flag for Prep** on the classic board). The click runs a web handler that claims one of three prep slots and starts [`prep/orchestrator.py`](../../src/findajob/prep/orchestrator.py) in the background (`claim_prep_slot` in [`actions.py`](../../src/findajob/actions.py)). When all three are busy, the job waits in a queue and starts by itself ([The prep queue](board-lifecycle.md#the-prep-queue-1523)). Prep reads the description stored at triage and puts your profile and master resume straight into the prompts that need them, with no search index in between.
 
 | Step | What happens | Kind | Code |
 |---|---|---|---|

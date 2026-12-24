@@ -1,8 +1,9 @@
 # ruff: noqa: F811 - the ``world`` fixture is imported and used by name
-"""#1523: the background worker that runs the prep queue's passes. Nothing in the app starts it yet."""
+"""#1523: the background worker that runs the prep queue's passes, and the app that starts it."""
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 import threading
 import time
@@ -10,11 +11,12 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from findajob import actions, prep_queue, restore_lock
 from findajob import prep_queue_worker as worker
 from findajob.actions import ActionResult, QueuePass
-from findajob.web.app import create_app
+from findajob.web.app import create_app, default_app
 from tests.prep_queue_seed import World, connect, world  # noqa: F401  # the fixture is used by name
 
 
@@ -365,3 +367,55 @@ def test_an_app_built_by_create_app_has_no_thread_even_after_a_wake(world: World
 
     assert _threads() == []
     assert passes == []
+
+
+# ── the app: only the factory uvicorn runs starts the worker ──
+
+
+def _app_env(monkeypatch: pytest.MonkeyPatch, world: World) -> None:
+    monkeypatch.setenv("JSP_BASE", str(world.base))
+    monkeypatch.setenv("DB_PATH", str(world.path))
+    monkeypatch.setenv("COMPANIES_ROOT", str(world.base / "companies"))
+
+
+def test_default_app_starts_the_worker_and_its_shutdown_ends_the_thread(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _app_env(monkeypatch, world)
+
+    with TestClient(default_app()):
+        assert len(_threads()) == 1
+
+    assert _threads() == []
+
+
+def test_create_app_neither_starts_nor_stops_the_worker(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(worker, "start", lambda *a: calls.append("start"))
+    monkeypatch.setattr(worker, "stop", lambda *a: calls.append("stop"))
+
+    with TestClient(create_app(companies_root=world.base / "companies", db_path=world.path, base_root=world.base)):
+        pass
+
+    assert calls == []
+
+
+def test_the_shutdown_stops_the_worker_off_the_event_loop(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    on_loop: list[bool] = []
+
+    def stop(timeout: float = 2.0) -> None:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            on_loop.append(False)
+        else:
+            on_loop.append(True)
+
+    _app_env(monkeypatch, world)
+    monkeypatch.setattr(worker, "start", lambda *a: None)
+    monkeypatch.setattr(worker, "stop", stop)
+
+    with TestClient(default_app()):
+        assert on_loop == []
+
+    assert on_loop == [False]
