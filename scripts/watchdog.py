@@ -19,9 +19,11 @@ Runs every 10 min via supercronic. Three responsibilities, all driven by the
    reset, a launch that raised (#1424).
    Before all of these, :func:`reap_ended_prep` returns a prep whose process is
    proven to have ended, without waiting for any age limit: its run lock is free
-   (:mod:`findajob.prep.run_lock`, #1586).
+   (:mod:`findajob.prep.run_lock`, #1586). It fails the task of an ended
+   interview-prep run the same way, and writes no job for it.
 2. **Reap stuck `interview_prep` and `speculative_research` rows.** Same
    pattern; per-kind timeouts from :data:`findajob.background_tasks.KIND_TIMEOUT_MINUTES`.
+   A live interview-prep run is left until its 120-minute hard cap, then stopped.
    Speculative research stamps the corresponding ``speculative_requests``
    row to ``status='failed'`` so the operator's status page stops polling.
 3. **Sweep orphan folders.** Top-level companies/ subdirectories that no
@@ -56,7 +58,9 @@ from findajob.actions import (
 )
 from findajob.audit import cron_event_span, log_event
 from findajob.background_tasks import (
+    INTERVIEW_PREP_HARD_CAP_MINUTES,
     KIND_TIMEOUT_MINUTES,
+    LOCKED_TASK_KINDS,
     PREP_PHASE_ALL_HARD_CAP_MINUTES,
     PREP_TASK_KINDS,
     find_stuck,
@@ -96,6 +100,7 @@ UNREADABLE_LOCK_MAX_AGE_SECONDS = 86400
 
 
 PREP_SCRIPT_NAME = "prep_application.py"
+INTERVIEW_SCRIPT_NAME = "interview_prep.py"
 
 STOP_GRACE_SECONDS = 5.0
 """How long a SIGTERMed prep process group has to exit before SIGKILL."""
@@ -112,10 +117,10 @@ def _read_cmdline(pid: int) -> list[str]:
     return [arg.decode(errors="replace") for arg in raw.split(b"\0") if arg]
 
 
-def _is_this_jobs_prep(pid: int, job_id: str) -> bool:
-    """True when ``pid``'s argv runs ``prep_application.py`` for ``job_id``."""
+def _is_this_jobs_prep(pid: int, job_id: str, script: str = PREP_SCRIPT_NAME) -> bool:
+    """True when ``pid``'s argv runs ``script`` for ``job_id``."""
     argv = _read_cmdline(pid)
-    return any(os.path.basename(arg) == PREP_SCRIPT_NAME for arg in argv) and job_id in argv
+    return any(os.path.basename(arg) == script for arg in argv) and job_id in argv
 
 
 def _newer_prep_task_exists(conn: sqlite3.Connection, job_id: str, task_id: int) -> bool:
@@ -128,9 +133,9 @@ def _newer_prep_task_exists(conn: sqlite3.Connection, job_id: str, task_id: int)
     return row is not None
 
 
-def _leads_this_jobs_prep(pid: int, job_id: str) -> bool:
-    """True when ``pid`` is a live process group leader running this job's prep."""
-    if not _is_this_jobs_prep(pid, job_id):
+def _leads_this_jobs_prep(pid: int, job_id: str, script: str = PREP_SCRIPT_NAME) -> bool:
+    """True when ``pid`` is a live process group leader running ``script`` for this job."""
+    if not _is_this_jobs_prep(pid, job_id, script):
         return False
     try:
         return os.getpgid(pid) == pid
@@ -206,6 +211,12 @@ def stop_prep_process(conn: sqlite3.Connection, pid: int | None, job_id: str, ta
         return False
     if not _leads_this_jobs_prep(pid, job_id):
         return False
+    return _stop_group(pid, job_id)
+
+
+def _stop_group(pid: int, job_id: str) -> bool:
+    """SIGTERM the group ``pid`` leads, then SIGKILL what is left after the grace time. The caller has
+    checked that the group is this job's run. False when the signal could not be sent."""
     try:
         os.killpg(pid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
@@ -291,6 +302,8 @@ def _group_may_be_alive(pgid: int) -> bool:
 def _reap_ended_run(conn: sqlite3.Connection, record: run_lock.RunRecord, task_id: int) -> tuple[bool, int]:
     """Settle one ended run. The caller holds its lock.
 
+    Only a prep run can move a job back. An interview-prep run only has its task failed.
+
     Returns ``(delete, reset)``: whether the lock file is finished with, and how
     many jobs went back (0 or 1). ``(False, 0)`` leaves everything as it is.
     """
@@ -300,7 +313,7 @@ def _reap_ended_run(conn: sqlite3.Connection, record: run_lock.RunRecord, task_i
     # Task numbers repeat when an older database is put back by hand.
     if (
         row is None
-        or row["kind"] not in PREP_TASK_KINDS
+        or row["kind"] not in LOCKED_TASK_KINDS
         or (record.task_id, record.job_id, record.started_at) != (task_id, row["job_id"], row["started_at"])
     ):
         return True, 0
@@ -316,7 +329,9 @@ def _reap_ended_run(conn: sqlite3.Connection, record: run_lock.RunRecord, task_i
     failed = record_failed(conn, task_id, _ENDED_PREP_ERROR)
     ours = failed or row["status"] == "failed"
     target = None
-    if ours and record.claimed_at is not None and not _newer_prep_task_exists(conn, job_id, task_id):
+    # An interview run claims no job, but one that started just after a prep claim records that claim.
+    claimed = row["kind"] in PREP_TASK_KINDS and record.claimed_at is not None
+    if ours and claimed and not _newer_prep_task_exists(conn, job_id, task_id):
         # Writes only while the job is still at this run's own claim, so a newer claim is never undone.
         target = reset_stranded_prep(conn, job_id, seen_stage_updated=record.claimed_at)
     if failed or target is not None:
@@ -325,10 +340,10 @@ def _reap_ended_run(conn: sqlite3.Connection, record: run_lock.RunRecord, task_i
 
 
 def reap_ended_prep(conn: sqlite3.Connection) -> int:
-    """Return preps whose process has ended without a result (#1586). Returns the jobs reset.
+    """Settle runs whose process has ended without a result (#1586). Returns the jobs reset.
 
     A container restart or an out-of-memory kill leaves a task ``running``. Each
-    prep run holds a lock for its whole life (:mod:`findajob.prep.run_lock`), so
+    prep and interview-prep run holds a lock for its whole life (:mod:`findajob.prep.run_lock`), so
     a lock that can be taken proves that the process has ended, at any age. The
     job is left alone while a program the run started still lives. A run without
     a lock file is not looked at; the age limits of the other passes cover it.
@@ -618,6 +633,11 @@ def reap_briefing_ready_stale(conn: sqlite3.Connection) -> int:
 def reap_interview_prep(conn: sqlite3.Connection) -> int:
     """Mark stuck `interview_prep` background_tasks failed.
 
+    A run that is still alive (its recorded PID leads a group running this job's
+    interview prep) is left running until :data:`INTERVIEW_PREP_HARD_CAP_MINUTES`
+    and then stopped first. Its task stays ``running`` meanwhile, so no second
+    run can start and pay for the same research (#1585).
+
     No stage reset — interview_prep doesn't move ``jobs.stage`` to a
     transient state the way prep does (`prep_in_progress`). The job
     remains in `interview` regardless of whether the artifact was
@@ -628,11 +648,22 @@ def reap_interview_prep(conn: sqlite3.Connection) -> int:
     stuck = find_stuck(conn, kind="interview_prep", max_age_minutes=timeout)
     count = 0
     for row in stuck:
-        record_failed(
-            conn,
-            row["id"],
-            error_message=f"watchdog: subprocess > {timeout}min — likely died (PID {row['pid']})",
-        )
+        pid, job_id = row["pid"], row["job_id"]
+        message = f"watchdog: subprocess > {timeout}min — likely died (PID {pid})"
+        if pid and _leads_this_jobs_prep(pid, job_id, INTERVIEW_SCRIPT_NAME):
+            try:
+                age = _task_age_minutes(row["started_at"])
+            except (ValueError, TypeError):
+                age = float("inf")  # an unreadable start time is never a reason to leave a run alive
+            if age < INTERVIEW_PREP_HARD_CAP_MINUTES:
+                log_event("watchdog_interview_prep_extended", job_id=job_id, task_id=row["id"], pid=pid)
+                continue
+            _stop_group(pid, job_id)
+            if not _group_gone_within(pid, 1.0):  # a killed process takes a moment to go
+                # The task is failed all the same: left ``running``, it would block the job for ever.
+                log_event("watchdog_interview_prep_unstoppable", job_id=job_id, task_id=row["id"], pid=pid)
+            message = f"watchdog: stopped after {INTERVIEW_PREP_HARD_CAP_MINUTES}min (PID {pid})"
+        record_failed(conn, row["id"], error_message=message)
         log_event("interview_prep_watchdog_failed", task_id=row["id"], job_id=row["job_id"])
         count += 1
     return count

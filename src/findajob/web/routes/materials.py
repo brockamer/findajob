@@ -427,6 +427,9 @@ _FREE_REFUSED = "free_mode_refused"
 # The code a refusal carries when the saved posting is a stand-in or too short (#1570).
 _POSTING_MISSING = "posting_missing"
 
+# What the folder page shows instead of the re-run button when the company was never researched (#1585).
+_NOT_RESEARCHED = "findajob hasn't researched this company yet. Open the job's page to go on."
+
 # Which launch kinds each error parameter on the folder page can come from.
 _FOLDER_ERROR_KINDS: dict[str, tuple[str, ...]] = {
     "interview_rerun_error": ("interview_prep",),
@@ -635,10 +638,17 @@ def folder_view(
     # detect in-flight task to disable re-click.
     is_interview_stage = stage == "interview"
     interview_prep_generating = False
+    # #1585: without the company research a re-run cannot work, so the page says so instead of the button.
+    research = None
     if is_interview_stage and row is not None:
         from findajob.background_tasks import find_active_for_subject
 
         interview_prep_generating = find_active_for_subject(db, row["id"], "interview_prep") is not None
+        if not interview_prep_generating:
+            research = actions.interview_research_state(db, row)
+    interview_research_notice = {"missing": _NOT_RESEARCHED, "unknown": actions.INTERVIEW_FOLDER_UNREADABLE}.get(
+        research or "", ""
+    )
 
     # Podcast section (#870). Detect which podcast formats have been generated
     # and build the context for the template's audio player + generate buttons.
@@ -651,8 +661,9 @@ def folder_view(
 
     # On-demand study-guide / flashcard generation buttons (#873). Only the
     # interview stage surfaces them — they extend the prep artifacts an
-    # operator studies between rounds.
-    study_materials = _build_study_materials_context(folder, db=db, job_id=job_id) if is_interview_stage else None
+    # operator studies between rounds. Without the research they cannot be made (#1585).
+    offers_study = is_interview_stage and not interview_research_notice
+    study_materials = _build_study_materials_context(folder, db=db, job_id=job_id) if offers_study else None
 
     # What findajob has learned from jobs the operator turned down (#1337).
     learned = (
@@ -684,6 +695,8 @@ def folder_view(
             "reject_reasons": reject_reasons,
             "is_interview_stage": is_interview_stage,
             "interview_prep_generating": interview_prep_generating,
+            "interview_research_notice": interview_research_notice,
+            "interview_research_missing": research == "missing",
             "free_mode_notice": free_mode_notice,
             "interview_posting_missing": (
                 actions.INTERVIEW_POSTING_MISSING if row is None else actions.interview_posting_sentence(row)
@@ -1274,6 +1287,9 @@ def rerun_interview_prep_from_materials(
     fresh artifacts after receiving panel info.  Same subprocess as
     ``POST /board/jobs/{fp}/interview`` (re-click path), gated by
     spend ceiling + per-job concurrency via ``background_tasks``.
+
+    This route calls the launcher itself, so it checks for the company research
+    here, as :func:`findajob.actions.request_interview` does (#1585).
     """
     from findajob.background_tasks import find_active_for_subject
     from findajob.spend_ceiling import check_launch_gate
@@ -1297,6 +1313,11 @@ def rerun_interview_prep_from_materials(
             url=f"/materials/{fingerprint}?interview_rerun_error=already_running",
             status_code=303,
         )
+
+    research = actions.interview_research_state(db, job)
+    if research in ("missing", "unknown"):
+        code = "no_research" if research == "missing" else "folder_unreadable"
+        return RedirectResponse(url=f"/materials/{fingerprint}?interview_rerun_error={code}", status_code=303)
 
     if not job["synthetic"] and posting_missing(job["raw_jd_text"]):
         return RedirectResponse(

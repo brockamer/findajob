@@ -36,7 +36,7 @@ jobs:
   watchdog:
     schedule: "*/10 * * * *"
     command: "timeout 900 python3 /app/scripts/watchdog.py"
-    description: "Reset jobs stuck in prep_in_progress > 60 min; fail stuck interview prep > 30 min and stuck speculative > 10 min."
+    description: "Reset jobs stuck in prep_in_progress > 60 min; fail stuck interview prep > 60 min (a live one is stopped at 120) and stuck speculative > 10 min."
     enabled: true
 
   notify-apply:

@@ -51,7 +51,7 @@ LLM cost depends almost entirely on **how much you use findajob to prep applicat
 | `outreach_drafter` | $0.04–$0.08 | Once per prep, only if connections.csv uploaded |
 | `company_researcher` | $0.02–$0.05 | Once per prep (no caching across preps) |
 | `resume_change_reviewer` | <$0.01 | Once per prep |
-| `interview_prep` | $0.20–$0.40 | When you flag a job as Interviewing |
+| `interview_prep` | $0.20–$0.40 | When you flag a job as Interviewing. A job applied to without research is researched first (the research steps), only when you click for it |
 | `candidate_led_briefing` | $0.80–$1.20 | Once per speculative cold-outreach request |
 | `speculative_roles_synth` | $0.05–$0.15 | Once per speculative cold-outreach request |
 

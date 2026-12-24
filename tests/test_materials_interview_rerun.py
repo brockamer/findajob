@@ -7,6 +7,7 @@ Coverage:
 3. POST route rejects non-interview stages with 409.
 4. POST route respects per-job concurrency guard.
 5. POST route respects spend-ceiling gate.
+6. Without the company research nothing is launched and the button is replaced (#1585).
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import audit
+from findajob import actions, audit
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
 from tests.conftest import init_test_db
@@ -30,14 +31,19 @@ GOOD_JD = "Run the operations floor and own the plan for the site. " * 3
 @pytest.fixture()
 def folder_client(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
+    monkeypatch.setattr(actions, "BASE", str(tmp_path))
 
-    def _make(*, stage: str = "interview", jd: str | None = GOOD_JD, synthetic: int = 0) -> TestClient:
+    def _make(
+        *, stage: str = "interview", jd: str | None = GOOD_JD, synthetic: int = 0, briefing: bytes | None = b"Notes."
+    ) -> TestClient:
         companies = tmp_path / "companies"
         companies.mkdir(exist_ok=True)
         folder = companies / "Acme_Eng_2026-05-20_120000"
         folder.mkdir(exist_ok=True)
         (folder / "Tester Interview Prep - Acme - Sr Ops - 20260520-120000.md").write_text("# Notes")
         (folder / "JD - Acme - Sr Ops.txt").write_text("JD body.")
+        if briefing is not None:
+            (folder / "briefing.md").write_bytes(briefing)
 
         db_path = tmp_path / "pipeline.db"
         if not db_path.exists():
@@ -151,7 +157,7 @@ _LAUNCH = "findajob.web.routes.board_actions._launch_interview_prep_subprocess"
 @pytest.mark.classic_pages
 @pytest.mark.parametrize("jd", [*FETCH_STAND_INS, "too short", None])
 def test_rerun_with_a_missing_posting_launches_nothing_and_shows_the_sentence(folder_client, jd):
-    from findajob.actions import INTERVIEW_POSTING_MISSING
+    from findajob.actions import INTERVIEW_POSTING_PASTE
 
     client = folder_client(jd=jd)
     with patch(_LAUNCH) as launch:
@@ -160,17 +166,17 @@ def test_rerun_with_a_missing_posting_launches_nothing_and_shows_the_sentence(fo
     assert resp.headers["location"] == "/materials/fp?interview_rerun_error=posting_missing"
     launch.assert_not_called()
     page = client.get(resp.headers["location"])
-    assert INTERVIEW_POSTING_MISSING.replace("'", "&#39;") in page.text
+    assert INTERVIEW_POSTING_PASTE.replace("'", "&#39;") in page.text
     assert "Marked as interviewing" not in page.text
 
 
 @pytest.mark.classic_pages
 def test_rerun_page_shows_nothing_for_an_unknown_code(folder_client):
-    from findajob.actions import INTERVIEW_POSTING_MISSING
+    from findajob.actions import INTERVIEW_POSTING_PASTE
 
     client = folder_client()
     page = client.get("/materials/fp?interview_rerun_error=posting_missing_x")
-    assert INTERVIEW_POSTING_MISSING.replace("'", "&#39;") not in page.text
+    assert INTERVIEW_POSTING_PASTE.replace("'", "&#39;") not in page.text
 
 
 def test_rerun_with_a_real_posting_still_launches(folder_client):
@@ -209,3 +215,50 @@ def test_rerun_missing_posting_is_named_before_the_spend_ceiling(folder_client):
         resp = client.post("/materials/fp/rerun-interview-prep", follow_redirects=False)
     assert resp.headers["location"] == "/materials/fp?interview_rerun_error=posting_missing"
     launch.assert_not_called()
+
+
+# Research that is not there, and research that cannot be read (not UTF-8 text).
+_NO_RESEARCH = [(None, "no_research"), (b"\xff\xfe", "folder_unreadable")]
+
+
+@pytest.mark.parametrize(("briefing", "code"), _NO_RESEARCH)
+def test_rerun_without_research_launches_nothing(folder_client, briefing, code):
+    client = folder_client(briefing=briefing)
+    with patch(_LAUNCH) as launch:
+        resp = client.post("/materials/fp/rerun-interview-prep", follow_redirects=False)
+    assert resp.status_code == 303
+    assert resp.headers["location"] == f"/materials/fp?interview_rerun_error={code}"
+    launch.assert_not_called()
+
+
+@pytest.mark.parametrize(("briefing", "code"), _NO_RESEARCH)
+def test_rerun_with_a_run_going_says_so_before_the_research(folder_client, briefing, code):
+    client = folder_client(briefing=briefing)
+    with patch("findajob.background_tasks.find_active_for_subject", return_value={"id": 1}), patch(_LAUNCH) as launch:
+        resp = client.post("/materials/fp/rerun-interview-prep", follow_redirects=False)
+    assert resp.headers["location"] == "/materials/fp?interview_rerun_error=already_running"
+    launch.assert_not_called()
+
+
+@pytest.mark.classic_pages
+def test_the_button_is_replaced_without_research(folder_client):
+    page = folder_client(briefing=None).get("/materials/fp").text.replace("&#39;", "'")
+    assert "rerun-interview-prep" not in page
+    assert "href=\"/jobs/fp/\">findajob hasn't researched this company yet. Open the job's page to go on.</a>" in page
+
+
+@pytest.mark.classic_pages
+@pytest.mark.parametrize(("briefing", "offered"), [(b"Notes.", True), (None, False), (b"\xff\xfe", False)])
+def test_nothing_that_needs_the_research_is_offered_without_it(folder_client, monkeypatch, briefing, offered):
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza" + "x" * 35)
+    monkeypatch.setattr("findajob.web.routes.materials.gemini_key_usable", lambda: True)
+    page = folder_client(briefing=briefing).get("/materials/fp").text
+    for path in ("study-guide", "flashcards", "podcast/deep_dive"):
+        assert (f'action="/materials/fp/{path}"' in page) is offered
+
+
+@pytest.mark.classic_pages
+def test_the_button_is_replaced_when_the_research_cannot_be_read(folder_client):
+    page = folder_client(briefing=b"\xff\xfe").get("/materials/fp").text.replace("&#39;", "'")
+    assert "rerun-interview-prep" not in page
+    assert actions.INTERVIEW_FOLDER_UNREADABLE in page

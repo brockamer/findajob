@@ -32,7 +32,7 @@ from findajob.web.return_to import (
     parse_fingerprint,
     result_pairs,
 )
-from tests.job_page_seed import make_base, seed_job
+from tests.job_page_seed import make_base, make_folder, seed_job
 from tests.plain_copy import assert_plain
 
 
@@ -224,9 +224,15 @@ def test_the_forms_of_a_closed_job_carry_the_origin(base: Path, client: TestClie
     assert all(("from", "jobs") in _query(f) and ("view", "new") in _query(f) for f in forms), forms
 
 
-def test_the_redo_the_prep_pack_sheet_carries_the_origin(base: Path, client: TestClient) -> None:
-    seed_job(base, stage="interview")
-    redo = [a for a in _own_forms(_get(client, f"/jobs/fp/?{ORIGIN}")) if "/interview" in a]
+def test_the_redo_the_prep_pack_sheet_carries_the_origin(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("findajob.actions.BASE", str(base))
+    pack = {"briefing.md": "Notes.", "Pat Doe Interview Prep - Lakeside Supply - Coordinator - 20260312.md": "# Notes"}
+    seed_job(base, stage="interview", prep_folder_path=str(make_folder(base, "Lakeside_Ops", pack)))
+    html = _get(client, f"/jobs/fp/?{ORIGIN}")
+    assert "Redo the prep pack?" in html
+    redo = [a for a in _own_forms(html) if a.split("?")[0] == "/jobs/fp/interview"]
     assert len(redo) == 1 and ("from", "jobs") in _query(redo[0])
 
 

@@ -37,6 +37,7 @@ from findajob import (
     user_rules,
 )
 from findajob.background_tasks import find_active_for_subject
+from findajob.classification import posting_missing
 from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
 from findajob.llm import free_mode
 from findajob.llm.tts import gemini_key_usable
@@ -149,26 +150,45 @@ def _prep_pack(
     db: sqlite3.Connection,
     row: sqlite3.Row,
     notice: str,
+    *,
+    research: actions.InterviewResearch | None,
+    has_notes: bool,
 ) -> dict[str, Any]:
     """What the Interviewing step shows instead of its plain document list.
 
-    An archived job shows its documents but no control that makes or redoes one (#1465).
+    ``research`` is ``actions.interview_research_state``, or None for a job that is not at the Interviewing
+    stage or is archived: it shows its documents but no control that makes or redoes one (#1465).
+    ``job_actions.interview_step`` says what the others offer (#1585).
     """
-    archived = row["archived_at"] is not None
+    running = find_active_for_subject(db, row["id"], "interview_prep") is not None
+    step = job_actions.InterviewStep()
+    if research is not None:
+        podcast = gemini_key_usable()
+        step = job_actions.interview_step(
+            research=research,
+            running=running,
+            has_notes=has_notes,
+            needs_posting=not row["synthetic"] and posting_missing(row["raw_jd_text"]),
+            last_try_stopped=job_actions.last_interview_prep_stopped(db, row["id"]),
+            podcast=podcast,
+            costs_money=lambda kind: free_mode.click_costs_money(kind, podcast=podcast),
+        )
     study = None
     cards: list[Any] = []
     if folder is not None:
-        if row["stage"] == "interview" and not archived:
+        if step.complete:
             try:
                 study = _build_study_materials_context(folder, db=db, job_id=row["id"])
             except OSError:
                 study = None
         cards = job_documents.latest_flashcards(files, folder) or []
-    writing_notes = find_active_for_subject(db, row["id"], "interview_prep") is not None
     return {
-        "writing_notes": writing_notes,
-        # Redo only at the Interviewing stage, never while a run is writing the notes, never on an archived job.
-        "can_redo": row["stage"] == "interview" and not writing_notes and not archived,
+        "researching": step.researching,
+        "writing_notes": running and not step.researching,
+        "lines": step.lines,
+        "button": step.button,
+        # Redo only when there is a pack to redo, and never while a run is writing the notes.
+        "can_redo": step.complete and not running,
         "study": study,
         "cards": [c for c in cards if isinstance(c, dict)],
         "error": notice,
@@ -189,8 +209,9 @@ def _listen(
 
     One row per podcast format. Only the label, file name, whether the episode exists
     and whether one is being made are read: no length, size or time. An episode can be
-    made only when a key is set and the Interview notes exist in a real prep folder
-    (``notes_ready``); an episode that already exists always shows. An archived job makes none (#1465).
+    made only when a key is set and the Interview notes exist in a real prep folder, with the
+    research at the Interviewing stage (``notes_ready``); an episode that already exists always
+    shows. An archived job makes none (#1465).
     """
     can_make = notes_ready and not archived and gemini_key_usable()
     try:
@@ -407,27 +428,40 @@ def job_page(
     target.extra["posting"] = posting
     target.extra["posting_view"] = posting_view.from_row(row)
     target.extra["posting_doc"] = posting_doc
+    # Whether the company was researched (#1585). It reads the folder, so it is asked only where the page needs it.
+    research = None
+    if stage == "interview" and row["archived_at"] is None:
+        research = actions.interview_research_state(db, row)
     paste_box = None
     if actions.can_paste_posting(row):
         has_saved = bool(posting) or posting_doc is not None
-        paste_box = job_actions.PASTE_BOX_SHORT_TEXT if has_saved else job_actions.PASTE_BOX_NO_TEXT
+        if (research or actions.interview_research_state(db, row)) == "missing":
+            paste_box = (
+                job_actions.PASTE_BOX_SHORT_TEXT_UNRESEARCHED
+                if has_saved
+                else job_actions.PASTE_BOX_NO_TEXT_UNRESEARCHED
+            )
+        else:
+            paste_box = job_actions.PASTE_BOX_SHORT_TEXT if has_saved else job_actions.PASTE_BOX_NO_TEXT
     target.extra["paste_box"] = paste_box
 
+    notes_ready = prep_folder is not None and any(d.key == "interview_notes" for d in docs.get("interviewing", []))
     # The interview prep pack sits on the Interviewing step, in place of its document list.
     interviewing = next((s for s in steps if s.key == "interviewing"), None)
     if interviewing is not None:
         study_notice = _error_notice(request.query_params.get("study_materials_error", ""), _STUDY_ERRORS, _STUDY_KINDS)
-        interviewing.extra["pack"] = _prep_pack(folder, files, db, row, study_notice)
+        interviewing.extra["pack"] = _prep_pack(
+            folder, files, db, row, study_notice, research=research, has_notes=notes_ready
+        )
     # Listen is one block on the current step, from Researched on.
     if folder is not None and any(s.key in _LISTEN_STEPS for s in steps):
         podcast_notice = _error_notice(request.query_params.get("podcast_error", ""), _PODCAST_ERRORS, _PODCAST_KINDS)
-        notes_ready = prep_folder is not None and any(d.key == "interview_notes" for d in docs.get("interviewing", []))
         listen = _listen(
             folder,
             db,
             row["id"],
             podcast_notice,
-            notes_ready=notes_ready,
+            notes_ready=notes_ready and (research is None or research in job_actions.RESEARCHED),
             archived=row["archived_at"] is not None,
             note=podcast_note(request, db, row["id"]),
         )
@@ -598,7 +632,7 @@ def job_page(
 # function, adds no gate of its own, and answers 303 to the job page. The gates, and
 # the order they run in, live in ``findajob.actions``; a refusal comes back as
 # ``?action_error=<code>`` and only the fixed codes in ``job_actions.NOTICES`` (plus
-# the three free-mode codes) turn into text on the page. ``undo-applied`` is the one
+# the free-mode codes) turn into text on the page. ``undo-applied`` is the one
 # HTMX route: the toast's Undo swaps into the toast, so it answers 200 with an
 # ``HX-Redirect`` instead of a redirect the toast would swallow.
 #
@@ -635,8 +669,12 @@ _OUTCOME_CODES = {
     "busy": "save_busy",
     "posting_exists": "posting_exists",
     "posting_too_short": "posting_too_short",
+    "folder_unreadable": "folder_unreadable",
 }
 
+
+# The interview notices that have a second code, ``<code>_moved``, which says first that the job was marked.
+_MOVED_NOTICES = ("interview_paste_posting", "interview_no_posting", "interview_no_research", "folder_unreadable")
 
 # The accept sheet's list of open applications went stale. Its words are the All jobs list's own,
 # which ``job_actions`` cannot import.
@@ -756,11 +794,12 @@ def _answer(
 
 def _error_code(result: actions.ActionResult, free: str | None = None) -> str | None:
     """The ``?action_error`` code for a refused result; ``None`` for ``done``, ``already``, ``queued`` and
-    ``lost_race``: the page shows where the job is now.
+    ``lost_race``: the page shows where the job is now. ``None`` for ``posting_missing`` too: the Interviewing
+    step itself says that the posting is needed first.
 
-    ``free`` is the code a free-mode refusal gets for this action (``free_prep``, ``free_drafts``
-    or ``free_interview``). A missing job is a 404, except a reattribute target, which the page
-    answers in words (``missing_target``).
+    ``free`` is the code a free-mode refusal gets for this action (``free_prep``, ``free_drafts``,
+    ``free_interview`` or ``free_interview_research``). A missing job is a 404, except a reattribute
+    target, which the page answers in words (``missing_target``).
     """
     outcome = result.outcome
     if outcome == "not_found":
@@ -895,9 +934,24 @@ def interview(
     elif error is None and result.launch_note == "posting_missing":
         paste = result.sentence == actions.INTERVIEW_POSTING_PASTE
         error = "interview_paste_posting" if paste else "interview_no_posting"
-        if result.stage_changed:
-            error += "_moved"
+    elif error is None and result.launch_note == "no_research":
+        error = "interview_no_research"
+    elif error is None and result.launch_note == "folder_unreadable":
+        error = "folder_unreadable"
+    if error in _MOVED_NOTICES and result.stage_changed:
+        error += "_moved"
     return _back(fingerprint, error=error, origin=origin)
+
+
+@router.post("/jobs/{fingerprint}/interview-research")
+def interview_research(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    """Research the company of a job applied to without it, then write the interview notes (#1585)."""
+    result = actions.request_interview_research(db, fingerprint)
+    return _back(fingerprint, error=_error_code(result, "free_interview_research"), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/posting")
@@ -908,7 +962,11 @@ def save_posting(
     origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
     result = actions.request_save_posting(db, fingerprint, posting)
-    done = "posting_saved" if result.outcome == "done" else None
+    done = None
+    if result.outcome == "done":
+        job = db.execute("SELECT id FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
+        researched = job is not None and actions.interview_research_state(db, job) in job_actions.RESEARCHED
+        done = "posting_saved" if researched else "posting_saved_only"
     return _back(fingerprint, done=done, error=_error_code(result), origin=origin)
 
 

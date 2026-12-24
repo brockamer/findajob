@@ -6,6 +6,7 @@ The gate is ``actions.request_save_posting``; the box shows exactly when
 
 from __future__ import annotations
 
+import contextlib
 import html as html_lib
 import sqlite3
 from pathlib import Path
@@ -26,7 +27,15 @@ BOX_SHORT = (
     "The saved job description is missing or too short. Paste the full one here to use interview prep, "
     "the study guide, flashcards and the podcast."
 )
+BOX_NONE_UNRESEARCHED = (
+    "No job description saved. findajob needs it to research this company for an interview. Paste it here."
+)
+BOX_SHORT_UNRESEARCHED = (
+    "The saved job description is missing or too short. findajob needs the full one to research this company "
+    "for an interview. Paste it here."
+)
 SAVED = "Job description saved. You can now make your interview notes."
+SAVED_UNRESEARCHED = "Job description saved."
 TOO_SHORT = "That's too short to be the full job description, so nothing was saved. Paste the whole posting."
 EXISTS = "This job already has a description, so nothing was changed."
 STALE = "This job changed since the page loaded. Here's where it is now."
@@ -398,7 +407,7 @@ def test_a_failed_audit_write_leaves_the_posting_unsaved(base: Path) -> None:
     assert _row(base)["raw_jd_text"] is None
 
 
-# ── the box shows exactly when the interview-prep run can use the posting ──────
+# ── the box shows when the notes or the research can use the posting (#1585) ────
 
 
 def _folder_setup(base: Path, kind: str) -> str | None:
@@ -445,55 +454,107 @@ def _first_model_calls(base: Path, job_id: str, monkeypatch: pytest.MonkeyPatch)
         patch.object(orchestrator, "run_role", side_effect=_role),
         patch.object(orchestrator, "ntfy_send", side_effect=lambda *a, **_kw: sent.append(a)),
         patch.object(orchestrator, "log_event", side_effect=audit.log_event),
+        contextlib.suppress(SystemExit),  # an empty answer ends the run as failed
     ):
         orchestrator.main()
     return roles, sent
 
 
 @pytest.mark.parametrize(
-    ("kind", "shows"),
+    ("kind", "research"),
     [
-        ("none", False),
-        ("gone", False),
-        ("no_briefing", False),
-        ("empty_briefing", False),
-        ("not_text", False),
-        ("titled", True),
-        ("bare", True),
-        ("moved", True),
+        ("none", "missing"),
+        ("gone", "missing"),
+        ("no_briefing", "missing"),
+        ("empty_briefing", "missing"),
+        ("not_text", "unknown"),
+        ("titled", "ready"),
+        ("bare", "ready"),
+        ("moved", "ready"),
     ],
 )
 def test_the_box_shows_only_when_the_run_reaches_the_model(
-    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch, kind: str, shows: bool
+    base: Path,
+    client: TestClient,
+    popen_calls: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    research: str,
 ) -> None:
+    """The run is the notes for a researched job, and the research with the notes for another one."""
     job_id = seed_job(base, stage="interview", raw_jd_text=None, prep_folder_path=_folder_setup(base, kind))
-    assert ("Save description" in _page(client)) is shows
-    if shows:
-        assert _post(client, GOOD).headers["location"].endswith("done=posting_saved#actions")
+    assert ("Save description" in _page(client)) is (research != "unknown")
+    if research == "unknown":
+        assert _post(client, GOOD).headers["location"] == "/jobs/fp/?action_error=stale#actions"
+        assert _row(base)["raw_jd_text"] is None and _all(base, "audit_log") == []
+        return
+    code = "posting_saved" if research == "ready" else "posting_saved_only"
+    assert _post(client, GOOD).headers["location"].endswith(f"done={code}#actions")
+    if research == "ready":
         assert _first_model_calls(base, job_id, monkeypatch)[0] == ["interview_prep"]
         return
-    assert _post(client, GOOD).headers["location"] == "/jobs/fp/?action_error=stale#actions"
-    assert _row(base)["raw_jd_text"] is None and _all(base, "audit_log") == []
-    # Even with a usable posting written straight to the database, the run cannot use it.
-    if kind != "not_text":  # an unreadable briefing stops the run with an error of its own
-        conn = _db(base)
-        conn.execute("UPDATE jobs SET raw_jd_text=?", (GOOD,))
-        conn.commit()
-        conn.close()
-        assert _first_model_calls(base, job_id, monkeypatch)[0] == []
+    conn = _db(base)
+    assert actions.request_interview(conn, "fp").launch_note == "no_research"
+    assert popen_calls == []
+    assert actions.request_interview_research(conn, "fp").outcome == "done"
+    conn.close()
+    assert len(popen_calls) == 1 and "--research" in popen_calls[0]
 
 
 def test_a_folder_error_means_no_box_and_the_page_still_loads(
     base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed(base, stage="applied", raw_jd_text=None)
-
-    def _boom(_folder: object) -> str:
-        raise PermissionError("no")
-
-    monkeypatch.setattr(actions, "read_briefing", _boom)
+    monkeypatch.setattr(actions, "research_state", lambda *_a: "unknown")
     assert "Save description" not in _page(client)
     assert _save(base, GOOD).outcome == "wrong_stage"
+
+
+@pytest.mark.parametrize("stage", ["applied", "interview", "offer"])
+@pytest.mark.parametrize(
+    ("stored", "files", "words"),
+    [
+        (None, None, BOX_NONE_UNRESEARCHED),
+        (STAND_IN, {"Resume - x.md": "r"}, BOX_NONE_UNRESEARCHED),
+        ("Deliveries, two sites.", None, BOX_SHORT_UNRESEARCHED),
+        (None, {"JD - Lakeside Supply - Operations Coordinator.txt": GOOD}, BOX_SHORT_UNRESEARCHED),
+    ],
+)
+def test_the_box_and_its_answer_on_an_unresearched_job(
+    base: Path, client: TestClient, stage: str, stored: str | None, files: dict[str, str] | None, words: str
+) -> None:
+    """The box is for the research, so it does not promise interview notes (#1585)."""
+    folder = make_folder(base, "Lakeside_Run", files) if files else None
+    seed_job(base, stage=stage, raw_jd_text=stored, prep_folder_path=str(folder) if folder else None)
+    text = _text(_page(client))
+    all_words = (BOX_NONE, BOX_SHORT, BOX_NONE_UNRESEARCHED, BOX_SHORT_UNRESEARCHED)
+    assert [w for w in all_words if w in text] == [words]
+    where = _post(client, GOOD, "?from=next").headers["location"]
+    assert where == "/jobs/fp/?from=next&done=posting_saved_only#actions"
+    after = _text(_page(client, where))
+    assert SAVED_UNRESEARCHED in after and SAVED not in after
+
+
+def test_the_page_of_a_good_posting_does_not_ask_for_the_research(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(base, stage="applied", raw_jd_text=GOOD)
+
+    def _read(*_a: object) -> str:
+        raise AssertionError("the folder was read")
+
+    monkeypatch.setattr(actions, "interview_research_state", _read)
+    _page(client)
+
+
+def test_a_good_posting_reads_no_folder(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _seed(base, stage="applied", raw_jd_text=GOOD)
+
+    def _read(*_a: object) -> str:
+        raise AssertionError("the folder was read")
+
+    monkeypatch.setattr(actions, "research_state", _read)
+    assert actions.can_paste_posting(_row(base)) is False
 
 
 # ── the interview notice follows the box ───────────────────────────────────────
@@ -506,11 +567,10 @@ _NTFY_LEAD = "Your interview notes couldn't be made because the saved job descri
 
 @pytest.mark.classic_pages  # the old materials page redirects unless this is set
 @pytest.mark.parametrize(
-    ("cols", "briefing", "words"),
+    ("cols", "words"),
     [
-        ({}, True, _PASTE),
-        ({}, False, _SITE),
-        ({"archived_at": "2026-03-20 10:00:00"}, True, _SITE),
+        ({}, _PASTE),
+        ({"archived_at": "2026-03-20 10:00:00"}, _SITE),
     ],
 )
 def test_the_interview_notice_names_the_box_only_when_it_shows(
@@ -519,17 +579,9 @@ def test_the_interview_notice_names_the_box_only_when_it_shows(
     monkeypatch: pytest.MonkeyPatch,
     popen_calls: list[list[str]],
     cols: dict,
-    briefing: bool,
     words: str,
 ) -> None:
-    seed = _seed if briefing else seed_job
-    job_id = seed(base, stage="applied", raw_jd_text=None, **cols)
-    if not briefing:
-        make_folder(base, "Lakeside_Empty", {"Resume - x.md": "r"})
-        conn = _db(base)
-        conn.execute("UPDATE jobs SET prep_folder_path=?", (str(base / "companies" / "Lakeside_Empty"),))
-        conn.commit()
-        conn.close()
+    job_id = _seed(base, stage="applied", raw_jd_text=None, **cols)
 
     conn = _db(base)
     result = actions.request_interview(conn, "fp")
@@ -547,6 +599,23 @@ def test_the_interview_notice_names_the_box_only_when_it_shows(
 
     roles, sent = _first_model_calls(base, job_id, monkeypatch)
     assert roles == [] and [a[1] for a in sent] == [_NTFY_LEAD + words]
+
+
+def test_without_research_the_notice_is_about_the_research_and_the_box_shows(
+    base: Path, client: TestClient, popen_calls: list[list[str]]
+) -> None:
+    """The research is the first thing missing, so it is named and not the posting (#1585)."""
+    folder = make_folder(base, "Lakeside_Empty", {"Resume - x.md": "r"})
+    seed_job(base, stage="applied", raw_jd_text=None, prep_folder_path=str(folder))
+    conn = _db(base)
+    result = actions.request_interview(conn, "fp")
+    conn.close()
+    assert (result.launch_note, result.sentence) == (
+        "no_research",
+        actions.INTERVIEW_MARKED + actions.INTERVIEW_NO_RESEARCH,
+    )
+    assert popen_calls == []
+    assert "Save description" in _page(client)
 
 
 def test_a_pasted_posting_is_not_an_earlier_one(base: Path) -> None:

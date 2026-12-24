@@ -219,10 +219,10 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_prep_queue.py              # the `prep_queue` module (#1523): add, remove, clear, places, the SQL fragments
 <repo>/tests/test_prep_queue_claim.py        # a prep claimed from a queue row, and taking a job out of the queue (#1523)
 <repo>/tests/test_prep_queue_start.py        # one pass over the queue (#1523): order, slots, every gate outcome, errors before and after the claim
-<repo>/tests/test_prep_run_lock.py           # the prep run lock (#1586): real processes and locks, the real prep script
-<repo>/tests/test_watchdog_ended_prep.py     # the watchdog's pass over ended prep runs (#1586)
+<repo>/tests/test_prep_run_lock.py           # the run lock of prep and interview-prep runs (#1586): real processes and locks, the real scripts
+<repo>/tests/test_watchdog_ended_prep.py     # the watchdog's pass over ended prep and interview-prep runs (#1586)
 <repo>/tests/prep_run_procs.py               # a temporary instance with real prep processes, for the two files above
-<repo>/tests/fixtures/prep_standin.py        # the real prep script with stand-in AI calls, parked at its first one; also mounted by scripts/test_prep_restart.sh
+<repo>/tests/fixtures/prep_standin.py        # the real prep and interview-prep scripts with stand-in AI calls, parked at its first one; also mounted by scripts/test_prep_restart.sh
 <repo>/tests/test_prep_queue_holds.py        # budget and credit holds and the start click (#1523): only the click clears a hold
 <repo>/tests/test_prep_queue_worker.py       # the queue's worker (#1523): one pass, the restore lock, the notice for a job that could not start, the thread's life
 <repo>/tests/prep_queue_seed.py              # shared fixture for the three files above: a temporary instance with launches, notices and credit faked
@@ -245,6 +245,8 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_rapidapi_gate_inventory.py # every RapidAPI request in src/ and scripts/ goes through `rapidapi_get` (#1094)
 <repo>/tests/test_job_story.py, test_job_documents.py # the job page's pure modules (#1400): history replay, labels, steps, document grouping
 <repo>/tests/test_web_job_page.py, test_web_job_page_copy.py # the job page route (#1400): sections, no-folder jobs, documents, the interview pack and Listen; plain copy and no money across every job state
+<repo>/tests/test_research_state.py, test_research_company.py # the three-way research check, and the company research calls without a prep (#1585)
+<repo>/tests/test_interview_research_save.py, test_interview_research_run.py, test_web_interview_research.py # interview prep on a job without research: the save, the run, the job page (#1585)
 <repo>/tests/test_paste_posting.py            # the pasted posting (#1575): the gate, the box, the route and the four steps after a save
 <repo>/tests/test_web_job_actions.py, test_job_actions.py, test_title_drafting.py # the job page's actions (#1401): every route, refusal code, notice, sheet and Hide check; the pure action model; title drafting
 <repo>/tests/test_web_job_return.py # the job page's way back to its list (#1461): the origin in the address, the back link, every form carrying it, crafted values, the return to All jobs or Next steps with the one-line result and Undo, and the `return_to` units
@@ -282,9 +284,9 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_actions_archive_closed.py  # the closed-postings gates (#1485): which jobs, the digest check, undo by batch, the query plan
 <repo>/tests/test_web_archive_closed.py      # the /archive-closed/ posts and their notices on Next steps (#1485)
 <repo>/src/findajob/prep/orchestrator.py     # prep_application implementation (called by scripts/prep_application.py shim)
-<repo>/src/findajob/prep/run_lock.py         # the flock each prep run holds on data/.prep-runs/<task id>.lock for its whole life: how the watchdog proves a run has ended (#1586)
+<repo>/src/findajob/prep/run_lock.py         # the flock each prep and interview-prep run holds on data/.prep-runs/<task id>.lock for its whole life: how the watchdog proves a run has ended (#1586)
 <repo>/src/findajob/prep/failure_words.py    # the research and drafts "Prep failed" notice texts and their readers, shared by the orchestrator and `actions` (#1523)
-<repo>/src/findajob/prep/briefing.py         # canonical find_briefing()/read_briefing() resolver — single source of truth for the 4 briefing readers (podcast/study/interview-prep/Phase-B), handles Title-Cased + bare briefing.md (#1031); has_kept_briefing() is the drafts gate's test of a job's own folder, shared by resurface_briefing, the job page and new_matches (#1548)
+<repo>/src/findajob/prep/briefing.py         # canonical find_briefing()/read_briefing() resolver — single source of truth for the 4 briefing readers (podcast/study/interview-prep/Phase-B), handles Title-Cased + bare briefing.md (#1031); has_kept_briefing() is the drafts gate's test of a job's own folder, shared by resurface_briefing, the job page and new_matches (#1548); research_state() answers ready, missing or unknown for interview prep (#1585)
 <repo>/src/findajob/prep/resume_markers.py   # split master-resume sections marked "not for submitted resumes"; find copied marked text in a tailored resume (#1098)
 <repo>/src/findajob/prep/resume_sections.py  # remove a tailored-resume Education section that holds only [MISSING: ...] flags (#1224)
 <repo>/src/findajob/prep/letter_voice.py      # find cover-letter sentence shapes that read as machine-written; rewrite request; the job page's flag file (#1478)
@@ -423,7 +425,8 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/fetchers/adapters/jsearch.py           # JSearchAdapter, retired: listed in `RETIRED_ADAPTERS`, not registered (#1095)
 <repo>/src/findajob/fetchers/adapters/registry.py          # `REGISTERED_ADAPTERS`, `RETIRED_ADAPTERS`, `RETIRED_SUCCESSORS` and the helpers triage uses to pick the active adapters
 <repo>/src/findajob/filter_proposals.py                    # rejection-mined Stage-1 filter proposals: generate, apply (with the danger recompute), skip, revert
-<repo>/src/findajob/interview/orchestrator.py              # Interview-prep orchestrator
+<repo>/src/findajob/interview/orchestrator.py              # Interview-prep orchestrator; with --research it researches the company first (#1585)
+<repo>/src/findajob/interview/research.py                  # is the company research there, and saving it without touching existing files (#1585)
 <repo>/src/findajob/rejection_detector/parser.py           # Email parsing for the rejection detector
 <repo>/src/findajob/speculative/parser.py                  # Validates LLM output from speculative_roles_synth into RoleCard objects
 <repo>/src/findajob/speculative/runner.py                  # Speculative research runner
@@ -435,7 +438,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 # ── Entry point scripts (called by supercronic, the web app or the CLI) ──────────────────────────
 <repo>/scripts/triage.py                    # daily ingest → score → DB
 <repo>/scripts/check_compiled_modules.py    # CI only: fails when a module that importing uvicorn and the web app loads has no current compiled file in the image (#1593)
-<repo>/scripts/watchdog.py                  # returns a prep whose process has ended (run lock), resets stuck prep_in_progress jobs > 60 min and undecided briefings past the decision window (every 10 min cron)
+<repo>/scripts/watchdog.py                  # returns a prep whose process has ended (run lock) and fails an ended interview-prep run, resets stuck prep_in_progress jobs > 60 min and undecided briefings past the decision window (every 10 min cron)
 <repo>/scripts/prep_application.py          # entry-point shim → findajob.prep.orchestrator
 <repo>/scripts/find_contacts.py             # entry-point shim → findajob.find_contacts
 <repo>/scripts/notify.py                    # ntfy push notifications — subcommands: daily-stats, health-check, apply-reminder, feedback-review, send-raw
@@ -456,7 +459,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/scripts/diag/debug_contacts.py                     # manual diagnostic: shows contact matching for a batch of jobs, with per-match detail
 <repo>/scripts/diag/validate_resume.py                    # manual diagnostic: mechanical format check of a tailored resume draft
 <repo>/scripts/init_db.py                                 # creates or migrates `pipeline.db` (applies pending migrations)
-<repo>/scripts/interview_prep.py                          # entry-point shim → findajob.interview.orchestrator (study guide, flashcards, podcast)
+<repo>/scripts/interview_prep.py                          # entry-point shim → findajob.interview.orchestrator (study guide, flashcards, podcast); holds the run lock (#1586)
 <repo>/scripts/manual_prep.py                             # reads a manual job file and starts `prep_application.py`
 <repo>/scripts/read_env_value.py                          # prints one value from a `data/.env`-style file (#684)
 <repo>/scripts/render_crontab.py                          # renders `ops/scheduled-jobs.yaml` plus the `FINDAJOB_<JOB>_*` overrides to the supercronic crontab

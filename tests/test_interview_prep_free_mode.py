@@ -41,6 +41,7 @@ class _Run:
         init_test_db(self.db_path)
         self.folder = tmp_path / "prep"
         self.folder.mkdir()
+        (self.folder / "briefing.md").write_text("BRIEFING")  # without research, the run stops first (#1585)
         (tmp_path / "profile.md").write_text("PROFILE")
         (tmp_path / "master_resume.md").write_text("MASTER")
         db = sqlite3.connect(self.db_path)
@@ -84,7 +85,6 @@ class _Run:
             patch.object(orchestrator, "MASTER_RESUME_PATH", str(self.tmp_path / "master_resume.md")),
             patch.object(orchestrator, "load_env"),
             patch.object(orchestrator, "positional_argv", return_value=["Acme", "Sr Ops", "jid"]),
-            patch.object(orchestrator, "read_briefing", return_value="BRIEFING"),
             patch.object(orchestrator, "read_file_prefix", return_value="Tester"),
             patch.object(orchestrator, "run_role", side_effect=fake_role),
             patch.object(orchestrator, "build_flashcards", return_value={"apkg": "d.apkg"}),
@@ -163,6 +163,7 @@ def test_the_entry_script_exits_with_the_paused_code_and_logs_no_failure(tmp_pat
     with (
         patch("findajob.interview.orchestrator.main", side_effect=_paused()),
         patch("findajob.restore_lock.state_job") as state_job,
+        patch("findajob.prep.run_lock.hold"),  # no lock, and no line in the checkout's own log
     ):
         state_job.return_value.__enter__.return_value = None
         state_job.return_value.__exit__.return_value = False
@@ -179,6 +180,7 @@ def test_the_entry_script_still_logs_a_real_failure(tmp_path, monkeypatch):
     with (
         patch("findajob.interview.orchestrator.main", side_effect=RuntimeError("boom")),
         patch("findajob.restore_lock.state_job") as state_job,
+        patch("findajob.prep.run_lock.hold"),
     ):
         state_job.return_value.__enter__.return_value = None
         state_job.return_value.__exit__.return_value = False
@@ -226,7 +228,7 @@ def test_generate_podcast_for_job_lets_a_pause_in_the_script_step_through(tmp_pa
 
 NO_POSTING_BODY = (
     "Your interview notes couldn't be made because the saved job description is missing or too short. "
-    "Prepare from the job posting on the company's site."
+    "Paste the job description on the job's page, then try again."
 )
 
 

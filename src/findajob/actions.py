@@ -59,12 +59,13 @@ from findajob.background_tasks import (
 from findajob.classification import posting_missing
 from findajob.list_digest import list_digest
 from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
-from findajob.prep.briefing import read_briefing
+from findajob.prep.briefing import research_state
 from findajob.prep.failure_words import _drafts_failed_body, _research_failed_body
 from findajob.score_basis import base_score
 from findajob.timeutil import day_window_start_utc
 
 if TYPE_CHECKING:
+    from findajob.interview.research import InterviewResearch
     from findajob.spend_ceiling import LaunchGateRefusal
 
 FsOp = Callable[[], None]
@@ -1767,7 +1768,7 @@ def un_apply_job(
     # that has at least .id — matches handle_rejection's pattern.
     jd = conn.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
     folder = _prep_folder(jd["prep_folder_path"] if jd and jd["prep_folder_path"] else None)
-    new_path = folder  # default: keep whatever path is on the row
+    new_path: str | None = None  # no folder to move: the write leaves the column alone
     if folder and os.path.isdir(folder):
         assert isinstance(folder, str)  # mypy narrowing — prep_folder_path is TEXT
         dest = os.path.join(BASE, "companies", os.path.basename(folder))
@@ -1806,7 +1807,9 @@ def un_apply_job(
     restored_stage = _stage_before(conn, job["id"], "applied", "materials_drafted")
 
     conn.execute(
-        "UPDATE jobs SET stage=?, apply_flag=0, prep_folder_path=?, stage_updated=?, updated_at=? WHERE id=?",
+        # COALESCE: an interview run can link a new folder after the read above (#1585).
+        "UPDATE jobs SET stage=?, apply_flag=0, prep_folder_path=COALESCE(?, prep_folder_path), "
+        "stage_updated=?, updated_at=? WHERE id=?",
         (restored_stage, new_path, now, now, job["id"]),
     )
     # Stage UPDATE + audit row commit as one transaction (#958).
@@ -2242,7 +2245,9 @@ def _launch_prep_subprocess(
     return task_id
 
 
-def _launch_interview_prep_subprocess(db: sqlite3.Connection, job: sqlite3.Row) -> int | None:
+def _launch_interview_prep_subprocess(
+    db: sqlite3.Connection, job: sqlite3.Row, *, research: bool = False
+) -> int | None:
     """Spawn the interview_prep generator unless one is already running.
 
     The in-flight gate lives here so every entry point shares it: the
@@ -2251,10 +2256,14 @@ def _launch_interview_prep_subprocess(db: sqlite3.Connection, job: sqlite3.Row) 
     task_id, or ``None`` when a run is already in flight and nothing was
     launched — a re-click or double click is a no-op. The gate keys on the
     ``running`` row, not the process: a run whose process died keeps blocking
-    until the watchdog reaps the row (30-minute ceiling, swept every 10
-    minutes), and a run still alive past that ceiling no longer blocks. The row
-    also provides the operator-visible status surface that the prior
-    sentinel-file approach lacked."""
+    until the watchdog, which runs every 10 minutes, finds its run lock free and
+    fails the row (#1586). A run still alive past the 60-minute ceiling keeps
+    blocking until the watchdog stops it at 120 minutes. The row also provides the operator-visible status surface
+    that the prior sentinel-file approach lacked.
+
+    ``research`` passes ``--research``, the only thing that lets the run pay for
+    the company research (#1585). It goes before the ``--``, so the job fields
+    keep their places."""
     task_id = record_start_if_idle(db, job_id=job["id"], kind="interview_prep")
     if task_id is None:
         log_event("interview_prep_already_running", job_id=job["id"])
@@ -2264,6 +2273,7 @@ def _launch_interview_prep_subprocess(db: sqlite3.Connection, job: sqlite3.Row) 
             [
                 sys.executable,
                 f"{IMAGE_ROOT}/scripts/interview_prep.py",
+                *(("--research",) if research else ()),
                 "--",
                 job["company"],
                 job["title"],
@@ -2281,7 +2291,7 @@ def _launch_interview_prep_subprocess(db: sqlite3.Connection, job: sqlite3.Row) 
     try:
         db.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
         db.commit()
-    except Exception as e:  # noqa: BLE001 — the pid is forensic only
+    except Exception as e:  # noqa: BLE001 — the run also records its own pid
         log_event(
             "interview_prep_pid_backfill_failed", job_id=job["id"], task_id=task_id, error=f"{type(e).__name__}: {e}"
         )
@@ -2533,18 +2543,28 @@ class ActionResult:
         "busy",
         "posting_exists",
         "posting_too_short",
+        "posting_missing",
+        "folder_unreadable",
     ]
+    """``posting_missing`` and ``folder_unreadable`` come from :func:`request_interview_research` only:
+    the research needs a posting first, or findajob cannot tell whether the research is there already."""
     stage: str | None = None
     """The restored or new stage on ``done``; the current stage on ``wrong_stage``."""
     spend: "LaunchGateRefusal | None" = None
     """The refusal on ``spend_ceiling``: the board's 402 text needs the amounts. Not set by
     :func:`request_start_waiting_preps`."""
     sentence: str | None = None
-    """The free-mode sentence on ``free_refused`` (and on an interview ``launch_note``)."""
+    """The free-mode sentence on ``free_refused``, the words of ``folder_unreadable``, and what an interview
+    ``launch_note`` says. With ``no_research`` and ``folder_unreadable`` it is the whole notice, with
+    :data:`INTERVIEW_MARKED` already in front when the stage moved; with the other notes it is not."""
     stage_changed: bool = False
     """``request_interview`` only: the call moved the job into ``interview``."""
-    launch_note: Literal["free_refused", "already_running", "posting_missing"] | None = None
-    """``request_interview`` only: why no interview-prep run was started."""
+    launch_note: (
+        Literal["free_refused", "already_running", "posting_missing", "no_research", "folder_unreadable"] | None
+    ) = None
+    """``request_interview`` only: why no interview-prep run was started. ``no_research``: the company was
+    never researched, which needs its own click (:func:`request_interview_research`). ``folder_unreadable``:
+    findajob cannot tell whether it was."""
     held: bool = False
     """``queued`` only: the job already had a row and it is held, so it does not start by itself."""
     missing: Literal["source", "target"] | None = None
@@ -3340,6 +3360,29 @@ INTERVIEW_POSTING_PASTE = _INTERVIEW_NO_NOTES + _NEXT_PASTE
 """The same, for a job whose page offers the paste box (#1575)."""
 INTERVIEW_MARKED = "Marked as interviewing. "
 """The lead sentence of the notice when the stage moved on the same click."""
+INTERVIEW_NO_RESEARCH = "findajob hasn't researched this company yet, so it hasn't started your interview notes."
+"""Said when interview prep is not started because the company was never researched (#1585)."""
+INTERVIEW_FOLDER_UNREADABLE = (
+    "findajob can't open this job's folder, so it can't tell whether the research is already done. "
+    "It started nothing, so you don't pay twice."
+)
+"""Said when the job's folder cannot be read, so nothing is started (#1585)."""
+
+
+def interview_research_state(db: sqlite3.Connection, job: Any) -> "InterviewResearch":
+    """Whether an interview-prep run has company research to work from (#1585). ``job`` needs ``id``.
+
+    ``ready``: the job's folder holds it. ``speculative``: an outreach job whose approved research the run
+    copies at no cost. ``missing``: there is none. ``unknown``: it cannot be told, so nothing may be bought.
+    Read-only.
+    """
+    from findajob.interview.research import interview_research
+
+    return interview_research(db, job["id"], companies_root=os.path.join(BASE, "companies"))[0]
+
+
+def _interview_run_going(db: sqlite3.Connection, job_id: str) -> bool:
+    return bool(db.execute(f"SELECT {running_task_sql('?', ('interview_prep',))}", (job_id,)).fetchone()[0])
 
 
 def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_first: bool = False) -> ActionResult:
@@ -3352,13 +3395,17 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
     :data:`INTERVIEW_FROM` (``wrong_stage``) -> spend ceiling (refuses everything, so
     nothing changes) -> the stage moves to ``interview`` when it is not there already
     (a record, not LLM work; the write needs the stage read here, and a miss is named
-    by :func:`_missed_write`) -> a missing posting (a non-synthetic job whose stored posting is a
+    by :func:`_missed_write`) -> the company research is not there or cannot be told
+    (:func:`interview_research_state`; no spend) -> a missing posting (a non-synthetic job whose stored posting is a
     fetch stand-in or under the prep floor; ``launch_note='posting_missing'``, no spend) -> free
     mode (``interview_prep``) -> the launch, which is
     atomic on the running task row (#1171). With ``refusals_first=True`` (the board's
     order) the spend ceiling comes before the lookup.
 
-    The result is ``done`` with ``stage_changed`` set when the stage moved. A
+    The result is ``done`` with ``stage_changed`` set when the stage moved. Without
+    research only the launch stops: ``launch_note='already_running'`` while a run is going,
+    otherwise ``'no_research'`` or ``'folder_unreadable'`` with the whole notice as ``sentence``.
+    Buying the research is :func:`request_interview_research`, on its own click. A
     missing posting stops only the launch (``launch_note='posting_missing'``, with
     :func:`interview_posting_sentence` as ``sentence``). A free-mode refusal stops only the launch
     (``launch_note='free_refused'``, with
@@ -3393,6 +3440,18 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
         except StageMoved:
             return _missed_write(db, job["id"], "interview")
 
+    research = interview_research_state(db, job)
+    if research in ("missing", "unknown"):
+        if _interview_run_going(db, job["id"]):
+            return ActionResult("done", stage="interview", stage_changed=stage_changed, launch_note="already_running")
+        lead = INTERVIEW_MARKED if stage_changed else ""
+        return ActionResult(
+            "done",
+            stage="interview",
+            stage_changed=stage_changed,
+            launch_note="no_research" if research == "missing" else "folder_unreadable",
+            sentence=lead + (INTERVIEW_NO_RESEARCH if research == "missing" else INTERVIEW_FOLDER_UNREADABLE),
+        )
     if not job["synthetic"] and posting_missing(job["raw_jd_text"]):
         return ActionResult(
             "done",
@@ -3411,36 +3470,62 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
     return ActionResult("done", stage="interview", stage_changed=stage_changed)
 
 
-# ── the pasted posting (#1575) ──
+def request_interview_research(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Start one run that researches the company, then writes the interview notes (#1585).
 
+    Caller: the job page ``/jobs/{fp}/interview-research``. The only way to buy research for a job
+    that was applied to without it.
 
-def _run_can_read_briefing(prep_folder_path: str | None) -> bool:
-    """True when the interview-prep run gets past its folder and briefing checks.
+    Gate order: unknown fingerprint (``not_found``) -> not at ``interview``, or archived
+    (``wrong_stage``) -> an interview-prep run is going (``already``) -> the research is there, in the
+    job's folder or approved for outreach (``already``, so a stale page cannot buy it twice) -> it
+    cannot be told (``folder_unreadable``, with ``sentence``) -> a missing posting on a non-synthetic job
+    (``posting_missing``) -> spend ceiling -> free mode for ``interview_research``, which covers the
+    research and the notes -> the launch, which is atomic on the running task row (``already`` when
+    another click won).
 
-    The same rule as ``interview.orchestrator``: the resolved ``prep_folder_path`` is a directory and
-    :func:`findajob.prep.briefing.read_briefing` returns text from it. A folder or file that cannot be
-    read counts as no briefing, so no page fails on it.
+    Writes nothing but the task row: no stage, no date, no audit row.
     """
-    try:
-        folder = _prep_folder(prep_folder_path)
-        if not folder or not os.path.isdir(folder):
-            return False
-        return bool(read_briefing(folder))
-    except (OSError, ValueError):  # ValueError: a briefing that is not UTF-8 text
-        return False
+    job = db.execute(
+        "SELECT id, title, company, stage, synthetic, raw_jd_text, archived_at FROM jobs WHERE fingerprint=?",
+        (fingerprint,),
+    ).fetchone()
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] != "interview" or job["archived_at"] is not None:
+        return ActionResult("wrong_stage", stage=job["stage"])
+    if _interview_run_going(db, job["id"]):
+        return ActionResult("already", stage="interview")
+    research = interview_research_state(db, job)
+    if research == "unknown":
+        return ActionResult("folder_unreadable", stage="interview", sentence=INTERVIEW_FOLDER_UNREADABLE)
+    if research != "missing":
+        return ActionResult("already", stage="interview")
+    if not job["synthetic"] and posting_missing(job["raw_jd_text"]):
+        return ActionResult("posting_missing", stage="interview")
+    refused = _spend_refusal(db) or _free_refusal("interview_research")
+    if refused is not None:
+        return refused
+    if _launch_interview_prep_subprocess(db, job, research=True) is None:
+        return ActionResult("already", stage="interview")
+    return ActionResult("done", stage="interview")
+
+
+# ── the pasted posting (#1575) ──
 
 
 def _posting_may_be_pasted(job: Any) -> bool:
     """The job part of :func:`can_paste_posting`: everything but the stored posting.
 
-    A real, unarchived job at an interview-prep source stage whose research briefing is kept, because
-    interview prep, the study guide, flashcards and the podcast all need that briefing.
+    A real, unarchived job at an interview-prep source stage. Its research is kept, so interview prep, the
+    study guide, flashcards and the podcast can use the posting, or was never done, so the research
+    needs the posting first (#1585). A folder that cannot be read is refused: nothing can start there.
     """
     return (
         not job["synthetic"]
         and job["archived_at"] is None
         and job["stage"] in INTERVIEW_FROM
-        and _run_can_read_briefing(job["prep_folder_path"])
+        and research_state(job["prep_folder_path"], os.path.join(BASE, "companies")) != "unknown"
     )
 
 
@@ -3472,8 +3557,8 @@ def request_save_posting(db: sqlite3.Connection, fingerprint: str, text: str) ->
     """Save a pasted posting on a job whose stored one is missing (#1575). Job page ``/jobs/{fp}/posting``.
 
     Gate order: unknown fingerprint (``not_found``) -> a job the paste box is never offered for
-    (synthetic, archived, a stage outside :data:`INTERVIEW_FROM`, or no readable research briefing:
-    ``wrong_stage``) -> the stored posting is usable (``done`` when the pasted text equals it, so a
+    (synthetic, archived, a stage outside :data:`INTERVIEW_FROM`, or a folder or briefing that cannot
+    be read: ``wrong_stage``) -> the stored posting is usable (``done`` when the pasted text equals it, so a
     second submit writes nothing; else ``posting_exists``) -> the pasted text, stripped, is itself
     missing by ``posting_missing`` (``posting_too_short``) -> one conditional ``UPDATE`` of
     ``raw_jd_text`` that needs the stage and the text read here. A write that matched no row is named

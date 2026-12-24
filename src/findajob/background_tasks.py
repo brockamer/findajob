@@ -42,13 +42,18 @@ from datetime import UTC, datetime, timedelta
 # - prep_phase_b: 60min, mirrors prep — Phase B is the more expensive
 #   half of the split orchestrator (#691); reset target is briefing_ready
 #   (NOT scored) so the operator can retry without losing the briefing.
-# - interview_prep: 30min, conservative ceiling for a one-shot LLM call
+# - interview_prep: 60min. A run may research the company first (#1585): up to
+#   five calls, each normally under 5 minutes, then the notes, study guide,
+#   flashcards and podcast. Reasoned from the call time limits, not measured.
+#   Calls that time out are retried, so a slow run can take longer: a live one is
+#   left running until ``INTERVIEW_PREP_HARD_CAP_MINUTES``. A run a restart
+#   killed waits for neither (``LOCKED_TASK_KINDS``).
 # - speculative_research: 10min, matched by ``fail_stuck_speculative``
 # These are upper bounds — typical runtime is well below.
 KIND_TIMEOUT_MINUTES: dict[str, int] = {
     "prep": 60,
     "prep_phase_b": 60,
-    "interview_prep": 30,
+    "interview_prep": 60,
     "speculative_research": 10,
     "podcast": 30,
     "study_guide": 10,
@@ -60,10 +65,19 @@ KIND_TIMEOUT_MINUTES: dict[str, int] = {
 # leaves it running until it is this old, then stops it like any other stuck run.
 PREP_PHASE_ALL_HARD_CAP_MINUTES: int = 120
 
+# A live interview-prep run past ``KIND_TIMEOUT_MINUTES["interview_prep"]`` is left running until it
+# is this old, then stopped before its task is failed. A task failed while its run went on would let
+# a second click pay for the same research (#1585).
+INTERVIEW_PREP_HARD_CAP_MINUTES: int = 120
+
 # Task kinds that represent one prep run of a job. A run's own task id is its
 # run token (#1319): a newer task of these kinds for the same job means a newer
 # run owns the job.
 PREP_TASK_KINDS: tuple[str, ...] = ("prep", "prep_phase_b")
+
+# Task kinds whose run holds a lock for its whole life (:mod:`findajob.prep.run_lock`), so the
+# watchdog can prove that it has ended without waiting for the age limit (#1586).
+LOCKED_TASK_KINDS: tuple[str, ...] = (*PREP_TASK_KINDS, "interview_prep")
 
 # Task kinds that write a paid file into the job's prep folder without being a prep run. Redo deletes
 # that folder, so it does not start while one runs (#1523).
@@ -98,6 +112,28 @@ def pause_reason_from_stderr(stderr: bytes | str | None) -> str | None:
             reason = line[len(PAUSE_REASON_PREFIX) :].strip()
             return reason if reason in _PAUSE_REASONS else None
     return None
+
+
+def record_own_pid(db_path: str) -> None:
+    """Put this process's id on its own task when the launcher could not. Never raises."""
+    task_id = task_id_from_env()
+    if task_id is None:
+        return
+    from findajob.audit import log_event
+    from findajob.db import connect
+
+    try:
+        conn = connect(db_path, timeout=30)
+        try:
+            conn.execute("UPDATE background_tasks SET pid=? WHERE id=? AND pid IS NULL", (os.getpid(), task_id))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001 — the run goes on without it
+        try:
+            log_event("task_pid_not_recorded", task_id=task_id, reason=f"{type(exc).__name__}: {exc}")
+        except Exception:  # noqa: BLE001 — a full disk stops the log too
+            pass
 
 
 def task_id_from_env() -> int | None:

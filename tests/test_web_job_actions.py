@@ -112,6 +112,11 @@ def _seed_task(base: Path, job_id: str, kind: str = "prep", status: str = "runni
         conn.close()
 
 
+def _research(base: Path) -> str:
+    """A folder with the company research, which interview prep needs to start (#1585)."""
+    return str(make_folder(base, "Lakeside_Ops", {"briefing.md": "Notes."}))
+
+
 # ── the prep-launching routes ──────────────────────────────────────────────────
 
 
@@ -212,7 +217,7 @@ def test_bring_back_and_research(client: TestClient, base: Path, popen_calls: li
 def test_interview_moves_the_job_and_starts_the_notes(
     client: TestClient, base: Path, popen_calls: list[list[str]]
 ) -> None:
-    seed_job(base, stage="applied")
+    seed_job(base, stage="applied", prep_folder_path=_research(base))
     r = _post(client, "interview")
     assert (r.status_code, r.headers["location"]) == (303, BACK)
     assert _stage(base) == "interview"
@@ -232,7 +237,7 @@ def test_interview_while_notes_are_being_written_has_no_notice(
 def test_redo_at_interview_launches_the_notes_again_and_comes_back_to_the_page(
     client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seed_job(base, stage="interview")
+    seed_job(base, stage="interview", prep_folder_path=_research(base))
     launched: list[str] = []
 
     def fake_launch(_db: sqlite3.Connection, job: sqlite3.Row) -> int:
@@ -565,6 +570,7 @@ PLAIN_ROUTES = [
     "applied",
     "redo-drafts",
     "interview",
+    "interview-research",
     "offer",
     "they-passed",
     "withdrew",
@@ -613,6 +619,7 @@ def _free_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
         ("redo-drafts", "materials_drafted"),
         ("bring-back-research", "waitlisted"),
         ("interview", "applied"),
+        ("interview-research", "interview"),
     ],
 )
 def test_spend_ceiling_refusal(
@@ -637,6 +644,7 @@ def test_spend_ceiling_refusal(
         ("write", "briefing_ready", "free_drafts"),
         ("redo-drafts", "materials_drafted", "free_prep"),
         ("bring-back-research", "waitlisted", "free_prep"),
+        ("interview-research", "interview", "free_interview_research"),
     ],
 )
 def test_free_mode_refusal(
@@ -658,7 +666,7 @@ def test_free_mode_refusal(
 def test_free_mode_refusal_on_interview_moves_the_job_but_not_the_notes(
     client: TestClient, base: Path, popen_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seed_job(base, stage="applied")
+    seed_job(base, stage="applied", prep_folder_path=_research(base))
     _free_refuses(monkeypatch)
     r = _post(client, "interview")
     assert r.headers["location"] == "/jobs/fp/?action_error=free_interview#actions"
@@ -672,15 +680,15 @@ _NO_NOTES = "We couldn't make your interview notes because the saved job descrip
 def test_interview_with_a_stand_in_posting_says_so_and_launches_nothing(
     client: TestClient, base: Path, popen_calls: list[list[str]], stage: str, moved: bool
 ) -> None:
-    seed_job(base, stage=stage, raw_jd_text="[ERROR fetching JD: URL not allowed]")
+    seed_job(base, stage=stage, raw_jd_text="[ERROR fetching JD: URL not allowed]", prep_folder_path=_research(base))
     r = _post(client, "interview")
-    code = "interview_no_posting_moved" if moved else "interview_no_posting"
+    code = "interview_paste_posting_moved" if moved else "interview_paste_posting"
     assert r.headers["location"] == f"/jobs/fp/?action_error={code}#actions"
     assert _stage(base) == "interview" and popen_calls == []
     page = client.get(r.headers["location"]).text
     text = visible_text(page)
     assert _NO_NOTES in text
-    assert "Prepare from the job posting on the company's site." in text
+    assert "Paste the job description on the job's page, then try again." in text
     assert ("Marked as interviewing. " + _NO_NOTES in text) is moved
     assert "free limit" not in text
 
@@ -688,7 +696,7 @@ def test_interview_with_a_stand_in_posting_says_so_and_launches_nothing(
 def test_interview_with_a_real_posting_has_no_missing_posting_notice(
     client: TestClient, base: Path, popen_calls: list[list[str]]
 ) -> None:
-    seed_job(base, stage="applied")
+    seed_job(base, stage="applied", prep_folder_path=_research(base))
     r = _post(client, "interview")
     assert "action_error" not in r.headers["location"]
     assert len(popen_calls) == 1
@@ -1234,12 +1242,34 @@ def test_every_code_a_route_can_send_has_a_sentence(monkeypatch: pytest.MonkeyPa
     codes |= {"interview_no_posting", "interview_no_posting_moved"}  # the interview route's own codes
     codes |= {"interview_paste_posting", "interview_paste_posting_moved"}
     assert {"stale", "prep_running", "redo_no_posting", "spend_ceiling", "undo_expired", "pick_job"} <= codes
-    assert {"missing_target", "free_prep", "free_drafts", "free_interview"} <= codes
+    codes |= {f"{code}_moved" for code in jobs_routes._MOVED_NOTICES} | {"interview_no_research"}
+    assert {"missing_target", "free_prep", "free_drafts", "free_interview", "free_interview_research"} <= codes
     for code in sorted(codes):
         assert jobs_routes._action_notice(code), f"no sentence for {code!r}"
     for code in ("hide_empty", "hide_pattern", "hide_failed"):
         assert jobs_routes._action_notice(code), code
     assert jobs_routes._action_notice("<b>x</b>") == ""
+
+
+# Outcomes ``_error_code`` gives no code, on purpose.
+_SAYS_NOTHING = {
+    "done",
+    "already",
+    "queued",
+    "lost_race",
+    "posting_missing",  # the Interviewing step says it (#1585)
+    "queue_full",  # a full queue answers "queued" to a click; only the queue worker sees this
+    "no_credit",  # request_start_waiting_preps only, which All jobs answers
+}
+
+
+def test_every_outcome_has_a_code_or_says_nothing_on_purpose() -> None:
+    """``_error_code`` skips an outcome it does not know, so a new one must be sorted here (#1585)."""
+    outcomes = set(typing.get_args(actions.ActionResult.__dataclass_fields__["outcome"].type))
+    in_code = {"not_found", "free_refused"}  # a 404, and the caller's own free-mode code
+    mapped = set(jobs_routes._OUTCOME_CODES)
+    assert not mapped & _SAYS_NOTHING
+    assert outcomes == mapped | in_code | _SAYS_NOTHING
 
 
 def test_a_free_refusal_without_a_free_code_is_an_error_not_an_assert() -> None:

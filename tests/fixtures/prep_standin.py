@@ -1,7 +1,7 @@
-"""The real ``prep_application.py`` with stand-in AI calls, parked at its first paid call (#1586).
+"""The real prep or interview-prep script with stand-in AI calls, parked at its first paid call (#1586).
 
 Used by the prep lock tests and by ``scripts/test_prep_restart.sh``, which mounts it into a
-container. It reaches no network. Arguments are the prep script's own path, then its arguments:
+container. It reaches no network. Arguments are the script's own path, then its arguments:
 
     python3 prep_standin.py <path>/prep_application.py -- <company> <title> <url> <job_id>
 
@@ -17,6 +17,7 @@ import sys
 import time
 from pathlib import Path
 
+import findajob.interview.orchestrator as interview
 import findajob.prep.orchestrator as orchestrator
 from findajob.paths import BASE
 
@@ -41,6 +42,8 @@ def _parked_model_call(*_args: object, **_kwargs: object) -> str:
 orchestrator.run_role = _parked_model_call
 orchestrator.fetch_models = lambda: {}
 orchestrator.ntfy_send = lambda *a, **k: None
+interview.run_role = _parked_model_call
+interview.ntfy_send = lambda *a, **k: None
 
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name="__main__")

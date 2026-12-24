@@ -512,7 +512,7 @@ def test_an_unreadable_file_goes_after_a_day(world):
 
 
 def test_a_task_of_another_kind_is_not_touched(world):
-    job_id, task_id = world.seed(kind="interview_prep")
+    job_id, task_id = world.seed(kind="podcast")
     _leftover(world, job_id, task_id)
 
     assert _pass(world) == 0
@@ -596,3 +596,62 @@ def test_a_run_with_no_lock_stays_under_the_age_limit(world):
 
     assert world.stage(job_id) == "prep_in_progress"
     assert world.task(task_id)["status"] == "running"
+
+
+@pytest.mark.parametrize(
+    ("stage", "recorded"),
+    [("interview", {"claimed_at": None}), ("prep_in_progress", {})],
+    ids=["no claim", "another runs claim"],
+)
+def test_an_ended_interview_run_is_failed_and_moves_no_job(world, stage, recorded):
+    """``prep_in_progress``: the run started just after a prep claim, so its file records that claim."""
+    job_id, task_id = world.seed(stage=stage, kind="interview_prep")
+    _leftover(world, job_id, task_id, **recorded)
+    before = dict(world.db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+
+    assert _pass(world) == 0
+
+    assert dict(world.db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()) == before
+    assert world.task(task_id)["status"] == "failed"
+    assert world.task(task_id)["error_message"] == "watchdog: the prep process ended without a result"
+    assert not world.lock_file(task_id).exists()
+    assert [e["to_stage"] for e in world.events("watchdog_ended_prep")] == [None]
+
+
+@pytest.mark.parametrize(("minutes", "stopped"), [(90, False), (130, True)])
+def test_a_slow_interview_run_is_stopped_before_its_task_is_failed(world, minutes, stopped):
+    """A task failed while its run goes on would let a second click pay for the same research (#1585)."""
+    job_id, task_id = world.seed(stage="interview", kind="interview_prep", minutes_ago=minutes)
+    proc = world.start_interview(job_id, task_id)
+    assert world.task(task_id)["pid"] == proc.pid  # written by the run itself: nothing else recorded it here
+
+    assert watchdog.reap_interview_prep(world.db) == int(stopped)
+
+    assert world.group_alive(proc.pid) is not stopped
+    assert world.task(task_id)["status"] == ("failed" if stopped else "running")
+    assert world.stage(job_id) == "interview"
+
+
+def test_a_run_that_survives_the_stop_is_logged_and_its_task_failed(world, monkeypatch):
+    job_id, task_id = world.seed(stage="interview", kind="interview_prep", minutes_ago=130)
+    world.start_interview(job_id, task_id)
+    monkeypatch.setattr(watchdog, "_stop_group", lambda _pid, _job_id: False)
+
+    assert watchdog.reap_interview_prep(world.db) == 1
+
+    assert world.task(task_id)["status"] == "failed"
+    assert [e["task_id"] for e in world.events("watchdog_interview_prep_unstoppable")] == [task_id]
+
+
+def test_a_live_interview_run_is_left_alone(world, monkeypatch):
+    job_id, task_id = world.seed(stage="interview", kind="interview_prep", minutes_ago=600)
+    world.start_interview(job_id, task_id)
+    # Even with every other doubt removed, a held lock is left alone.
+    monkeypatch.setattr(watchdog, "_group_may_be_alive", lambda _pgid: False)
+    monkeypatch.setattr(run_lock, "from_earlier_start", lambda _record: True)
+
+    assert _pass(world) == 0
+
+    assert world.stage(job_id) == "interview"
+    assert world.task(task_id)["status"] == "running"
+    assert world.lock_file(task_id).exists()

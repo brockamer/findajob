@@ -259,6 +259,10 @@
           </svg>
           Generating…
         </span>
+      {% elif interview_research_missing %}
+        <a class="block max-w-xs text-sm text-purple-900 underline" href="/jobs/{{ fingerprint }}/">{{ interview_research_notice }}</a>
+      {% elif interview_research_notice %}
+        <p class="max-w-xs text-sm text-slate-700">{{ interview_research_notice }}</p>
       {% else %}
         <form method="POST" action="/materials/{{ fingerprint }}/rerun-interview-prep">
           <button type="submit"
@@ -730,7 +734,7 @@ function flashcardViewer(cards) {
               </svg>
               Generating…
             </span>
-          {% elif podcasts_can_make %}
+          {% elif podcasts_can_make and not interview_research_notice %}
           <form method="POST" action="/materials/{{ fingerprint }}/podcast/{{ fmt.format_key }}"
                 x-data="{ generating: false }"
                 @submit="generating = true">

@@ -187,7 +187,7 @@ The tarball's top-level directory is `state/`. It holds five directories, `data/
 Exclusions: the credential files listed above, `companies/.stale/`,
 `pipeline.db-shm`, `pipeline.db-wal`, `*.bak`, `*.tmp`, the restore work
 directories under `data/` (`.restore-staging-*`, `.restore-rollback-*`),
-`data/.restore-lock`, `data/.prep-runs/` (the locks of prep runs) and
+`data/.restore-lock`, `data/.prep-runs/` (the locks of prep and interview-prep runs) and
 `data/openrouter_connect.json` (the short-lived
 Connect OpenRouter sign-in record). The SQLite database must be
 dumped via `sqlite3 .backup` (online backup API) — a raw file copy of

@@ -260,7 +260,7 @@ appears as its caption text.
 `scripts/watchdog.py` (runs every 10 min): a prep run whose process has ended
 without a result (a container restart, an out-of-memory kill) is returned in the
 next pass. Each run holds a lock for its whole life, so a lock that can be taken
-proves the end; a live run is never reset (#1586,
+proves the end (an interview-prep run holds one too; only its task is failed); a live run is never reset (#1586,
 [board-lifecycle](architecture/board-lifecycle.md)).
 The watchdog also reaps any prep run older than 60 min.
 It stops the run's process whatever the job's stage, except a live `--phase=all`
@@ -294,9 +294,12 @@ LLM call, rolls stage back to `scored`, and notifies via ntfy.
 ### Post-apply: interview prep
 
 Distinct from the prep pipeline above, an interview-prep generator fires on the
-`applied → interview` transition (`scripts/interview_prep.py`): it produces a
+`applied → interview` transition (`scripts/interview_prep.py`): it produces
+interview notes, a
 study guide and an Anki flashcard deck for the role, plus a two-speaker audio
-podcast when `GEMINI_API_KEY` is set. Re-running it (e.g. after a recruiter shares panel details) is a button
+podcast when `GEMINI_API_KEY` is set. A job applied to without company research
+starts nothing there; it is researched first, on its own click
+([board-lifecycle](architecture/board-lifecycle.md#interview-prep-on-a-job-without-research-1585)). Re-running it (e.g. after a recruiter shares panel details) is a button
 on the materials page. These long-running generators, along with prep and
 speculative research, are tracked in the `background_tasks` table so the UI can
 show progress and a watchdog can reap stalled runs.
