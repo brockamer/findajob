@@ -12,7 +12,7 @@ import sqlite3
 from bisect import bisect_right
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
@@ -23,6 +23,7 @@ from findajob.fetchers.adapters.gem import GemAdapter
 from findajob.fetchers.adapters.greenhouse import GreenhouseAdapter
 from findajob.fetchers.adapters.lever import LeverAdapter
 from findajob.timeutil import parse_utc, utc_str_to_local_date
+from findajob.urlcheck import is_http_url
 
 MIN_GAP = timedelta(hours=18)
 BIG_DROP_MIN = 5  # open rows on a board before the "more than half gone" rule applies
@@ -44,6 +45,9 @@ class RunCounts:
     closed: int = 0
     held: int = 0  # absent, but a company board still offers the same role
     boards_ignored: list[str] = field(default_factory=list)  # too many gone at once
+    # Stored jobs a board offers now: the new address when the same role is posted at another one,
+    # else None. Not a count: keep it out of log lines.
+    listed: dict[str, str | None] = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,8 @@ class PostingCheck:
     missed_at: str | None
     closed_at: str | None
     first_seen_at: str = ""  # start of the current unbroken stay on the board
+    posted_again_at: str | None = None  # when the job was brought back from the archive
+    text_is_older: bool = False  # the stored posting text is from an earlier address
 
 
 def posting_key(url: str) -> str:
@@ -78,10 +84,30 @@ def posting_key(url: str) -> str:
 
 def load(conn: sqlite3.Connection, job_id: str) -> PostingCheck | None:
     row = conn.execute(
-        "SELECT job_id, board, last_seen_at, missed_at, closed_at, first_seen_at FROM posting_checks WHERE job_id = ?",
+        "SELECT job_id, board, last_seen_at, missed_at, closed_at, first_seen_at, posted_again_at, text_is_older"
+        " FROM posting_checks WHERE job_id = ?",
         (job_id,),
     ).fetchone()
-    return None if row is None else PostingCheck(*row)
+    if row is None:
+        return None
+    return replace(PostingCheck(*row[:6]), posted_again_at=row[6], text_is_older=bool(row[7]))
+
+
+def mark_posted_again(conn: sqlite3.Connection, job_id: str, at: datetime, *, new_address: bool) -> None:
+    """Note that a job was brought back at ``at``, in the caller's transaction.
+
+    ``new_address`` says the stored posting text is now of an earlier posting; an older mark stays.
+    A job with no row gets no mark: ``board`` and the sighting times are not known here.
+    """
+    conn.execute(
+        "UPDATE posting_checks SET posted_again_at = ?, text_is_older = MAX(text_is_older, ?) WHERE job_id = ?",
+        (at.astimezone(UTC).strftime(_DB_TS_FMT), int(new_address), job_id),
+    )
+
+
+def text_replaced(conn: sqlite3.Connection, job_id: str) -> None:
+    """The user replaced the job's stored posting text, so it is not an earlier one. No commit."""
+    conn.execute("UPDATE posting_checks SET text_is_older = 0 WHERE job_id = ?", (job_id,))
 
 
 def _closes(missed_at: str, run_at: datetime, run_stamp: str, tz: str | None) -> bool:
@@ -120,13 +146,15 @@ def record_run(
         for key in keys:
             boards_of.setdefault(key, set()).add(report.board)
 
-    same_role = {
-        fingerprint(row["title"], row.get("company") or "", row.get("location") or "")
-        for row in rows
-        if row.get("source") in BOARD_SOURCES and row.get("title")
-    }
+    same_role: dict[str, set[str]] = {}  # per strict fingerprint, the http(s) addresses the board rows gave
+    for fetched in rows:
+        if fetched.get("source") in BOARD_SOURCES and fetched.get("title"):
+            role = fingerprint(fetched["title"], fetched.get("company") or "", fetched.get("location") or "")
+            addresses = same_role.setdefault(role, set())
+            if is_http_url(fetched.get("url")):
+                addresses.add(fetched["url"])
     jobs = [
-        (job_id, boards_of.get(posting_key(url or "")), job_fingerprint in same_role)
+        (job_id, url or "", boards_of.get(posting_key(url or "")), job_fingerprint)
         for job_id, url, job_fingerprint in conn.execute(
             "SELECT id, url, fingerprint FROM jobs WHERE source != 'web_speculative'"
         )
@@ -153,7 +181,8 @@ def record_run(
         open_since: dict[str, list[str]] = {}  # per board, the stay's start of each open row
         gone_since: dict[str, list[str]] = {}  # the same, for the open rows their board lacks
 
-        for job_id, listed_on, role_offered in jobs:
+        for job_id, url, listed_on, job_fingerprint in jobs:
+            role_offered = job_fingerprint in same_role
             check = stored.get(job_id)
             if check is not None:
                 # A run that started no later than what is stored has nothing to add.
@@ -161,6 +190,12 @@ def record_run(
                     t is not None and t >= run_stamp for t in (check.last_seen_at, check.missed_at, check.closed_at)
                 ):
                     continue
+            if listed_on:
+                counts.listed[job_id] = None
+            elif offered := same_role.get(job_fingerprint):
+                # A row may carry the job's own posting when no report does: that is not a new address.
+                own = posting_key(url) in {posting_key(address) for address in offered}
+                counts.listed[job_id] = None if own else min(offered)
             since = run_stamp
             if listed_on:
                 board = check.board if check is not None and check.board in listed_on else min(listed_on)
@@ -225,6 +260,10 @@ def record_run(
             sightings,
         )
         conn.executemany("UPDATE posting_checks SET missed_at = ?, closed_at = ? WHERE job_id = ?", marks)
+        conn.executemany(
+            "UPDATE posting_checks SET posted_again_at = NULL WHERE job_id = ?",
+            [(job_id,) for _, closed_at, job_id in marks if closed_at],
+        )
         conn.commit()
     except BaseException:
         conn.rollback()
