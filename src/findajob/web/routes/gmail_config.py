@@ -9,6 +9,7 @@ tests/test_transparency_invariants.py.
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -218,9 +219,10 @@ def revoke_gmail_link(
 @router.post("/config/gmail/save", response_class=HTMLResponse)
 def save_gmail_config(
     request: Request,
-    address: str = Form(...),
+    # Not required: FastAPI answers 422 to a blank required field, and the messages below never show.
+    address: str = Form(""),
     app_password: str = Form(""),
-    sender_allowlist: str = Form(...),
+    sender_allowlist: str = Form(""),
 ) -> HTMLResponse:
     templates = request.app.state.templates
     old = gmail_imap.load_config()
@@ -239,13 +241,18 @@ def save_gmail_config(
         sender_allowlist=senders,
         configured_at=gmail_setup.now_iso(),
     )
+    changed = gmail_setup.creds_changed(old, cfg)
     if old is None or old.address.lower() != cfg.address.lower():
         # A different mailbox (#1435): the saved read position belongs to the old one.
         # Start fresh before the config points at the new mailbox, as the setup link
         # does (gmail_setup.write_verified); the login test below sets last_login_at.
         gmail_imap.save_state(gmail_imap.GmailState())
+    elif changed:
+        # Same mailbox, new password (#1206): the saved login result is the old password's. Every
+        # page derives its status from it, and the test below saves none when Gmail can't be reached.
+        gmail_imap.save_state(replace(gmail_imap.load_state(), last_login_at=None, last_error=None))
     gmail_imap.save_config(cfg)
-    status = gmail_setup.run_login_test(cfg) if gmail_setup.creds_changed(old, cfg) else "saved_untested"
+    status = gmail_setup.run_login_test(cfg) if changed else _derive_status()
     return templates.TemplateResponse(
         request=request,
         name="gmail_config/_card.html",
