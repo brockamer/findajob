@@ -329,8 +329,7 @@ def test_a_prep_killed_alone_is_left_until_its_program_has_ended(world):
     _untouched(world, job_id, task_id)
 
     os.kill(child, signal.SIGKILL)
-    wait_until(lambda: not world.group_alive(proc.pid))
-    assert _pass(world) == 1
+    wait_until(lambda: _pass(world) == 1)
     _freed(world, job_id, task_id)
 
 

@@ -277,7 +277,8 @@ def _group_may_be_alive(pgid: int) -> bool:
                 except (FileNotFoundError, ProcessLookupError):
                     continue  # ended while we looked
                 if fields[2] == str(pgid):
-                    if fields[0] != "Z":
+                    # "Z" with other threads left: only the main thread has ended.
+                    if fields[0] != "Z" or int(fields[17]) > 1:
                         return True
                     exited += 1
             if not exited:
