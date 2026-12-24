@@ -354,6 +354,7 @@ def test_an_unwritable_folder_stops_before_any_call(world: World, has_folder: bo
 
 def test_a_name_too_long_to_save_stops_before_any_call(world: World) -> None:
     folder = world.folder(SENT)
+    assert not can_save(str(folder), world.root, company="\u6771" * 40, title="\u6771" * 29)  # only the notes' name
     long = "\u6771" * 90  # three bytes a letter; a file name takes the first 40 and 60 letters
     assert not can_save(str(folder), world.root, company=long, title=long)
     assert can_save(str(folder), world.root, company=long, title=TITLE)

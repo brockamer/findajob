@@ -129,8 +129,11 @@ def record_own_pid(db_path: str) -> None:
             conn.commit()
         finally:
             conn.close()
-    except sqlite3.Error as exc:
-        log_event("task_pid_not_recorded", task_id=task_id, error=f"{type(exc).__name__}: {exc}")
+    except Exception as exc:  # noqa: BLE001 — the run goes on without it
+        try:
+            log_event("task_pid_not_recorded", task_id=task_id, reason=f"{type(exc).__name__}: {exc}")
+        except Exception:  # noqa: BLE001 — a full disk stops the log too
+            pass
 
 
 def task_id_from_env() -> int | None:

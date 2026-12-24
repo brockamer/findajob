@@ -632,6 +632,17 @@ def test_a_slow_interview_run_is_stopped_before_its_task_is_failed(world, minute
     assert world.stage(job_id) == "interview"
 
 
+def test_a_run_that_survives_the_stop_is_logged_and_its_task_failed(world, monkeypatch):
+    job_id, task_id = world.seed(stage="interview", kind="interview_prep", minutes_ago=130)
+    world.start_interview(job_id, task_id)
+    monkeypatch.setattr(watchdog, "_stop_group", lambda _pid, _job_id: False)
+
+    assert watchdog.reap_interview_prep(world.db) == 1
+
+    assert world.task(task_id)["status"] == "failed"
+    assert [e["task_id"] for e in world.events("watchdog_interview_prep_unstoppable")] == [task_id]
+
+
 def test_a_live_interview_run_is_left_alone(world, monkeypatch):
     job_id, task_id = world.seed(stage="interview", kind="interview_prep", minutes_ago=600)
     world.start_interview(job_id, task_id)

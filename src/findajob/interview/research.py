@@ -104,9 +104,10 @@ def can_save(stored: str | None, companies_root: str | os.PathLike[str], *, comp
     letters outside the Latin alphabet take several bytes each. Never raises for a file or a path.
     """
     root = os.fspath(companies_root)
-    stamp = "00000000-000000"
-    names = [build_prep_filenames(company, title, stamp, read_file_prefix())["briefing_docx"]]
     try:
+        briefing = build_prep_filenames(company, title, "00000000-000000", read_file_prefix())["briefing_docx"]
+        # The notes come next, are paid for too, and have the longer name.
+        names = [briefing, briefing.replace(" Briefing - ", " Interview Prep - ", 1)]
         folder = resolve_prep_folder(stored, root)
         if not folder or not os.path.isdir(folder):
             names.append(f"{prep_folder_prefix(company, title)}0000-00-00_000000")
