@@ -619,7 +619,6 @@ def _free_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
         ("write", "briefing_ready"),
         ("redo-drafts", "materials_drafted"),
         ("bring-back-research", "waitlisted"),
-        ("interview", "applied"),
         ("interview-research", "interview"),
     ],
 )
@@ -1245,6 +1244,7 @@ def test_every_code_a_route_can_send_has_a_sentence(monkeypatch: pytest.MonkeyPa
     codes |= set(job_actions.FREE_KINDS)  # the interview route's own free code
     codes |= {"interview_no_posting", "interview_no_posting_moved"}  # the interview route's own codes
     codes |= {"interview_paste_posting", "interview_paste_posting_moved"}
+    codes |= {"interview_over_budget", "interview_over_budget_notes_kept"}
     assert {"stale", "prep_running", "redo_no_posting", "spend_ceiling", "undo_expired", "pick_job"} <= codes
     codes |= {f"{code}_moved" for code in jobs_routes._MOVED_NOTICES} | {"interview_no_research"}
     assert {"missing_target", "free_prep", "free_drafts", "free_interview", "free_interview_research"} <= codes

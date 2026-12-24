@@ -294,7 +294,7 @@ A speculative job says **I sent it** where another job says **I applied**, and h
 
 **Pass** is a separate choice from the rest: it removes the job with a reason. findajob records the reason for the weekly rule suggestions and for the learning trial (see [Similar to jobs you turned down](#materials-on-the-job-page)); it does not change the next day's scores by itself. It is not offered while research runs.
 
-**Interview scheduled** also writes interview-prep materials in the job's folder. On a job findajob hasn't researched, it only records the interview; see **Interview prep** under [Materials on the job page](#materials-on-the-job-page). **They passed** records why in the reason list; the reason you record there doesn't count the way your own passes do: it never feeds rule suggestions or counts as a turned-down job. The buttons in the table that start with **Undo** take a move back.
+**Interview scheduled** also writes interview-prep materials in the job's folder. When your monthly budget is used up, it only records the interview, and you can start the notes later. On a job findajob hasn't researched, it only records the interview; see **Interview prep** under [Materials on the job page](#materials-on-the-job-page). **They passed** records why in the reason list; the reason you record there doesn't count the way your own passes do: it never feeds rule suggestions or counts as a turned-down job. The buttons in the table that start with **Undo** take a move back.
 
 ### When you accept an offer
 

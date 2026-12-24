@@ -2710,16 +2710,17 @@ class ActionResult:
     :func:`request_start_waiting_preps`."""
     sentence: str | None = None
     """The free-mode sentence on ``free_refused``, the words of ``folder_unreadable``, and what an interview
-    ``launch_note`` says. With ``no_research`` and ``folder_unreadable`` it is the whole notice, with
-    :data:`INTERVIEW_MARKED` already in front when the stage moved; with the other notes it is not."""
+    ``launch_note`` says. With ``no_research``, ``folder_unreadable`` and ``over_budget`` it is the whole
+    notice, with :data:`INTERVIEW_MARKED` already in front when the stage moved; with the other notes it is not."""
     stage_changed: bool = False
     """``request_interview`` only: the call moved the job into ``interview``."""
     launch_note: (
-        Literal["free_refused", "already_running", "posting_missing", "no_research", "folder_unreadable"] | None
+        Literal["free_refused", "already_running", "posting_missing", "no_research", "folder_unreadable", "over_budget"]
+        | None
     ) = None
     """``request_interview`` only: why no interview-prep run was started. ``no_research``: the company was
     never researched, which needs its own click (:func:`request_interview_research`). ``folder_unreadable``:
-    findajob cannot tell whether it was."""
+    findajob cannot tell whether it was. ``over_budget``: the stage moved and the monthly budget is used up."""
     held: bool = False
     """``queued`` only: the job already had a row and it is held, so it does not start by itself."""
     missing: Literal["source", "target"] | None = None
@@ -3592,6 +3593,16 @@ INTERVIEW_FOLDER_UNREADABLE = (
     "It started nothing, so you don't pay twice."
 )
 """Said when the job's folder cannot be read, so nothing is started (#1585)."""
+INTERVIEW_OVER_BUDGET = (
+    f"{INTERVIEW_MARKED}Your monthly budget is used up, so findajob hasn't started your interview notes. "
+    "You can start them next month, or sooner if you raise the budget."
+)
+"""Said when the stage moved and the budget stopped the notes (#1612)."""
+INTERVIEW_OVER_BUDGET_NOTES_KEPT = (
+    f"{INTERVIEW_MARKED}Your monthly budget is used up, so findajob didn't update your interview notes. "
+    "The ones you have are still here."
+)
+"""The same, for a job that has notes from an earlier run."""
 
 
 def interview_research_state(db: sqlite3.Connection, job: Any) -> "InterviewResearch":
@@ -3610,39 +3621,44 @@ def _interview_run_going(db: sqlite3.Connection, job_id: str) -> bool:
     return bool(db.execute(f"SELECT {running_task_sql('?', ('interview_prep',))}", (job_id,)).fetchone()[0])
 
 
-def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_first: bool = False) -> ActionResult:
+def _has_interview_notes(job: Any) -> bool:
+    """Whether the job's folder holds interview notes. ``False`` when it cannot be listed. Reads only."""
+    try:
+        folder = resolve_prep_folder(job["prep_folder_path"], os.path.join(BASE, "companies"))
+        names = os.listdir(folder) if folder else []
+    except (OSError, ValueError):  # ValueError: a NUL byte in the path
+        return False
+    return any(" Interview Prep - " in name and name.endswith((".md", ".docx")) for name in names)
+
+
+def request_interview(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     """Mark a job as Interviewing and start (or refresh) its interview prep.
 
-    Callers: board ``/interview`` (``refusals_first=True``) and the job page
-    "Interview scheduled".
+    Callers: board ``/interview`` and the job page "Interview scheduled".
 
-    Gate order, default: unknown fingerprint (``not_found``) -> a stage outside
-    :data:`INTERVIEW_FROM` (``wrong_stage``) -> spend ceiling (refuses everything, so
-    nothing changes) -> the stage moves to ``interview`` when it is not there already
+    Gate order: unknown fingerprint (``not_found``) -> a stage outside
+    :data:`INTERVIEW_FROM` (``wrong_stage``) -> the stage moves to ``interview`` when it is not there already
     (a record, not LLM work; the write needs the stage read here, and a miss is named
     by :func:`_missed_write`) -> the company research is not there or cannot be told
     (:func:`interview_research_state`; no spend) -> a missing posting (a non-synthetic job whose stored posting is a
-    fetch stand-in or under the prep floor; ``launch_note='posting_missing'``, no spend) -> free
-    mode (``interview_prep``) -> the launch, which is
-    atomic on the running task row (#1171). With ``refusals_first=True`` (the board's
-    order) the spend ceiling comes before the lookup.
+    fetch stand-in or under the prep floor; ``launch_note='posting_missing'``, no spend) -> spend
+    ceiling (``already_running`` instead while a run is going) -> free mode (``interview_prep``) -> the launch, which is
+    atomic on the running task row (#1171).
 
     The result is ``done`` with ``stage_changed`` set when the stage moved. Without
     research only the launch stops: ``launch_note='already_running'`` while a run is going,
     otherwise ``'no_research'`` or ``'folder_unreadable'`` with the whole notice as ``sentence``.
     Buying the research is :func:`request_interview_research`, on its own click. A
     missing posting stops only the launch (``launch_note='posting_missing'``, with
-    :func:`interview_posting_sentence` as ``sentence``). A free-mode refusal stops only the launch
+    :func:`interview_posting_sentence` as ``sentence``). A used-up monthly budget stops only the launch
+    when the stage moved (``launch_note='over_budget'``, with the whole notice as ``sentence``, #1612); on
+    a job already at ``interview`` there is nothing to record, so it is the ``spend_ceiling`` refusal.
+    A free-mode refusal stops only the launch
     (``launch_note='free_refused'``, with
     ``sentence``), and a run already in flight starts nothing
     (``launch_note='already_running'``): a re-click regenerates the artifact
     unless a run is live.
     """
-    if refusals_first:
-        refused = _spend_refusal(db)
-        if refused is not None:
-            return refused
-
     job = db.execute(
         "SELECT id, fingerprint, title, company, url, stage, synthetic, raw_jd_text, archived_at, prep_folder_path "
         "FROM jobs WHERE fingerprint=?",
@@ -3652,11 +3668,6 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
         return ActionResult("not_found")
     if job["stage"] not in INTERVIEW_FROM:
         return ActionResult("wrong_stage", stage=job["stage"])
-
-    if not refusals_first:
-        refused = _spend_refusal(db)
-        if refused is not None:
-            return refused
 
     stage_changed = job["stage"] != "interview"
     if stage_changed:
@@ -3684,6 +3695,19 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
             stage_changed=stage_changed,
             launch_note="posting_missing",
             sentence=interview_posting_sentence(job),
+        )
+    refused = _spend_refusal(db)
+    if refused is not None:
+        if _interview_run_going(db, job["id"]):  # "hasn't started your notes" would not be true
+            return ActionResult("done", stage="interview", stage_changed=stage_changed, launch_note="already_running")
+        if not stage_changed:
+            return refused
+        return ActionResult(
+            "done",
+            stage="interview",
+            stage_changed=True,
+            launch_note="over_budget",
+            sentence=INTERVIEW_OVER_BUDGET_NOTES_KEPT if _has_interview_notes(job) else INTERVIEW_OVER_BUDGET,
         )
     free = _free_refusal("interview_prep")
     if free is not None:
