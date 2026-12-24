@@ -40,7 +40,15 @@ from findajob.llm.role_runner import RoleOutputIncomplete, on_no_credit, run_rol
 from findajob.notifications.ntfy import send as ntfy_send
 from findajob.openrouter_models import fetch_models
 from findajob.paths import BASE, IMAGE_ROOT, load_env, resolve_prep_folder
-from findajob.prep.briefing import NO_RECOMMENDATION, RECOMMENDATION_HEADING_RE, read_briefing, split_recommendation
+from findajob.prep.briefing import (
+    NO_RECOMMENDATION,
+    RECOMMENDATION_HEADING_RE,
+    ResearchState,
+    find_briefing,
+    read_briefing,
+    research_state,
+    split_recommendation,
+)
 from findajob.prep.change_report import check_change_report, resume_diff_summary
 from findajob.prep.cost_projection import compute_projection
 from findajob.prep.docx_postprocess import _add_briefing_spacing, _add_cover_letter_spacing, _linkify_contact_info
@@ -62,6 +70,7 @@ from findajob.prep.quarantine import (
     quarantine_stale_prep_folders,
     restore_speculative_folder,
 )
+from findajob.prep.redo import folder_contents
 from findajob.prep.resume_markers import MARKER_RE, find_marked_text, split_marked_sections
 from findajob.prep.resume_sections import drop_invented_education
 from findajob.prep_naming import build_prep_filenames, prep_folder_prefix
@@ -194,6 +203,12 @@ _MISSING_FOLDER_BODY = (
     "Its research folder is missing, so the drafts could not start. "
     "Open the job from All jobs and choose Research it to run the research again."
 )
+_NO_RESEARCH_BODY = (
+    "Your drafts could not start because this job has no research to write them from. "
+    "You were not charged for the drafts. "
+    "Open the job from All jobs and choose Research it to do the research again."
+)
+_EARLIER_DRAFTS_KEPT = "Your earlier drafts are no longer on the job's page, but findajob kept the files."
 
 
 def _missing_files_body(*, profile: bool, resume: bool, standing: RedoStanding = "gone") -> str:
@@ -585,6 +600,26 @@ def research_company(
     )
 
 
+def _research_for_drafts(stored: str | None, *, synthetic: bool) -> ResearchState:
+    """:func:`research_state`, where a blank briefing of an outreach job is ``missing`` (#1625).
+
+    The folder of an outreach job also holds a copy of its approved research, so ``research_state``
+    answers ``unknown`` for a blank briefing there. Phase A then writes the
+    briefing from the approved research in the speculative folder and pays for the fit analysis only,
+    or does the whole research when that is gone too.
+    """
+    state = research_state(stored, os.path.join(BASE, "companies"))
+    if state != "unknown" or not synthetic or not stored:
+        return state
+    try:
+        briefing = find_briefing(stored)
+        if briefing is not None and not briefing.read_text(encoding="utf-8").strip():
+            return "missing"
+    except (OSError, ValueError):  # ValueError: not UTF-8 text
+        pass
+    return state
+
+
 def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_id: int | None = None) -> bool:
     """Phase A: company_researcher → briefing_writer → fit_analyst.
 
@@ -614,7 +649,9 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
     # Guard: skip if prep already completed for this job
     conn_check = connect(DB_PATH, timeout=30)
     conn_check.row_factory = sqlite3.Row
-    existing = conn_check.execute("SELECT prep_folder_path, stage FROM jobs WHERE id=?", (job_id,)).fetchone()
+    existing = conn_check.execute(
+        "SELECT prep_folder_path, stage, synthetic FROM jobs WHERE id=?", (job_id,)
+    ).fetchone()
     redo = research_redo_origin(conn_check, job_id) is not None
     conn_check.close()
     if existing and existing["prep_folder_path"] and existing["stage"] == "materials_drafted":
@@ -645,7 +682,13 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
     # nothing is created, moved or billed. A full Redo clears the path first, and
     # a research redo is marked on its claim (#1584), so a requested fresh
     # briefing still runs Phase A.
-    if not redo and existing and existing["stage"] == "prep_in_progress":
+    # An empty briefing is no resume point: the research runs (#1625).
+    if (
+        not redo
+        and existing
+        and existing["stage"] == "prep_in_progress"
+        and _research_for_drafts(existing["prep_folder_path"], synthetic=bool(existing["synthetic"])) != "missing"
+    ):
         resume_conn = connect(DB_PATH, timeout=30)
         try:
             resumed = resurface_briefing(resume_conn, job_id, from_stage="prep_in_progress", task_id=task_id)
@@ -1024,7 +1067,45 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
                 title=title,
                 outdir=outdir or "(empty)",
             )
-            _handle_phase_b_missing_folder(conn, job_id, company, title, entry_stage, task_id)
+            _handle_phase_b_without_research(
+                conn, job_id, company, title, entry_stage, task_id, reason="missing_folder", body=_MISSING_FOLDER_BODY
+            )
+            raise SystemExit(1)
+
+        # ── Re-read briefing from disk ──
+        # The drafts are written from it, so stop before the first paid call without it (#1625).
+        # find_briefing handles both {Prefix} Briefing - ... .md (regular) and
+        # bare briefing.md (speculative), newest Title-Cased draft first (#1031).
+        companies_dir = os.path.join(BASE, "companies")
+        research = _research_for_drafts(outdir, synthetic=is_synthetic)
+        full_briefing = read_briefing(outdir) if research == "ready" else ""
+        if not full_briefing.strip():
+            log_event(
+                "prep_phase_b_no_briefing",
+                job_id=job_id,
+                company=company,
+                title=title,
+                outdir=outdir,
+                research=research,
+            )
+            if research == "missing":
+                body = _NO_RESEARCH_BODY
+                if folder_contents(outdir, companies_dir) in ("drafts", "sent"):
+                    body = f"{body} {_EARLIER_DRAFTS_KEPT}"
+                _handle_phase_b_without_research(
+                    conn, job_id, company, title, entry_stage, task_id, reason="no_briefing", body=body
+                )
+            else:  # there may be research that could not be read: keep it, so it is not bought again
+                _handle_phase_b_failure(
+                    conn,
+                    job_id,
+                    company,
+                    title,
+                    "briefing_unreadable",
+                    expected_stage=entry_stage,
+                    task_id=task_id,
+                    body=_drafts_failed_body("subprocess_failed"),
+                )
             raise SystemExit(1)
 
         if not is_synthetic and posting_missing(jd_text):
@@ -1076,14 +1157,7 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
         )
         shared_with_voice = f"{shared_candidate_jd}{voice_section}{marked_section}---\n\n"
 
-        # ── Re-read briefing from disk ──
-        # find_briefing handles both {Prefix} Briefing - ... .md (regular) and
-        # bare briefing.md (speculative), newest Title-Cased draft first (#1031).
-        full_briefing = read_briefing(outdir)
-        if not full_briefing:
-            log_event("prep_phase_b_no_briefing", job_id=job_id, company=company, title=title, outdir=outdir)
-
-        briefing_context = full_briefing if full_briefing else ""
+        briefing_context = full_briefing
 
         # ── Build output paths using a fresh timestamp ──
         file_prefix = read_file_prefix()
@@ -1472,17 +1546,20 @@ def _log_result_discarded(
     return current[0] if current else None
 
 
-def _handle_phase_b_missing_folder(
+def _handle_phase_b_without_research(
     conn: sqlite3.Connection,
     job_id: str,
     company: str,
     title: str,
     entry_stage: str,
     task_id: int | None,
+    *,
+    reason: str,
+    body: str,
 ) -> None:
-    """Return a job whose Phase B research folder is gone to ``scored`` and tell the user once (#1424).
+    """Return a job whose research folder (#1424) or briefing text (#1625) is gone to ``scored``; tell the user once.
 
-    The briefing went with the folder, so ``briefing_ready`` would send the next
+    There is no briefing, so ``briefing_ready`` would send the next
     Continue to this same exit. The reset clears ``prep_folder_path`` and carries
     the run token (#1319) and the stage Phase B read at entry (``prep_in_progress``,
     or ``briefing_ready`` under ``--phase=all``): a row that moved on, or that a newer
@@ -1491,15 +1568,15 @@ def _handle_phase_b_missing_folder(
     stranded-job pass.
     """
     try:
-        did_reset = reset_prep_to_scored(conn, job_id, reason="missing_folder", task_id=task_id, from_stage=entry_stage)
+        did_reset = reset_prep_to_scored(conn, job_id, reason=reason, task_id=task_id, from_stage=entry_stage)
     except Exception as e:  # noqa: BLE001 — recovery is best-effort; the watchdog backstops
-        log_event("prep_reset_failed", job_id=job_id, reason="missing_folder", error=f"{type(e).__name__}: {e}")
+        log_event("prep_reset_failed", job_id=job_id, reason=reason, error=f"{type(e).__name__}: {e}")
         did_reset = False  # no "research it again" text for a job that did not move
     if not did_reset:
         return
     ntfy_send(
         f"Prep failed: {company} — {title}",
-        _MISSING_FOLDER_BODY,
+        body,
         kind="prep_failure",
     )
 

@@ -113,7 +113,7 @@ def _all_bodies() -> list[str]:
         for standing in STANDINGS
     ]
     bodies += [orch._drafts_unfinished_body(role) for role in ("resume_tailor", "cover_letter_writer", "x")]
-    bodies += [orch._MISSING_FOLDER_BODY]
+    bodies += [orch._MISSING_FOLDER_BODY, orch._NO_RESEARCH_BODY, orch._EARLIER_DRAFTS_KEPT]
     return bodies
 
 
@@ -213,4 +213,16 @@ def test_the_missing_folder_body_is_the_agreed_text() -> None:
     assert orch._MISSING_FOLDER_BODY == (
         "Its research folder is missing, so the drafts could not start. "
         "Open the job from All jobs and choose Research it to run the research again."
+    )
+
+
+def test_the_no_research_body_is_the_agreed_text() -> None:
+    """#1625: the drafts run stopped before it paid for anything."""
+    assert orch._NO_RESEARCH_BODY == (
+        "Your drafts could not start because this job has no research to write them from. "
+        "You were not charged for the drafts. "
+        "Open the job from All jobs and choose Research it to do the research again."
+    )
+    assert orch._EARLIER_DRAFTS_KEPT == (
+        "Your earlier drafts are no longer on the job's page, but findajob kept the files."
     )

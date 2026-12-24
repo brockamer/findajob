@@ -493,6 +493,7 @@ def test_phase_b_short_jd_fails_with_event_and_no_fetch(prep_env, tmp_path) -> N
     db_path, events, ntfy, subprocess_calls = prep_env
     folder = tmp_path / "companies" / "acme"
     folder.mkdir()
+    (folder / "briefing.md").write_text("Research.")
     _seed(
         db_path,
         url="file:///app/data/.env",
@@ -532,6 +533,7 @@ def test_phase_b_fetch_stand_in_fails_with_event_and_no_llm(prep_env, tmp_path, 
     db_path, events, ntfy, subprocess_calls = prep_env
     folder = tmp_path / "companies" / "acme"
     folder.mkdir()
+    (folder / "briefing.md").write_text("Research.")
     _seed(
         db_path,
         url="https://jobs.example.com/1",
