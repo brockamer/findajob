@@ -389,4 +389,4 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 - Narrowing answers `done`, `gone`, `changed` or `not_saved`. Undo and Keep answer `done`, `gone` or `not_saved`.
 - The classic board's "Add exclusion rule" clears a narrowed rule's exceptions too, and says string 8 when it cannot (D6).
 - The rules page's title-rule buttons answer on Learned, as Show and Keep do.
-- A rules file that cannot be read (bad YAML, bad rules, text that is not UTF-8, or one that cannot be opened) answers `not_saved` (string 8) from the Show, Keep, narrow, hide-again and Undo gates, never "already undone". The suggested-rule revert does the same for a file it cannot parse.
+- A rules file that cannot be read (bad YAML, text that is not UTF-8, or one that cannot be opened) answers `not_saved` (string 8) from the Show, Keep, narrow, hide-again and Undo gates, never "already undone". Narrow and hide-again also answer it for a `rule_exceptions` entry that cannot be read; Keep reads only the list of rules. The suggested-rule revert answers it for a YAML or rules error, not for text that is not UTF-8.
