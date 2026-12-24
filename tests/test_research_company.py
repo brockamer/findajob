@@ -288,7 +288,11 @@ def test_a_missing_fit_analysis_keeps_the_briefing(
     assert (result.fit_score, result.probability_score) == (None, None)
 
 
-@pytest.mark.parametrize("second", [NO_HEADING, "", "I cannot help."], ids=["again_without", "empty", "shorter"])
+@pytest.mark.parametrize(
+    "second",
+    [NO_HEADING, "", "I cannot help.", FAKE_BRIEFING],
+    ids=["again_without", "empty", "shorter", "too_short_with_one"],
+)
 def test_a_missing_recommendation_keeps_the_briefing(
     isolated_base,  # noqa: F811
     mocked_orchestrator,  # noqa: F811

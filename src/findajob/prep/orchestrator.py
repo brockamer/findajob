@@ -394,8 +394,8 @@ def research_company(
 
     ``FreeModelsPaused``, ``LLMSpendCeilingExceeded`` and ``sqlite3.OperationalError`` from a
     call pass through. With ``keep_partial`` they do not once there is a briefing of that length:
-    it is paid for, so it is returned without the rest, and the caller's own next call meets the
-    same stop. Any other failed call gives an empty answer, as :func:`run_role` does.
+    it is paid for, so it is returned without the rest, and the caller's own next call stops too
+    if the same limit applies to it. Any other failed call gives an empty answer, as :func:`run_role` does.
     """
     rec_re = RECOMMENDATION_HEADING_RE
     nothing = CompanyResearch(text="", briefing="", fit_score=None, probability_score=None)
@@ -464,7 +464,8 @@ def research_company(
                 if not keep_after(exc, first_briefing, "briefing_writer"):
                     raise
                 briefing = first_briefing
-            if keep_partial and not rec_re.search(briefing) and len(briefing) < len(first_briefing):
+            worse = not rec_re.search(briefing) or len(briefing) < MIN_RESEARCH_CHARS
+            if keep_partial and worse and len(briefing) < len(first_briefing):
                 briefing = first_briefing
         if keep_partial and len(briefing) < MIN_RESEARCH_CHARS:
             log_event(

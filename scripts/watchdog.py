@@ -649,6 +649,7 @@ def reap_interview_prep(conn: sqlite3.Connection) -> int:
     count = 0
     for row in stuck:
         pid, job_id = row["pid"], row["job_id"]
+        message = f"watchdog: subprocess > {timeout}min — likely died (PID {pid})"
         if pid and _leads_this_jobs_prep(pid, job_id, INTERVIEW_SCRIPT_NAME):
             try:
                 age = _task_age_minutes(row["started_at"])
@@ -658,11 +659,8 @@ def reap_interview_prep(conn: sqlite3.Connection) -> int:
                 log_event("watchdog_interview_prep_extended", job_id=job_id, task_id=row["id"], pid=pid)
                 continue
             _stop_group(pid, job_id)
-        record_failed(
-            conn,
-            row["id"],
-            error_message=f"watchdog: subprocess > {timeout}min — likely died (PID {row['pid']})",
-        )
+            message = f"watchdog: stopped after {INTERVIEW_PREP_HARD_CAP_MINUTES}min (PID {pid})"
+        record_failed(conn, row["id"], error_message=message)
         log_event("interview_prep_watchdog_failed", task_id=row["id"], job_id=row["job_id"])
         count += 1
     return count
