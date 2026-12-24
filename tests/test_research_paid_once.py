@@ -84,11 +84,13 @@ def test_a_job_taken_back_does_not_buy_its_research_again(
         assert answer.status_code < 400, click
     assert launched == ["interview_prep.py"]
     before = _stage(base, fp)
+    assert before == ("waitlisted" if way == "later" else "scored")
 
     answer = client.post(f"/jobs/{fp}/{buy_again}")
 
     assert launched == ["interview_prep.py"], "a second run started, and pays for the same research"
     assert _stage(base, fp) == before
+    assert "action_error=interview_running" in answer.headers["location"]
     assert BUSY in client.get(answer.headers["location"]).text
 
 
@@ -220,11 +222,14 @@ def test_a_run_that_ends_right_after_the_refusal_is_still_named(
     world.job("a", STAGES[action])
     world.task("a", "succeeded", kind="prep")
     world.task("a", "running", kind="interview_prep")
+    world.task("a", "failed", kind="prep_phase_b")  # started later, ended earlier
     real = actions.claim_prep_slot
 
     def _claim_then_end(*args: object, **kwargs: object) -> str:
         answer = real(*args, **kwargs)  # type: ignore[arg-type]
-        world.db.execute("UPDATE background_tasks SET status='succeeded'")
+        world.db.execute(
+            "UPDATE background_tasks SET status='succeeded', finished_at=datetime('now') WHERE status='running'"
+        )
         world.db.commit()
         return answer
 

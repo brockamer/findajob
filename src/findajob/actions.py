@@ -2802,14 +2802,15 @@ def _name_the_run(db: sqlite3.Connection, job_id: str, result: ActionResult) -> 
 
     A page of a job with a running prep already shows that run. Nothing on the page of a job taken back from
     its interview does, so the pages must say it. Any other result is returned as it is. The run may have
-    ended since the refusal: then the job's newest one is the one that refused.
+    ended since the refusal: then the one that ended last is the one that refused.
     """
     if result.outcome != "prep_running":
         return result
     kinds = prep_queue.BLOCKED_BY["research"]
     row = db.execute(
         f"SELECT kind FROM background_tasks WHERE job_id = ? AND kind IN ({', '.join('?' * len(kinds))}) "
-        "ORDER BY status = 'running' DESC, status = 'running' AND kind != 'interview_prep' DESC, id DESC LIMIT 1",
+        "ORDER BY status = 'running' DESC, status = 'running' AND kind != 'interview_prep' DESC, "
+        "finished_at DESC, id DESC LIMIT 1",
         (job_id, *kinds),
     ).fetchone()
     return ActionResult("interview_running") if row is not None and row[0] == "interview_prep" else result
