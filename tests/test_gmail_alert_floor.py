@@ -65,8 +65,9 @@ class FakeMailbox:
     with the usual ``[(header, raw), b')']`` shape.
     """
 
-    def __init__(self, *, uidvalidity=7, uids=(), dates=None, on_search=None):
+    def __init__(self, *, uidvalidity=7, uids=(), dates=None, on_search=None, uidnext=None):
         self.uidvalidity = uidvalidity
+        self.uidnext = uidnext
         self.uids = list(uids)
         self.dates = dates or {}
         self.on_search = on_search
@@ -81,6 +82,8 @@ class FakeMailbox:
 
     def _select(self, mailbox, **kw):
         self.client.untagged_responses = {"UIDVALIDITY": [str(self.uidvalidity).encode()]}
+        if self.uidnext is not None:
+            self.client.untagged_responses["UIDNEXT"] = [str(self.uidnext).encode()]
         return ("OK", [b"1"])
 
     def _uid(self, verb, *args):
@@ -161,7 +164,7 @@ def test_skipped_event_carries_count(cfg, state_path, monkeypatch):
 # 6
 def test_cold_start_honours_floor_and_since_days_ignores_it(cfg, state_path):
     dates = _pause_dates([50], before=True) | _pause_dates([51], before=False)
-    box = FakeMailbox(uidvalidity=99, uids=[50, 51], dates=dates)
+    box = FakeMailbox(uidvalidity=99, uids=[50, 51], dates=dates, uidnext=52)
     out = box.run(cfg, gmail_imap.GmailState(last_uid=0, last_uidvalidity=1), floor=WINDOW)
     assert "SINCE" in box.searches[0]
     assert box.body_fetches == [51]

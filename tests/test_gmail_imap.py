@@ -413,6 +413,7 @@ def test_fetch_uidvalidity_change_triggers_cold_restart(fake_config, state_path)
             50: b"From: jobalerts-noreply@linkedin.com\r\n\r\n",
             51: b"From: jobalerts-noreply@linkedin.com\r\n\r\n",
         },
+        uidnext=52,
     )
     with patch("findajob.gmail_imap.imaplib.IMAP4_SSL", return_value=fake_client):
         outcome = gmail_imap.fetch_new_messages(fake_config, state)
@@ -439,7 +440,8 @@ def test_cold_start_with_no_recent_alert_moves_to_the_mailbox_end_not_zero(fake_
     assert outcome.new_uid == 899
 
 
-def test_cold_start_without_uidnext_keeps_the_highest_match(fake_config, state_path):
+def test_cold_start_without_uidnext_leaves_the_position_unset(fake_config, state_path):
+    """No mailbox end: nothing is set, so the next run is limited to the recent window again (#1444)."""
     state = gmail_imap.GmailState(last_uid=12345, last_uidvalidity=11111)
     fake_client = _make_fake_imap_client(
         uidvalidity=22222,
@@ -448,21 +450,23 @@ def test_cold_start_without_uidnext_keeps_the_highest_match(fake_config, state_p
     )
     with patch("findajob.gmail_imap.imaplib.IMAP4_SSL", return_value=fake_client):
         outcome = gmail_imap.fetch_new_messages(fake_config, state)
-    assert outcome.new_uid == 51
+    assert len(outcome.messages) == 2
+    assert (outcome.new_uid, outcome.new_uidvalidity) == (0, 0)
 
 
-def test_cold_start_never_moves_below_a_matched_uid(fake_config, state_path):
-    """The mailbox end only raises the position: a match above UIDNEXT - 1 keeps its own UID."""
+def test_an_email_above_the_mailbox_end_is_left_for_the_next_run(fake_config, state_path):
+    """It arrived after the end was read: reading it now and again next time would be twice (#1444)."""
     state = gmail_imap.GmailState(last_uid=12345, last_uidvalidity=11111)
     fake_client = _make_fake_imap_client(
         uidvalidity=22222,
         search_results={"jobalerts-noreply@linkedin.com": [50, 51]},
         messages={50: b"From: a@example.com\r\n\r\n", 51: b"From: a@example.com\r\n\r\n"},
-        uidnext=40,
+        uidnext=51,
     )
     with patch("findajob.gmail_imap.imaplib.IMAP4_SSL", return_value=fake_client):
         outcome = gmail_imap.fetch_new_messages(fake_config, state)
-    assert outcome.new_uid == 51
+    assert len(outcome.messages) == 1
+    assert outcome.new_uid == 50
 
 
 def test_incremental_run_does_not_jump_to_the_mailbox_end(fake_config, state_path):
