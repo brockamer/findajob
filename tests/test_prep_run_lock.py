@@ -1,12 +1,14 @@
 """#1586: the lock a prep run holds for its whole life.
 
-Real processes and real ``flock``s. The watchdog's side is tested apart.
+Real processes and real ``flock``s. The run's side under a real ``prep_application.py`` is
+tested here too; the watchdog's side is in ``test_watchdog_ended_prep.py``.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import signal
 import stat
 
 import pytest
@@ -14,7 +16,7 @@ import pytest
 from findajob import audit
 from findajob.prep import run_lock
 from findajob.web.backup import _should_exclude
-from tests.prep_run_procs import PrepWorld
+from tests.prep_run_procs import PrepWorld, wait_until
 
 
 @pytest.fixture()
@@ -153,3 +155,44 @@ def test_only_a_task_numbers_own_name_counts():
 def test_a_backup_leaves_the_locks_out():
     assert _should_exclude("data/.prep-runs")
     assert _should_exclude("data/.prep-runs/3.lock")
+
+
+# ── the real prep script ─────────────────────────────────────────────────
+
+
+def test_the_lock_is_there_before_the_first_paid_call_and_free_after_a_kill(world):
+    job_id, task_id = world.seed()
+
+    proc = world.start_prep(job_id, task_id)
+
+    # The stand-in's model call records whether the lock was held when it was reached.
+    assert world.parked_note(task_id) == "locked"
+    assert _locked(world, task_id)
+    proc.send_signal(signal.SIGKILL)
+    proc.wait(timeout=10)
+    assert world.lock_file(task_id).is_file()
+    assert not _locked(world, task_id)
+
+
+def test_a_program_the_run_started_does_not_keep_the_lock(world):
+    job_id, task_id = world.seed()
+    proc = world.start_prep(job_id, task_id, child=True)
+    child = world.child_pid(task_id)
+
+    proc.send_signal(signal.SIGKILL)
+    proc.wait(timeout=10)
+
+    assert os.getpgid(child) == proc.pid
+    assert not _locked(world, task_id)
+    os.kill(child, signal.SIGKILL)
+    wait_until(lambda: not world.group_alive(proc.pid))
+
+
+def test_a_prep_without_a_task_id_still_runs(world):
+    job_id, task_id = world.seed()
+
+    world.start_prep(job_id, task_id, task_env=False)
+
+    assert world.parked_note(task_id="none") == "unlocked"
+    assert not run_lock.lock_dir(world.db_path).exists()
+    assert len(world.events("prep_run_lock_unavailable")) == 1
