@@ -18,10 +18,11 @@ import sys
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from findajob import title_rule_audit
+from findajob import posting_checks, title_rule_audit
 from findajob.audit import log_event, write_audit
 from findajob.classification import is_aggregator_company, is_ingest_noise_title
 from findajob.cleaning import (
@@ -42,6 +43,7 @@ from findajob.fetchers import (
     reset_linkedin_rate_limit_stats,
 )
 from findajob.fetchers.adapters import iter_configured_adapters, log_unknown_sources, replace_retired_sources
+from findajob.fetchers.adapters.base import BoardReport, BoardReporter
 from findajob.fetchers.adapters.gmail import GmailLinkedInAdapter
 from findajob.fetchers.board_repair import repair_dead_boards
 from findajob.llm import free_mode
@@ -51,6 +53,7 @@ from findajob.onboarding import is_complete as _onboarding_is_complete
 from findajob.paths import BASE, load_env
 from findajob.scoring import score_job, write_score
 from findajob.scoring_loop import learned_adjustment_mode, recompute
+from findajob.timeutil import parse_utc
 from findajob.triage import company_waits
 from findajob.triage.contacts import find_contacts
 from findajob.triage.null_score_retry import score_null_manual_review_rows
@@ -105,6 +108,30 @@ def _run_title_rule_audit(conn: sqlite3.Connection, candidate_profile: str, job_
         except Exception:  # noqa: BLE001
             pass
         log_event("title_rule_audit_error", error=f"{type(e).__name__}: {e}")
+
+
+def _record_posting_checks(
+    conn: sqlite3.Connection, reports: list[BoardReport], rows: list[dict], run_at: datetime | None
+) -> None:
+    """Record which stored postings each board still lists (#1485). Never raises; a failure rolls back."""
+    if not reports or run_at is None:
+        return
+    try:
+        counts = posting_checks.record_run(conn, reports, rows, run_at=run_at)
+        boards = {r.board for r in reports}
+        incomplete = {r.board for r in reports if not r.complete}
+        log_event(
+            "posting_checks_recorded",
+            **asdict(counts),
+            boards=len(boards),
+            boards_complete=len(boards - incomplete),
+        )
+    except Exception as e:  # noqa: BLE001 - recording must never crash triage
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        log_event("posting_checks_error", error=f"{type(e).__name__}: {e}")
 
 
 def _flush_duplicate_groups(conn: sqlite3.Connection, pending: list[tuple[str, str]]) -> None:
@@ -322,6 +349,7 @@ def main(gmail_since_days: int | None = None):
             else []
         )
         raw_jobs: list[dict] = []
+        board_reports: list[BoardReport] = []
         adapter_counts: dict[str, int] = {}
         failed_adapters: list[str] = []
         for adapter in iter_configured_adapters():
@@ -353,6 +381,8 @@ def main(gmail_since_days: int | None = None):
                 # fits keeps the "[LinkedIn JD unavailable ...]" placeholder (the accepted case).
                 rapidapi_quota.add_owed_descriptions(sum(1 for r in rows if r.get("source") == "gmail_linkedin"))
             raw_jobs.extend(rows)
+            if isinstance(adapter, BoardReporter):
+                board_reports.extend(adapter.board_reports)
             adapter_counts[adapter.name] = len(rows)
 
         # Only add the key when a source failed. health_check counts any
@@ -613,6 +643,10 @@ def main(gmail_since_days: int | None = None):
                     break
 
     _flush_duplicate_groups(conn, pending_duplicates)
+
+    # Offline, a board list says nothing about what has closed.
+    if not offline:
+        _record_posting_checks(conn, board_reports, raw_jobs, parse_utc(run_started_at))
 
     # ── Phase 2: Parallel scoring ──────────────────────────────────────────
     # Collect all enriched jobs (newly ingested + orphans from prior crashed runs)

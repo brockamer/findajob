@@ -1,4 +1,4 @@
-"""#1523 migration 0029: the ``prep_queue`` table and its ``prep_queue_leave`` trigger."""
+"""#1523 migration 0031: the ``prep_queue`` table and its ``prep_queue_leave`` trigger."""
 
 from __future__ import annotations
 
@@ -42,9 +42,9 @@ def _trigger_names(conn: sqlite3.Connection) -> set[str]:
 
 
 def test_0028_database_gains_the_table_and_the_trigger(tmp_path: Path) -> None:
-    conn = sqlite3.connect(str(tmp_path / "pre0029.db"))
+    conn = sqlite3.connect(str(tmp_path / "pre0031.db"))
     try:
-        _apply_files_through(conn, 28)
+        _apply_files_through(conn, 30)
         assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'prep_queue'").fetchone() is None
         apply_pending(conn)
         assert [r[1] for r in conn.execute("PRAGMA table_info(prep_queue)")] == [
@@ -55,7 +55,7 @@ def test_0028_database_gains_the_table_and_the_trigger(tmp_path: Path) -> None:
             "hold_reason",
         ]
         assert "prep_queue_leave" in _trigger_names(conn)
-        assert int(conn.execute("SELECT value FROM _meta WHERE key='schema_version'").fetchone()[0]) >= 29
+        assert int(conn.execute("SELECT value FROM _meta WHERE key='schema_version'").fetchone()[0]) >= 31
     finally:
         conn.close()
 

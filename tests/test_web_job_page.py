@@ -16,6 +16,7 @@ from findajob.web import job_actions, job_documents, job_story
 from findajob.web.routes import jobs as jobs_route
 from tests.job_page_seed import (
     add_note_version,
+    add_posting_check,
     add_stage,
     client_for,
     make_base,
@@ -1380,6 +1381,107 @@ def test_a_line_the_user_rewrote_drops_out_and_with_none_left_the_flag_is_gone(b
 def test_no_flag_file_means_no_flag(base: Path) -> None:
     _drafts_job(base)
     assert _FLAG_INTRO not in visible_text(_page(base))
+
+
+# ── whether the posting is still open (#1485) ─────────────────────────────────
+
+_CLOSED = "This posting has closed."
+_SINCE = "The posting has closed since you applied."
+_POSTING_LINES = (
+    _CLOSED,
+    _SINCE,
+    "Still open. Checked today.",
+    "Still open. Checked yesterday.",
+    "Still open. Checked 2 days ago.",
+)
+_GONE = {"seen": "2026-03-10 08:00:00", "missed": "2026-03-11 08:00:00", "closed": "2026-03-12 08:00:00"}
+
+
+def _posting_lines(html: str) -> list[str]:
+    """Each posting sentence on the page, once per time it shows."""
+    text = visible_text(html)
+    assert "May be closed" not in text
+    return [line for line in _POSTING_LINES for _ in range(text.count(line))]
+
+
+@pytest.mark.parametrize(
+    ("cols", "check", "expected"),
+    [
+        ({}, _GONE, [_CLOSED]),
+        ({"stage": "waitlisted"}, _GONE, [_CLOSED]),
+        ({}, {"seen": "2026-03-20 08:00:00"}, ["Still open. Checked today."]),
+        ({}, {"seen": "2026-03-19 08:00:00"}, ["Still open. Checked yesterday."]),
+        ({}, {"seen": "2026-03-18 08:00:00"}, ["Still open. Checked 2 days ago."]),
+        ({}, {"seen": "2026-03-17 08:00:00"}, []),
+        ({}, {"seen": "2026-03-19 08:00:00", "missed": "2026-03-20 08:00:00"}, []),
+        ({"stage": "rejected"}, _GONE, []),
+        ({"archived_at": "2026-03-15 08:00:00"}, _GONE, []),
+        ({"dupe_of": "id-other"}, _GONE, []),
+        ({"synthetic": 1}, _GONE, []),
+        ({}, None, []),
+    ],
+    ids=(
+        "closed",
+        "closed-later",
+        "today",
+        "yesterday",
+        "two-days",
+        "three-days",
+        "one-miss",
+        "passed-on",
+        "archived",
+        "duplicate",
+        "synthetic",
+        "no-record",
+    ),
+)
+def test_the_posting_line(base: Path, cols: dict, check: dict | None, expected: list[str]) -> None:
+    job_id = seed_job(base, **cols)
+    if check is not None:
+        add_posting_check(base, job_id, **check)
+    html = _page(base)
+    assert _posting_lines(html) == expected
+    assert_plain(html)
+
+
+@pytest.mark.parametrize(
+    ("applied_at", "expected"),
+    [("2026-03-05 09:00:00", [_SINCE]), ("2026-03-11 09:00:00", []), (None, [])],
+    ids=("closed-after-applying", "closed-before-applying", "unknown-applied-time"),
+)
+def test_the_posting_line_after_applying(base: Path, applied_at: str | None, expected: list[str]) -> None:
+    job_id = seed_job(base, stage="applied", stage_updated=None)
+    if applied_at is not None:
+        add_stage(base, job_id, "applied", at=applied_at, old="scored")
+    add_posting_check(base, job_id, **_GONE)
+    assert _posting_lines(_page(base)) == expected
+
+
+def test_the_posting_line_sits_under_open_the_posting(base: Path) -> None:
+    add_posting_check(base, seed_job(base), **_GONE)
+    html = _page(base)
+    start = html.index('class="job-head"')
+    head = html[start : html.index("</header>", start)]
+    assert head.index("Open the posting") < head.index(f'<p class="muted">{_CLOSED}</p>')
+
+
+def test_reading_a_closed_job_writes_nothing(base: Path) -> None:
+    job_id = seed_job(base, stage="applied")
+    add_stage(base, job_id, "applied", at="2026-03-05 09:00:00", old="scored")
+    add_posting_check(base, job_id, **_GONE)
+    client = client_for(base)
+
+    def dump() -> list[str]:
+        conn = sqlite3.connect(base / "pipeline.db")
+        try:
+            return list(conn.iterdump())
+        finally:
+            conn.close()
+
+    before = dump()
+    assert client.get("/jobs/fp/").status_code == 200
+    assert client.get("/jobs/").status_code == 200
+    assert dump() == before
 
 
 # ── "Offer accepted" (#1468) ──

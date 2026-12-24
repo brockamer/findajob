@@ -14,16 +14,19 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any
 
+from findajob.actions import DASHBOARD_SCORE_MIN
 from findajob.calibration import ScoreCheck, Verdict, score_check
+from findajob.config_loader import ConfigError, compile_title_pattern
 from findajob.scoring import _feedback_clusters
 from findajob.timeutil import day_window_start_utc, local_zoneinfo, parse_utc, today_local
-from findajob.title_rule_audit import Rule, flagged_rules, pending_good_counts
+from findajob.title_rule_audit import Rule, flagged_rules, latest_checks, pending_good_counts, rule_key
+from findajob.title_rule_narrow import NoOffer, Offer, exceptions_id, page_offers, pattern_word
 from findajob.user_rules import CATEGORY as USER_CATEGORY
 from findajob.user_rules import UserRule, rule_id
 from findajob.web import pause_words
@@ -48,6 +51,11 @@ NOTICES: dict[str, str] = {
     "rule_undone": "Rule undone. Those jobs are back.",
     "my_rule_undone": "Rule undone. New jobs like this will show again.",
     "rule_gone": "That rule was already undone.",
+    "rule_changed": (
+        "That rule, or the jobs it hid, changed after you opened this page, so findajob left the rule as it was. "
+        "This page is up to date now."
+    ),
+    "rule_not_saved": "findajob couldn't save that change. Please try again.",
 }
 # A title rule the user was asked about (#1474): the buttons and the notices after each answer.
 SHOW_AGAIN = "Show these jobs again"
@@ -56,6 +64,22 @@ SHOWN = "Done. New jobs like these will show again."
 SHOWN_ONE = "Done. New jobs like these will show again, and the good match is back on your list."
 SHOWN_MANY = "Done. New jobs like these will show again, and the {n} good matches are back on your list."
 KEPT = "OK, they stay hidden. findajob will ask again only if more good matches turn up."
+# Narrowing a flagged rule, and undoing it (#1537).
+NARROW = "Show only the ones like the good matches"
+NARROW_OFFER = "You can also keep the rule but stop it hiding new jobs with {words} in the title."
+NO_OFFER = (
+    "findajob can't show only the good ones, because no words in their titles clearly set them apart from the rest."
+)
+_NARROWED_START = "Done. The rule no longer hides new jobs like the good matches, and still hides the rest."
+NARROWED = f"{_NARROWED_START} You can undo this on Learned."
+NARROWED_ONE = f"{_NARROWED_START} 1 good match is back on your list. You can undo this on Learned."
+NARROWED_MANY = _NARROWED_START + " {n} good matches are back on your list. You can undo this on Learned."
+NARROWED_NOTE = "This rule doesn't hide jobs with {words} in the title."
+NARROWED_BY_HAND = "This rule doesn't hide some jobs, because of a setting added by hand."
+HIDE_THOSE = "Hide those jobs too"
+WIDENED = "Done. The rule hides new jobs like those again. Jobs already on your list stay there."
+# A sentence names this many words; the rest are counted.
+WORDS_SHOWN = 8
 # Undo of a rule the user added, and the line under a rule that may hide good matches (#1474).
 FLAG_LINE = "May be hiding jobs you'd want: {n} looked like good matches."
 FLAG_LINE_ONE = "May be hiding jobs you'd want: 1 looked like a good match."
@@ -73,8 +97,10 @@ UNDONE = NOTICES["my_rule_undone"]
 UNDONE_ONE = "Rule undone. New jobs like this will show again, and the good match is back on your list."
 UNDONE_MANY = "Rule undone. New jobs like this will show again, and the {n} good matches are back on your list."
 # Which query parameter may carry which code: a success is ``?done=``, a failure is ``?action_error=``.
-DONE_CODES = frozenset({"rule_undone", "my_rule_undone", "rule_shown", "rule_kept"})
-ERROR_CODES = frozenset({"rule_gone"})
+# The answers about a title rule that :func:`rule_notice` words.
+TITLE_RULE_DONE = ("rule_shown", "rule_kept", "rule_narrowed", "rule_widened")
+DONE_CODES = frozenset({"rule_undone", "my_rule_undone", *TITLE_RULE_DONE})
+ERROR_CODES = frozenset({"rule_gone", "rule_changed", "rule_not_saved"})
 
 NO_PASSED_JOBS = "You haven't passed on any jobs yet."
 NO_RULES = "No rules hide jobs yet. findajob suggests one when it spots a pattern in the jobs you pass on."
@@ -169,12 +195,17 @@ def rule_phrase(pattern: str) -> str | None:
     return " ".join(_ESCAPE.sub(r"\1", t) for t in tokens)
 
 
-def rule_words(pattern: str, support_sample: Sequence[str]) -> str:
-    """A rule in plain words. The pattern itself is never returned."""
+def rule_words(pattern: str, support_sample: Sequence[str], exceptions: Sequence[str] = ()) -> str:
+    """A rule in plain words. The pattern itself is never returned.
+
+    A title that the rule's own ``exceptions`` let through is not used as the example: the rule doesn't hide it.
+    """
     words = rule_phrase(pattern)
     if words is not None:
         return f"Hides titles with “{words}”"
-    example = next((s.strip() for s in support_sample if isinstance(s, str) and s.strip()), "")
+    passes = [compile_title_pattern(e, "rule_exceptions") for e in exceptions]
+    hidden = (s.strip() for s in support_sample if isinstance(s, str) and not any(p.search(s) for p in passes))
+    example = next((s for s in hidden if s), "")
     if example:
         if len(example) > EXAMPLE_MAX:
             example = example[:EXAMPLE_MAX] + "…"
@@ -188,8 +219,11 @@ class RuleInUse:
     words: str
     added: str  # "Added Mar 10", or "" with no readable date
     flag: str = ""  # the "may be hiding jobs" line while the rule is flagged (#1474)
-    check_id: str = ""  # ``user_rules.rule_id`` of the rule, for Show and Keep; "" when not flagged
+    check_id: str = ""  # ``user_rules.rule_id`` of the rule; "" when neither flagged nor narrowed
     pattern: str = field(default="", compare=False, repr=False)  # never rendered; matches a flagged rule
+    offer: str = ""  # under the flag line: the offer, or why there is none (#1537)
+    seen: str = ""  # :func:`offer_seen`; "" for no third button
+    narrowed: str = ""  # what a narrowed rule lets through, flagged or not; "" when it has no exceptions
 
 
 def rules_in_use(db: sqlite3.Connection, *, today: date | None = None, tz: str | None = None) -> list[RuleInUse]:
@@ -222,6 +256,9 @@ class UserRuleInUse:
     pattern: str
     flag: str = ""
     undo_body: str = MY_UNDO_BODY
+    offer: str = ""  # as on :class:`RuleInUse`
+    seen: str = ""
+    narrowed: str = ""
 
 
 def user_rules_in_use(rules: Sequence[UserRule]) -> list[UserRuleInUse]:
@@ -244,11 +281,15 @@ def rules_line(n: int) -> str:
 
 @dataclass(frozen=True)
 class SetupRuleInUse:
-    """A flagged title rule that is neither suggested-and-applied nor added by the user (e.g. a starting rule)."""
+    """A flagged or narrowed title rule that is neither suggested-and-applied nor added by the user
+    (e.g. a starting rule)."""
 
     id: str
     words: str
-    flag: str
+    flag: str = ""
+    offer: str = ""  # as on :class:`RuleInUse`
+    seen: str = ""
+    narrowed: str = ""
 
 
 @dataclass(frozen=True)
@@ -276,48 +317,141 @@ def rules_card(
     mine: Sequence[UserRule],
     *,
     title_rules: Sequence[tuple[str, str]],
+    exceptions: Mapping[Rule, Sequence[str]] | None = None,
     today: date | None = None,
     tz: str | None = None,
+    now: datetime | None = None,
 ) -> RulesCard:
-    """The Rules in use card: suggested, user and setup rules, each decorated while flagged.
+    """The Rules in use card: suggested, user and setup rules, each decorated while flagged or narrowed.
 
-    A fixed number of statements: :func:`rules_in_use`, ``flagged_rules`` and ``pending_good_counts``.
-    ``title_rules`` is every ``(category, pattern)`` of the rules file; ``mine`` the user's rules in it.
+    A fixed number of statements, whatever the number of rules: :func:`rules_in_use`, ``flagged_rules``,
+    ``pending_good_counts``, ``page_offers`` for the flagged rules and at most one ``latest_checks``.
+    ``title_rules`` is every ``(category, pattern)`` of the rules file; ``mine`` the user's rules in it;
+    ``exceptions`` the rules' own exceptions (#1537). An exception for a rule that is not in
+    ``title_rules`` shows nothing. ``now`` is timezone-aware.
     """
     applied = rules_in_use(db, today=today, tz=tz)
     flagged = {(f.category, f.pattern): f for f in flagged_rules(db, title_rules)}
     pending: dict[Rule, int] = pending_good_counts(db)
+    excepted = exceptions or {}
+    in_file = dict.fromkeys(rule_key(category, pattern) for category, pattern in title_rules)
+    narrowed = [key for key in in_file if excepted.get(key)]
+    offers = offers_for(db, list(flagged), excepted, now=now or datetime.now(UTC))
+
+    def note(key: Rule) -> dict[str, Any]:
+        """The fields a rule's row gains from its offer and its exceptions."""
+        current = excepted.get(key, ()) if key in in_file else ()
+        offer = offers.get(key)
+        # A rule that already lets every good match through says so once, in ``narrowed``.
+        let_through = isinstance(offer, NoOffer) and offer.already_let_through
+        return {
+            "offer": "" if let_through else offer_note(offer, current),
+            "seen": offer_seen(offer, current),
+            "narrowed": narrowed_note(current),
+        }
+
     used: set[Rule] = set()
     rules: list[RuleInUse] = []
     for r in applied:
         key = ("auto_added", r.pattern)
         f = flagged.get(key)
-        if f is not None and key not in used:
+        if (f is not None or key in narrowed) and key not in used:
             used.add(key)
-            r = replace(r, words=rule_words(r.pattern, f.titles), flag=flag_line(f.good), check_id=rule_id(*key))
+            if f is not None:
+                r = replace(r, words=rule_words(r.pattern, f.titles, excepted.get(key, ())), flag=flag_line(f.good))
+            r = replace(r, check_id=rule_id(*key), **note(key))
         rules.append(r)
     user: list[UserRuleInUse] = []
     for u in user_rules_in_use(mine):
         key = (USER_CATEGORY, u.pattern)
         u = replace(u, undo_body=undo_body(pending.get(key, 0)))
         f = flagged.get(key)
-        if f is not None:
+        if f is not None or key in narrowed:
             used.add(key)
-            words = rule_words(u.pattern, f.titles)
+            u = replace(u, **note(key))
+        if f is not None:
+            words = rule_words(u.pattern, f.titles, excepted.get(key, ()))
             u = replace(u, words=u.words if words == EDITED_RULE else words, flag=flag_line(f.good))
         user.append(u)
-    setup = [
-        SetupRuleInUse(rule_id(*key), rule_words(key[1], f.titles), flag_line(f.good))
-        for key, f in flagged.items()
-        if key not in used
-    ]
-    # A lone starting rule has no Undo, so its line does not offer one.
+    others = [key for key in dict.fromkeys((*flagged, *narrowed)) if key not in used]
+    # A narrowed rule that is not flagged and has no words of its own is described by a title it still
+    # hides: a low-rated one that its exceptions do not let through.
+    wordless = any(key not in flagged and rule_phrase(key[1]) is None for key in others)
+    checked = latest_checks(db) if wordless else {}
+    setup: list[SetupRuleInUse] = []
+    titles: Sequence[str]
+    for key in others:
+        f = flagged.get(key)
+        if f:
+            titles = f.titles
+        else:
+            titles = [c.title for c in checked.get(key, ()) if c.score < DASHBOARD_SCORE_MIN]
+        flag = flag_line(f.good) if f else ""
+        words = rule_words(key[1], titles, excepted.get(key, ()))
+        setup.append(SetupRuleInUse(rule_id(*key), words, flag, **note(key)))
+    # A lone starting rule has no Undo of its own, so its line does not offer one.
     line = (
         SETUP_RULE_LINE_ONE
         if not rules and not user and len(setup) == 1
         else rules_line(len(rules) + len(user) + len(setup))
     )
     return RulesCard(rules, user, setup, line)
+
+
+# ── Narrowing a title rule (#1537) ────────────────────────────────────────────
+
+
+def quoted_words(words: Sequence[str]) -> str:
+    """``“a”``, ``“a” or “b”``, ``“a”, “b” or “c”``; past :data:`WORDS_SHOWN` the rest are counted."""
+    shown = [f"“{word}”" for word in words[:WORDS_SHOWN]]
+    more = len(words) - len(shown)
+    if more:
+        return f"{', '.join(shown)} or {'1 other word' if more == 1 else f'{more} other words'}"
+    return shown[0] if len(shown) == 1 else f"{', '.join(shown[:-1])} or {shown[-1]}"
+
+
+def narrowed_note(exceptions: Sequence[str]) -> str:
+    """What a narrowed rule lets through, in plain words; "" for a rule with no exceptions."""
+    if not exceptions:
+        return ""
+    words = list(dict.fromkeys(word for e in exceptions if (word := pattern_word(e))))
+    return NARROWED_NOTE.format(words=quoted_words(words)) if words else NARROWED_BY_HAND
+
+
+def offer_note(offer: Offer | NoOffer | None, exceptions: Sequence[str]) -> str:
+    """The sentence under a flagged rule: the offer, or why there is none; "" when nothing was worked out."""
+    if isinstance(offer, Offer):
+        return NARROW_OFFER.format(words=quoted_words(offer.words))
+    if offer is None:
+        return ""
+    return narrowed_note(exceptions) if offer.already_let_through else NO_OFFER
+
+
+def offer_seen(offer: Offer | NoOffer | None, exceptions: Sequence[str]) -> str:
+    """The ``seen`` of the narrow button on a flagged rule; "" for no button.
+
+    A flagged rule that already lets every good match through gets the button with its own exceptions: its
+    narrowing may have been cut off before anything came back, and this click finishes it.
+    """
+    if isinstance(offer, Offer):
+        return offer.id
+    if offer is not None and offer.already_let_through and exceptions:
+        return exceptions_id(exceptions)
+    return ""
+
+
+def offers_for(
+    db: sqlite3.Connection,
+    rules: Sequence[Rule],
+    exceptions: Mapping[Rule, Sequence[str]],
+    *,
+    now: datetime,
+) -> dict[Rule, Offer | NoOffer]:
+    """``page_offers`` for a page: ``now`` is timezone-aware; a rules file that cannot be used gives none."""
+    try:
+        return page_offers(db, rules, exceptions, now=now)
+    except ConfigError:
+        return {}
 
 
 # ── Companies found for you ───────────────────────────────────────────────────
@@ -398,18 +532,25 @@ def emails_confirmed(db: sqlite3.Connection, *, now: datetime | None = None, tz:
 
 
 def rule_notice(done: str | None, n: int | None) -> str:
-    """The sentence for ``rule_shown`` (worded by ``n``, the good matches that came back) or ``rule_kept``.
+    """The sentence for a title rule's answer, one of :data:`TITLE_RULE_DONE`.
 
-    ``n`` is the already validated count (:func:`findajob.web.return_to.parse_n`): 1 and 2 or more change the
-    words, 0 and ``None`` give the plain sentence. Any other ``done`` gives "".
+    ``rule_shown`` and ``rule_narrowed`` are worded by ``n``, the good matches that came back. ``n`` is the already
+    validated count (:func:`findajob.web.return_to.parse_n`): 1 and 2 or more change the words, 0 and ``None``
+    give the plain sentence. Any other ``done`` gives "".
     """
     if done == "rule_kept":
         return KEPT
-    if done != "rule_shown":
+    if done == "rule_widened":
+        return WIDENED
+    if done == "rule_shown":
+        none, one, many = SHOWN, SHOWN_ONE, SHOWN_MANY
+    elif done == "rule_narrowed":
+        none, one, many = NARROWED, NARROWED_ONE, NARROWED_MANY
+    else:
         return ""
     if n is None or n <= 0:
-        return SHOWN
-    return SHOWN_ONE if n == 1 else SHOWN_MANY.format(n=n)
+        return none
+    return one if n == 1 else many.format(n=n)
 
 
 def page_notice(done: str | None, error: str | None, n: int | None = None) -> str:
@@ -420,7 +561,7 @@ def page_notice(done: str | None, error: str | None, n: int | None = None) -> st
     """
     if error in ERROR_CODES:
         return notice(error)
-    if done in ("rule_shown", "rule_kept"):
+    if done in TITLE_RULE_DONE:
         return rule_notice(done, n)
     if done == "my_rule_undone":
         if n is None or n <= 0:

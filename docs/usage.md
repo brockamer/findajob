@@ -158,7 +158,7 @@ Next steps is the home page: `/` opens it, and so does the first item of the top
 | **Researching {Company}** / **Writing drafts for {Company}** | Work in progress; the page refreshes itself every 10 seconds while it runs |
 | **N jobs queued** / **N jobs are waiting …** | Jobs waiting for their turn, or for you to start them; see [The queue](#the-queue). **Open** goes to the job when the card is about one job; with more, **See them** opens the Researching list |
 | **findajob suggests a rule** | **Hide them** or **Skip**. A rule that would also hide good matches you haven't looked at yet opens the rules page first, which says so, and nothing is hidden until you confirm |
-| **A rule may be hiding jobs you'd want** | findajob checked a few jobs a title rule hid and some looked like good matches. **Show these jobs again** removes the rule and brings those jobs back; **Keep hiding them** leaves it, and findajob asks again only if more good matches turn up. More than three of these become one card that opens Learned |
+| **A rule may be hiding jobs you'd want** | findajob checked a few jobs a title rule hid and some looked like good matches. **Show these jobs again** removes the rule and brings those jobs back; **Keep hiding them** leaves it, and findajob asks again only if more good matches turn up. Sometimes there is a third button, **Show only the ones like the good matches**. It keeps the rule, but the rule stops hiding new jobs with certain words in the title. The card names the words. The good matches findajob checked come back. Other jobs the rule already hid stay hidden. You can undo this on Learned. If no words set the good matches apart, the card says so. More than three of these become one card that opens Learned |
 | **Your monthly budget is used up** or **nearly used**; **Your AI credit is running low** | **See spending** opens the Spending page. These cards can't be dismissed; they go when the budget or the credit does |
 | **A new version is ready** | **What's new**, **How to update**, and **Update now** when your instance is set up for it (see [Updating](operations/install-docker.md#updating)) |
 | **A setup item** | **Set up** or **Time zone settings**, for the first reminder that applies (job sources, monthly budget, time zone) |
@@ -182,6 +182,8 @@ Decide shows new matches one at a time: a card with the job's place, work mode, 
 ## All jobs (`/jobs/`)
 
 All jobs lists every job in one list. A row for each job shows the title and company, a status pill, and a match mark (a word and three bars, never a number); open a job to see its page. Chips along the top choose a group. A chip whose count is 0 is hidden, except **All** and the chip you're on.
+
+A row also shows **Closed** when the posting has gone from its company's job board and you haven't applied; see [whether a posting is still open](#whether-a-posting-is-still-open).
 
 | Chip | What it holds |
 |---|---|
@@ -236,6 +238,22 @@ A job's page tells its story as steps (found, researched, drafts written, applie
 - the documents each step made, with **Read**, **Edit**, **Copy** and **Download** (Edit is offered for Markdown files while no research is running), older versions under "Earlier versions", and the posting itself;
 - **Details**: pay when the posting lists it, the people you know there, your earlier applications at the company, and where findajob found the job;
 - **Your notes**: type, then **Save notes**; earlier versions are kept below.
+
+### Whether a posting is still open
+
+The daily search reads each company job board you follow, and findajob notes which of your jobs are still listed there. Under **Open the posting**, the job's page then shows one of these lines:
+
+| Line | When |
+|---|---|
+| `Still open. Checked today.`, `Still open. Checked yesterday.` or `Still open. Checked 2 days ago.` | The board listed the posting within the last two days, findajob hasn't counted it as missing since, and you haven't applied |
+| `This posting has closed.` | The posting is gone and you haven't applied. Its row on All jobs shows **Closed** |
+| `The posting has closed since you applied.` | You have applied, and the posting went after that |
+
+A posting counts as closed after it has been seen on the board once and then missed by two daily searches, so it takes at least three. A search that can't read the whole board counts for nothing.
+
+Two things get no label. When more than half of a company's jobs vanish at once (when findajob has five or more of that company's jobs still open), findajob takes the list to be wrong and labels none of them. And a posting that vanishes while a board you follow still offers the same role (same title, company and location) is not called closed. In both cases, a "Still open" line from the last two days can stay, or come back, until it runs out.
+
+This works for the company boards you follow other than Workday. A Workday job, a job from any other source that no followed board lists, an outreach job, a duplicate, an archived job and a job you passed on show nothing. "Closed" changes nothing about the job: it stays in the same list with the same match, and you can still act on it.
 
 ### What you can do with a job
 
@@ -292,7 +310,7 @@ To take things back:
 - **Hide titles like '<words>'** — block a title pattern before the AI scores anything. The sheet suggests the words from the job's title and, under **Advanced**, the pattern, which you can edit. A new job whose title matches scores 1 with no AI call. The rule is saved to `config/prefilter_rules.yaml`.
 - **Describe what to avoid** — write a short sentence, such as "Reject roles requiring on-call rotation.", that is added to the *Excluded Categories* section of your profile. The AI scorer reads it for every job.
 
-If the rule can't be saved, the page says why. A saved rule applies to jobs scored from then on; it doesn't re-score this job or the jobs already in your lists. A title rule you added yourself appears on Learned with an **Undo**.
+If the rule can't be saved, the page says why. A saved rule applies to jobs scored from then on; it doesn't re-score this job or the jobs already in your lists. A title rule you added yourself appears on Learned with an **Undo**. If you add a rule you had narrowed, it hides all matching titles again.
 
 ### Your reject reasons
 
@@ -430,7 +448,7 @@ Learned keeps the record of what findajob has learned from your choices; its que
 
 - **Is the match working?** — one sentence on whether your stronger matches have led to more interviews, with **Details** (see below).
 - **Why you passed** — the reasons you gave most, with **See all** for the full list of jobs you passed on.
-- **Rules in use** — every rule that hides jobs, each with an **Undo**. Rules you added yourself with **Hide jobs like this…** are tagged "You added this" and have an **Undo** too. Undo stops hiding new jobs like it; jobs it already hid stay hidden. When findajob has checked a few of the jobs a rule hid and some looked like good matches, the rule says so, with **Show these jobs again** (removes the rule and brings those matches back) and **Keep hiding them**; the Undo confirm tells you how many come back.
+- **Rules in use** — every rule that hides jobs, each with an **Undo**. Rules you added yourself with **Hide jobs like this…** are tagged "You added this" and have an **Undo** too. Undo stops hiding new jobs like it; jobs it already hid stay hidden. When findajob has checked a few of the jobs a rule hid and some looked like good matches, the rule says so, with **Show these jobs again** (removes the rule and brings those matches back) and **Keep hiding them**; the Undo confirm tells you how many come back. When findajob can, it also offers **Show only the ones like the good matches**. A rule you narrowed this way says which titles it no longer hides. **Hide those jobs too** undoes it. Jobs already on your list stay there.
 - **Companies found for you** — the companies the weekly company search suggested.
 - **Emails you confirmed** — how many company rejections from your inbox you confirmed, with **Answer** when some are waiting.
 

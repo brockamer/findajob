@@ -1,15 +1,39 @@
 {#
-  The two answers to a title rule that may hide good matches (#1474). Context: rule_id (``user_rules.rule_id``
-  of the rule), t (a route's words: SHOW_URL, KEEP_URL, SHOW_AGAIN, KEEP_HIDING). Two plain forms; ``next`` is a
-  name, never a URL: "learned" answers on the Learned page, "next" on Next steps.
-  Import and call it: {{ rule_check_buttons(rule.check_id or rule.id, t) }}.
+  A title rule that may hide good matches (#1474) and its own exceptions (#1537). Context: rule (a row of
+  findajob.web.learned: flag, offer, seen, narrowed), rule_id (``user_rules.rule_id`` of the rule), t (a route's
+  words: SHOW_URL, KEEP_URL, NARROW_URL, HIDE_ALL_URL, SHOW_AGAIN, KEEP_HIDING, NARROW, HIDE_THOSE). Every button
+  is a plain form; ``next`` is a name, never a URL: "learned" answers on the Learned page, "next" on Next steps.
+  While flagged: the flag line, the sentence about the offer, and two buttons, three with ``seen``. While narrowed:
+  what the rule lets through and its undo, under the flag line when there is no offer sentence.
+  Import and call it: {{ rule_state(rule, rule.check_id or rule.id, t) }}.
 #}
-{% macro rule_check_buttons(rule_id, t, next="learned") -%}
+{% macro rule_state(rule, rule_id, t, next="learned") -%}
+{% if rule.flag %}<p class="muted small">{{ rule.flag }}</p>{% endif %}
+{% if rule.offer %}<p class="muted small">{{ rule.offer }}</p>{{ _answers(rule, rule_id, t, next) }}{% endif %}
+{% if rule.narrowed %}
+<p class="muted small">{{ rule.narrowed }}</p>
+<div class="sheet-actions">
+  <form class="inline-form" method="post" action="{{ t.HIDE_ALL_URL.format(id=rule_id) }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <button class="btn sm" type="submit">{{ t.HIDE_THOSE }}</button>
+  </form>
+</div>
+{% endif %}
+{% if rule.flag and not rule.offer %}{{ _answers(rule, rule_id, t, next) }}{% endif %}
+{%- endmacro %}
+{% macro _answers(rule, rule_id, t, next) -%}
 <div class="sheet-actions">
   <form class="inline-form" method="post" action="{{ t.SHOW_URL.format(id=rule_id) }}">
     <input type="hidden" name="next" value="{{ next }}">
     <button class="btn primary sm" type="submit">{{ t.SHOW_AGAIN }}</button>
   </form>
+  {%- if rule.seen %}
+  <form class="inline-form" method="post" action="{{ t.NARROW_URL.format(id=rule_id) }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <input type="hidden" name="seen" value="{{ rule.seen }}">
+    <button class="btn sm" type="submit">{{ t.NARROW }}</button>
+  </form>
+  {%- endif %}
   <form class="inline-form" method="post" action="{{ t.KEEP_URL.format(id=rule_id) }}">
     <input type="hidden" name="next" value="{{ next }}">
     <button class="btn sm" type="submit">{{ t.KEEP_HIDING }}</button>

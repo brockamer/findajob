@@ -12,7 +12,7 @@ from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
 
 from ._slugs import _parse_feed_slugs
-from .base import LiveTestResult, QueryResult
+from .base import BoardReport, LiveTestResult, QueryResult, build_board_report, was_redirected
 
 _LIST_QUERY = """\
 query JobBoardList($boardId: String!) {
@@ -84,6 +84,7 @@ class GemAdapter:
 
             feed_urls_path = f"{BASE}/config/feed_urls.txt"
         self._feed_urls_path = feed_urls_path
+        self.board_reports: list[BoardReport] = []
 
     def _parse_feeds(self) -> list[tuple[str, str]]:
         return _parse_feed_slugs(self._feed_urls_path, self._SLUG_RE)
@@ -92,39 +93,49 @@ class GemAdapter:
         return bool(self._parse_feeds())
 
     def _graphql(self, operation: str, query: str, variables: dict, timeout: int = 15) -> dict | None:
+        item, _ = self._graphql_item(operation, query, variables, timeout)
+        return None if item is None else item.get("data")
+
+    def _graphql_item(self, operation: str, query: str, variables: dict, timeout: int) -> tuple[dict | None, bool]:
+        """The answer to one operation, whole, so a caller can see ``errors`` beside ``data``.
+
+        The flag says whether the request was redirected.
+        """
         payload = [{"operationName": operation, "variables": variables, "query": query}]
         headers = {"Content-Type": "application/json", "User-Agent": self._UA}
         try:
             resp = requests.post(self._ENDPOINT, json=payload, headers=headers, timeout=timeout)
         except Exception as e:  # noqa: BLE001
             log_event("gem_graphql_error", operation=operation, error=str(e))
-            return None
+            return None, False
         if resp.status_code != 200:
             log_event("gem_graphql_skip", operation=operation, status=resp.status_code)
-            return None
+            return None, False
         try:
             batch = resp.json()
         except ValueError:
             log_event("gem_graphql_invalid_json", operation=operation)
-            return None
+            return None, False
         if not isinstance(batch, list) or not batch:
-            return None
+            return None, False
         item = batch[0]
         if "errors" in item and not item.get("data"):
             log_event("gem_graphql_errors", operation=operation, errors=str(item["errors"][:1]))
-            return None
-        return item.get("data")
+            return None, False
+        return item, was_redirected(resp)
 
     def fetch(self, queries: list[str]) -> list[dict]:
         del queries
         jobs: list[dict] = []
+        self.board_reports = []
         for slug, display_name in self._parse_feeds():
             jobs.extend(self._fetch_board(slug, display_name))
         return jobs
 
     def _fetch_board(self, slug: str, display_name_override: str) -> list[dict]:
-        data = self._graphql("JobBoardList", _LIST_QUERY, {"boardId": slug}, timeout=30)
-        if data is None:
+        item, redirected = self._graphql_item("JobBoardList", _LIST_QUERY, {"boardId": slug}, timeout=30)
+        data = None if item is None else item.get("data")
+        if item is None or data is None:
             return []
 
         postings = (data.get("oatsExternalJobPostings") or {}).get("jobPostings") or []
@@ -140,11 +151,16 @@ class GemAdapter:
             display_name_override if has_explicit_override else (api_company or display_name_override)
         )
 
+        whole = not redirected and not item.get("errors") and len(postings) <= self._PER_BOARD_CAP
+        urls = [self._posting_url(slug, p) for p in postings]
+        self.board_reports.append(build_board_report(f"{self.source_label}/{slug}", urls, whole=whole))
+
         rows: list[dict] = []
         for posting in postings[: self._PER_BOARD_CAP]:
-            ext_id = posting.get("extId", "")
-            if not ext_id:
+            url = self._posting_url(slug, posting)
+            if url is None:
                 continue
+            ext_id = posting["extId"]
 
             detail_data = self._graphql(
                 "ExternalJobPostingQuery",
@@ -159,7 +175,7 @@ class GemAdapter:
                 {
                     "title": clean_title(detail.get("title") or posting.get("title", "")),
                     "company": company,
-                    "url": self._JOB_URL_TEMPLATE.format(slug=slug, ext_id=ext_id),
+                    "url": url,
                     "location": location,
                     "source": self.source_label,
                     "description": detail.get("descriptionHtml", ""),
@@ -169,6 +185,13 @@ class GemAdapter:
 
         log_event("gem_fetch", slug=slug, count=len(rows))
         return rows
+
+    def _posting_url(self, slug: str, posting: object) -> str | None:
+        """The address of one listed posting, or None when it has no usable id."""
+        ext_id = posting.get("extId") if isinstance(posting, dict) else None
+        if not isinstance(ext_id, str) or not ext_id.strip():
+            return None
+        return self._JOB_URL_TEMPLATE.format(slug=slug, ext_id=ext_id)
 
     @staticmethod
     def _is_missing_board(data: dict) -> bool:

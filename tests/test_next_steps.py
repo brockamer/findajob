@@ -18,6 +18,7 @@ import pytest
 from findajob import background_tasks, user_rules
 from findajob.openrouter_credits import CreditInfo, CreditLookup
 from findajob.title_rule_audit import FlaggedRule
+from findajob.title_rule_narrow import Offer
 from findajob.web import all_jobs, decide, job_documents, new_matches, next_steps, return_to, update_check
 from findajob.web.return_to import NEXT_ORIGIN, job_page_url
 from tests.job_page_seed import add_stage, make_base, make_folder, seed_job
@@ -1573,6 +1574,27 @@ def test_a_flagged_rule_card_plural_and_singular() -> None:
     assert [(a.label, a.href, a.kind, a.method, a.fields) for a in card.actions] == [
         ("Show these jobs again", f"/learned/title-rules/{rid}/show", "primary", "post", (("next", "next"),)),
         ("Keep hiding them", f"/learned/title-rules/{rid}/keep", "", "post", (("next", "next"),)),
+    ]
+
+
+def test_a_card_with_an_offer_has_the_third_button_between_the_two() -> None:
+    rule = _flagged(0)
+    offer = Offer(("community",), (r"\bcommunitys?\b",), "0123456789abcdef")
+    (card,) = next_steps.rule_check_steps([rule], {(rule.category, rule.pattern): offer})
+    rid = user_rules.rule_id(rule.category, rule.pattern)
+    assert card.line.endswith(
+        "looked like good matches. You can also keep the rule but stop it hiding new jobs with "
+        "\u201ccommunity\u201d in the title."
+    )
+    assert [(a.label, a.href, a.fields) for a in card.actions][1] == (
+        "Show only the ones like the good matches",
+        f"/learned/title-rules/{rid}/narrow",
+        (("next", "next"), ("seen", "0123456789abcdef")),
+    )
+    assert [a.label for a in card.actions] == [
+        "Show these jobs again",
+        "Show only the ones like the good matches",
+        "Keep hiding them",
     ]
 
 

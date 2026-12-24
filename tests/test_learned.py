@@ -497,7 +497,12 @@ def test_emails_confirmed_no_pending_has_no_second_line(monkeypatch, tmp_path):
 
 
 def test_notices():
-    assert set(learned.NOTICES) == {"rule_undone", "my_rule_undone", "rule_gone"}
+    assert set(learned.NOTICES) == {"rule_undone", "my_rule_undone", "rule_gone", "rule_changed", "rule_not_saved"}
+    assert learned.notice("rule_changed") == (
+        "That rule, or the jobs it hid, changed after you opened this page, so findajob left the rule as it was. "
+        "This page is up to date now."
+    )
+    assert learned.notice("rule_not_saved") == "findajob couldn't save that change. Please try again."
     assert learned.notice("my_rule_undone") == "Rule undone. New jobs like this will show again."
     assert learned.notice("rule_undone") == "Rule undone. Those jobs are back."
     assert learned.notice("rule_gone") == "That rule was already undone."
@@ -536,3 +541,11 @@ def test_companies_never_run_while_paused_says_it_will_not_update(tmp_path):
     c = learned.companies(tmp_path, today=date(2026, 3, 20), paused=True)
     assert c.line == "Your search is paused, so this won't update until you resume it."
     assert c.names_line == "" and c.stale is False
+
+
+def test_a_rule_is_not_described_by_a_title_its_exceptions_let_through() -> None:
+    pattern, passes, hidden = r"(?=x)y", "Community Lead", "Night Lead"
+    assert (
+        learned.rule_words(pattern, [passes, hidden], [r"\bcommunity\b"]) == f"Hides titles like \u201c{hidden}\u201d"
+    )
+    assert learned.rule_words(pattern, [passes], [r"\bcommunity\b"]) == learned.EDITED_RULE

@@ -16,11 +16,13 @@ sentence, above the polled body so the poll does not replace it. ``?done=<list c
 after Later, Pass, They passed or Withdrew on a job page opened from here) shows ``job_actions.list_result``'s
 one-line result with its Undo, above the polled body too, and only while the job is still in that status.
 
-Both routes only read: no cookie, no write, no unsafe route. A step button is a link to the page that
-already does the job, or (#1406c) a plain form post to an existing route with a hidden ``next=next``
-(Pass, They passed, the three answers to a rejection email, Update now), which answers 303 back to
-``/next/`` for a request that is not HTMX. Search now is a plain form to ``POST /board/trigger-triage`` with
-``next=decide``. Every one of those routes is already in ``PLAIN_FORM_ROUTES``; none is added. The rules are
+Both routes only read: no cookie, no write, no unsafe route. A title rule's third button posts to
+``/learned/title-rules/{id}/narrow`` (#1537), which is in ``PLAIN_FORM_ROUTES`` too.
+A step button is a link to the page that already does the job, or (#1406c) a plain form post to an
+existing route with a hidden ``next=next`` (Pass, They passed, the three answers to a rejection email,
+Update now), which answers 303 back to ``/next/`` for a request that is not HTMX. Search now is a plain
+form to ``POST /board/trigger-triage`` with ``next=decide``. Every one of those routes is already in
+``PLAIN_FORM_ROUTES``; none is added. The rules are
 in :mod:`findajob.web.next_steps`.
 The top bar links to the page (Next steps), and so does decide's "Done for now". Its one link
 to Spending is the "See spending" button of a money card (budget nearly used or used up, credit low),
@@ -45,7 +47,7 @@ from findajob.web import decide, job_actions, new_matches, next_steps, setup_rem
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
 from findajob.web.return_to import NEXT_ORIGIN, NEXT_PATH, parse_n
 from findajob.web.routes.decide import SEARCH_NOW_URL, reject_reasons
-from findajob.web.routes.learned import title_rule_patterns
+from findajob.web.routes.learned import title_rules_and_exceptions
 from findajob.web.routes.materials import get_db
 from findajob.web.routes.rejections_review import legal_reattribute_targets
 from findajob.web.routes.settings_search_pause import pause_banner, skip_label
@@ -102,7 +104,7 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
     # The setup card and the money cards read the one value, so they cannot disagree about a budget.
     budget = setup_reminders.budget_reminder(request.cookies, ceiling_set=ceiling is not None)
     reasons = reject_reasons()
-    title_rules = title_rule_patterns()
+    title_rules, exceptions = title_rules_and_exceptions()
     paused = search_pause.is_paused(base_root)  # a file read, before the snapshot
     # Configured and sendable: a token that cannot go in a header would only make the button fail.
     can_update = watchtower.watchtower_token_usable()
@@ -132,6 +134,7 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
                 can_update=can_update,
                 sources_empty=sources_empty,
                 title_rules=title_rules,
+                exceptions=exceptions,
                 paused=paused,
                 block=block,
             )

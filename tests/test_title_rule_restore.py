@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import typing
 from datetime import UTC, datetime, timedelta
@@ -308,6 +309,39 @@ def test_the_suggested_rule_revert_survives_an_unreadable_exclusions_file(conn, 
     assert [r["changed_by"] for r in changes(base)] == ["auto_tuner_revert"]
     assert decisions(conn) == [("auto_added", AUTO, "removed")]
     assert not conn.in_transaction
+
+
+BROKEN_EXCEPTIONS = "rule_exceptions:\n  - category: 'auto_added'\n"
+
+
+@pytest.mark.parametrize("extra", [BROKEN_EXCEPTIONS, "context_suppressors: 5\n", "x: [\n"])
+def test_a_revert_that_cannot_read_the_rules_changes_nothing(conn, base, extra):
+    path = write_rules(base, f"hard_rejects:\n  auto_added:\n    - '{AUTO}'\n{extra}")
+    before = path.read_bytes()
+    pid = applied_proposal(conn, AUTO)
+    seed_reject(conn, "j2", title="Front Desk Lead")
+    affected = [{"job_id": "j2", "old_score": 6, "old_scored_by": "llm", "old_score_status": "scored"}]
+    conn.execute("UPDATE filter_proposals SET affected_jobs = ? WHERE id = ?", (json.dumps(affected), pid))
+    conn.commit()
+    with pytest.raises(config_loader.ConfigError):
+        filter_proposals.revert_proposal_count(conn, pid)
+    assert not conn.in_transaction
+    assert conn.execute("SELECT status FROM filter_proposals WHERE id=?", (pid,)).fetchone()[0] == "applied"
+    assert job(conn, "j2")[:3] == (1, None, "prefilter_stage1")
+    assert path.read_bytes() == before and changes(base) == []
+    # The removal gate does not say the rule is gone: it may still be there.
+    assert user_rules.request_remove_title_rule(conn, user_rules.rule_id("auto_added", AUTO)).status == "not_saved"
+    assert not conn.in_transaction and path.read_bytes() == before
+
+
+@pytest.mark.parametrize("text", [None, "hard_rejects:\n  spam:\n    - 'zzz'\n"])
+def test_a_revert_goes_on_when_the_rule_was_already_removed_by_hand(conn, base, text):
+    path = write_rules(base, text or "")
+    if text is None:
+        path.unlink()
+    pid = applied_proposal(conn, AUTO)
+    assert filter_proposals.revert_proposal_count(conn, pid) == 0
+    assert conn.execute("SELECT status FROM filter_proposals WHERE id=?", (pid,)).fetchone()[0] == "reverted"
 
 
 def test_a_held_write_lock_stops_the_gate_before_the_file_changes(base):

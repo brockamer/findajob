@@ -1,10 +1,10 @@
 """Spot checks of title-rule rejects by the scorer: storage, candidate picking, the run step and the flag query (#1474).
 
-The only reader and writer of ``title_rule_checks`` and ``title_rule_decisions`` (migration 0028).
-Nothing in scoring, the shadow loop or ``feedback_log`` reads them. Holds the storage helpers, candidate
-picking (``find_candidates``, ``pick``, ``allowance``), ``run_audit``, the flag query (``flagged_rules``,
-``is_flagged``) and ``is_title_reject``. The record helpers do not commit; ``run_audit`` commits each cost
-row and each stored check on its own.
+The only reader and writer of ``title_rule_checks`` and ``title_rule_decisions`` (migration 0028). Nothing in
+scoring, the shadow loop or ``feedback_log`` reads them. Holds the storage helpers, candidate picking
+(``find_candidates``, ``pick``, ``allowance``), ``run_audit``, the flag query (``flagged_rules``,
+``is_flagged``), ``latest_checks`` (for ``title_rule_narrow``, #1537) and ``is_title_reject``. The record
+helpers do not commit; ``run_audit`` commits each cost row and each stored check on its own.
 """
 
 from __future__ import annotations
@@ -83,10 +83,14 @@ def record_decision(conn: sqlite3.Connection, rule: Rule, decision: Decision, *,
     )
 
 
+_LAST_DECISION_SQL: Final = (
+    "WITH last AS ("
+    " SELECT category, pattern, MAX(decided_at) AS at FROM title_rule_decisions GROUP BY category, pattern)"
+)
+
 # Shared by rule_counts and the flagged titles query: checks in the window newer than the rule's latest decision.
 _LIVE_CHECKS_SQL: Final = (
-    "WITH last AS ("
-    " SELECT category, pattern, MAX(decided_at) AS at FROM title_rule_decisions GROUP BY category, pattern), "
+    _LAST_DECISION_SQL + ", "
     "live AS ("
     " SELECT c.* FROM title_rule_checks c "
     " LEFT JOIN last l ON l.category = c.category AND l.pattern = c.pattern "
@@ -158,6 +162,44 @@ def flagged_rules(
     return sorted(out, key=lambda f: (-f.good, f.category, f.pattern))
 
 
+@dataclass(frozen=True)
+class CheckedJob:
+    job_id: str
+    title: str
+    company: str
+    location: str
+    score: int
+    since_decision: bool  # the check is newer than the rule's latest decision
+
+
+def latest_checks(conn: sqlite3.Connection) -> dict[Rule, list[CheckedJob]]:
+    """Each checked job's latest answer for each rule, however old. One statement."""
+    rows = conn.execute(
+        _LAST_DECISION_SQL + " SELECT c.category, c.pattern, c.job_id, j.title, j.company, j.location, "
+        "c.audit_score, l.at IS NULL OR c.checked_at > l.at FROM title_rule_checks c "
+        "JOIN jobs j ON j.id = c.job_id "
+        "LEFT JOIN last l ON l.category = c.category AND l.pattern = c.pattern "
+        "ORDER BY c.checked_at, c.id"
+    ).fetchall()
+    latest: dict[tuple[Rule, str], CheckedJob] = {}  # ascending order, so the last check of a job wins
+    for category, pattern, job_id, title, company, location, score, since in rows:
+        latest[(category, pattern), job_id] = CheckedJob(
+            job_id, (title or "").strip(), company or "", location or "", int(score), bool(since)
+        )
+    out: dict[Rule, list[CheckedJob]] = {}
+    for (rule, _), job in latest.items():
+        out.setdefault(rule, []).append(job)
+    return out
+
+
+def newest_ids(conn: sqlite3.Connection) -> tuple[int | None, int | None]:
+    """The ids of the newest check and the newest decision: unchanged while neither table has a new row."""
+    row = conn.execute(
+        "SELECT (SELECT MAX(id) FROM title_rule_checks), (SELECT MAX(id) FROM title_rule_decisions)"
+    ).fetchone()
+    return row[0], row[1]
+
+
 def free_calls_today(conn: sqlite3.Connection, *, now: datetime) -> int:
     """Free-model audit calls since 00:00 UTC. Every call counts, usable answer or not."""
     since = stamp(next_utc_midnight(now) - timedelta(days=1))
@@ -189,15 +231,25 @@ def is_title_reject(scored: Mapping[str, object], completion: object | None) -> 
     )
 
 
-def rules_hiding(title: str, rules: Sequence[tuple[str, str]], suppressors: Sequence[str]) -> list[Rule]:
-    """The distinct rules that match ``title``; empty when a context suppressor matches."""
+def rules_hiding(
+    title: str,
+    rules: Sequence[tuple[str, str]],
+    suppressors: Sequence[str],
+    exceptions: Mapping[Rule, Sequence[str]] | None = None,
+) -> list[Rule]:
+    """The distinct rules that hide ``title``; empty when a context suppressor matches.
+
+    A rule whose own exception matches the title (``exceptions``, keyed by :func:`rule_key`) is left out.
+    """
     t = (title or "").strip()
     if any(config_loader.title_pattern_matches(s, t) for s in suppressors):
         return []
     found: list[Rule] = []
     for category, pattern in rules:
         key = rule_key(category, pattern)
-        if key not in found and config_loader.title_pattern_matches(pattern, t):
+        if key in found or not config_loader.title_pattern_matches(pattern, t):
+            continue
+        if not any(config_loader.title_pattern_matches(e, t) for e in (exceptions or {}).get(key, ())):
             found.append(key)
     return found
 
@@ -207,6 +259,7 @@ def find_candidates(
     job_ids: Sequence[str],
     rules: Sequence[tuple[str, str]],
     suppressors: Sequence[str],
+    exceptions: Mapping[Rule, Sequence[str]] | None = None,
 ) -> list[Candidate]:
     """Jobs that exactly one rule hides and that would reach the scorer without it."""
     if not job_ids:
@@ -225,7 +278,7 @@ def find_candidates(
         if row is None:
             continue
         _, title, company, location, jd = row
-        hiding = rules_hiding(title, rules, suppressors)
+        hiding = rules_hiding(title, rules, suppressors, exceptions)
         if len(hiding) != 1 or not jd_is_usable(jd) or not passes_after_title(company or "", location or ""):
             continue
         out.append(Candidate(job_id, title, company or "", location or "", jd, hiding[0]))
@@ -289,7 +342,8 @@ def run_audit(
         return 0
     moment = now or datetime.now(UTC)
     rules, suppressors = config_loader.load_hard_reject_patterns()
-    candidates = find_candidates(conn, job_ids, rules, suppressors)
+    exceptions = config_loader.load_rule_exceptions()
+    candidates = find_candidates(conn, job_ids, rules, suppressors, exceptions)
     chosen = pick(
         candidates,
         rule_counts(conn, now=moment),
@@ -354,10 +408,10 @@ def run_audit(
     return stored
 
 
-def after_rule_removed(conn: sqlite3.Connection, category: str, pattern: str, *, now: datetime | None = None) -> int:
-    """Bring back the checked good matches of a rule that has just left the rules file. Does not commit.
+def _restore_good_matches(conn: sqlite3.Connection, rule: Rule) -> tuple[int, int]:
+    """Bring back the checked good matches of a rule that has just changed in the rules file. Does not commit.
 
-    Run it after the rule is gone, inside the caller's write lock. It resets the rules cache, then looks
+    Run it after the file changed, inside the caller's write lock. It resets the rules cache, then looks
     at each job's latest check newer than the rule's latest decision (the window does not apply) and
     restores the job when that check is a good one, the job still has the title
     prefilter's score 1 at stage ``scored``, and ``prefilter_score`` would now send it to the scorer.
@@ -365,10 +419,8 @@ def after_rule_removed(conn: sqlite3.Connection, category: str, pattern: str, *,
     cannot be verified: it stays hidden, ``title_rule_restore_unverified`` is logged, and the rest go on.
     The job gets its latest stored scorer answer through ``scoring.write_score`` (which also rewrites
     ``stage_updated`` and ``status``) and one ``audit_log`` row (``changed_by='title_rule_restore'``).
-    Writes the ``removed`` decision last. Returns the number restored that are not archived.
+    Returns the number restored that are not archived, and the number that could not be verified.
     """
-    moment = now or datetime.now(UTC)
-    rule = rule_key(category, pattern)
     config_loader._reset_cache()
     rows = conn.execute(
         _LIVE_CHECKS_SQL + "SELECT j.id, j.title, j.company, j.location, j.raw_jd_text, v.audit_result, "
@@ -403,14 +455,43 @@ def after_rule_removed(conn: sqlite3.Connection, category: str, pattern: str, *,
             restored += 1
     if unverified:
         log_event("title_rule_restore_unverified", reason="rules_unreadable", jobs=unverified)
+    return restored, unverified
+
+
+def after_rule_removed(conn: sqlite3.Connection, category: str, pattern: str, *, now: datetime | None = None) -> int:
+    """After a rule has left the rules file: restore its checked good matches, then record ``removed``.
+
+    Does not commit. See :func:`_restore_good_matches`; a job that cannot be verified stays hidden.
+    Returns the number restored that are not archived.
+    """
+    rule = rule_key(category, pattern)
+    moment = now or datetime.now(UTC)
+    restored, _ = _restore_good_matches(conn, rule)
     record_decision(conn, rule, "removed", now=moment)
+    return restored
+
+
+def after_rule_narrowed(conn: sqlite3.Connection, category: str, pattern: str, *, now: datetime | None = None) -> int:
+    """After a rule got new exceptions (#1537): restore its checked good matches, then record ``kept``.
+
+    Only what the rules file now lets through comes back. Does not commit.
+    Returns the number restored that are not archived. Raises ``ConfigError`` when a
+    good match could not be verified: the decision would retire its check, and unlike after a removal
+    the caller can still undo the change to the file.
+    """
+    rule = rule_key(category, pattern)
+    moment = now or datetime.now(UTC)
+    restored, unverified = _restore_good_matches(conn, rule)
+    if unverified:
+        raise config_loader.ConfigError(f"{unverified} good matches could not be checked against the rules")
+    record_decision(conn, rule, "kept", now=moment)
     return restored
 
 
 def pending_good_counts(conn: sqlite3.Connection) -> dict[Rule, int]:
     """Jobs per rule that a removal would try to restore: latest check newer than the latest decision, good.
 
-    Same job conditions as :func:`after_rule_removed`, not archived. It does not re-run the prefilter,
+    Same job conditions as :func:`_restore_good_matches`, not archived. It does not re-run the prefilter,
     so it is an upper bound on what comes back.
     """
     rows = conn.execute(

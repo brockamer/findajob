@@ -56,7 +56,7 @@ from findajob.actions import DASHBOARD_SCORE_MIN, OFFER_ACCEPTED_SQL
 from findajob.audit import log_event
 from findajob.prep_queue import order_sql, queued_sql
 from findajob.score_basis import is_lowered
-from findajob.web import decide, job_actions, job_story, queue_words, view_prefs
+from findajob.web import decide, job_actions, job_story, posting_state, queue_words, view_prefs
 from findajob.web.filters.query import build_filter_clauses
 from findajob.web.filters.registry import ALL_JOBS_FILTERS, APPLIED_AT_SQL
 from findajob.web.filters.url import ParsedFilters, parse_filter_params
@@ -556,7 +556,9 @@ def list_query(
     group_sql, group_params = _match_group_sql(kept)
     query = (
         f"SELECT {_LIST_COLUMNS}, {APPLIED_AT_SQL} AS applied_at, {SET_ASIDE_SQL} AS set_aside, "
-        f"{_BLOCKED_SQL} AS blocked, {OFFER_ACCEPTED_SQL} AS accepted, {group_sql} AS match_group "
+        f"{_BLOCKED_SQL} AS blocked, {OFFER_ACCEPTED_SQL} AS accepted, {group_sql} AS match_group, "
+        "(SELECT pc.closed_at FROM posting_checks pc WHERE pc.job_id = jobs.id) AS posting_closed_at, "
+        "(jobs.archived_at IS NOT NULL) AS is_archived "
         f"FROM jobs WHERE ({view_sql}){extra_sql} "
         f"ORDER BY {state.order_by} LIMIT ? OFFSET ?"
     )
@@ -661,6 +663,7 @@ class RowView:
 
     ``story`` is ``"<step> <ago>"`` plus ``" · <detail>"``; ``ago`` is its date part alone (the
     compact row shows only that). ``score_for_mark`` is ``None`` when the row shows no match mark.
+    ``posting_pill`` is "Closed" or "" (``posting_state.row_pill``).
     ``extras`` are the chosen "Show on each row" pills, in the D5 order.
     """
 
@@ -677,6 +680,7 @@ class RowView:
     extras: tuple[str, ...]
     queue_line: str = ""  # where a waiting job stands (#1523); "" when it does not wait
     take_out: str = ""  # the "Take out of the queue" button's words; "" for no button
+    posting_pill: str = ""
 
 
 def _step_and_when(row: sqlite3.Row, stage: str, synthetic: bool, pill: str) -> tuple[str, str | None]:
@@ -795,6 +799,13 @@ def row_view(
         extras=tuple(extras),
         queue_line=queue_line,
         take_out=take_out,
+        posting_pill=posting_state.row_pill(
+            stage,
+            synthetic=synthetic,
+            dupe=dupe,
+            archived=bool(row["is_archived"]),
+            closed_at=row["posting_closed_at"],
+        ),
     )
 
 

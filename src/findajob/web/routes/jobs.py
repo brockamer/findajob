@@ -28,6 +28,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from findajob import (
     actions,
     config_loader,
+    posting_checks,
     posting_tidy,
     prep_queue,
     prep_queue_worker,
@@ -49,6 +50,7 @@ from findajob.web import (
     job_actions,
     job_documents,
     job_story,
+    posting_state,
     posting_view,
     queue_words,
     return_to,
@@ -514,6 +516,18 @@ def job_page(
     origin = origin_from(collapse_params(request)) or ALL_JOBS_ORIGIN
 
     notes = (row["user_notes"] or "").strip()
+    check = posting_checks.load(db, row["id"])
+    applied_at = None
+    if check is not None and check.closed_at and stage in actions.APPLIED_ONWARD_STAGES:
+        applied_at = actions.applied_entry_times(db, [row["id"]]).get(row["id"])
+    posting_line = posting_state.job_line(
+        stage,
+        synthetic=synthetic,
+        dupe=dupe,
+        archived=row["archived_at"] is not None,
+        check=check,
+        applied_at=applied_at,
+    )
     lowered = is_lowered(row["relevance_score"], row["llm_relevance_score"], row["scored_by"])
     context: dict[str, Any] = {
         "fp": fingerprint,
@@ -524,6 +538,7 @@ def job_page(
         "lowered": lowered,
         "lowered_undo": lowered and stage == "scored",
         "posting_url": row["url"] if urlcheck.is_http_url(row["url"]) else None,
+        "posting_line": posting_line,
         "steps": steps,
         "learned": learned,
         "pay": (row["comp_estimate"] or "").strip(),
@@ -1300,6 +1315,14 @@ def hide_like_this(
     added = False
     try:
         if choice == "title":
+            # A rule with this text that was narrowed must hide them all again: the page says it will (#1537).
+            # Only then is the gate called, since it takes the database's write lock.
+            if any(rule.pattern == value for rule in user_rules.title_rules()) and (
+                config_loader.load_rule_exceptions().get((user_rules.CATEGORY, value))
+            ):
+                rule_id = user_rules.rule_id(user_rules.CATEGORY, value)
+                if user_rules.request_clear_title_rule_exceptions(db, rule_id) == "not_saved":
+                    return answer(error="hide_failed")
             # The rule is already there: the user's goal is met, so it is not an error.
             if not config_loader.prefilter_title_pattern_present(value):
                 config_loader.add_prefilter_title_pattern(value)

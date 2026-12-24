@@ -1,7 +1,7 @@
 """The prep queue (#1523): the only module that reads and writes ``prep_queue`` rows.
 
 A row is one job waiting to be prepped. With no ``hold_reason`` it is **in line**, with one
-it is **held**; ``id`` is the order. The ``prep_queue_leave`` trigger (migration 0029) also
+it is **held**; ``id`` is the order. The ``prep_queue_leave`` trigger (migration 0031) also
 deletes a row when its job changes stage or is archived. ``findajob.actions`` decides what may
 queue and what starts, and this module imports nothing from it.
 """

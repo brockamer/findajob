@@ -1,6 +1,6 @@
 {#
   The job page (#1400): the job's story as steps, with its posting, details and notes.
-  Context: fp, title, where, status (label, tone), score, posting_url, steps, learned,
+  Context: fp, title, where, status (label, tone), score, posting_url, posting_line, steps, learned,
   pay, people, applied_before, found_on, notes, notes_raw (as saved, for the form), earlier_notes, can_edit, marked,
   no_documents, other_files, day_of, and for the actions block (_actions.html, #1401):
   panel, posting_note, action_notice, notes_notice, toast_message, hide_phrase, hide_pattern, labels, in_flight, in_line.
@@ -38,6 +38,7 @@
   {% if posting_url %}
   <p>{{ button("Open the posting", "ghost", href=posting_url, attrs={"target": "_blank", "rel": "noopener noreferrer"}) }}</p>
   {% endif %}
+  {% if posting_line %}<p class="muted">{{ posting_line }}</p>{% endif %}
   {% include "jobs/_learned.html" %}
 </header>
 

@@ -5,7 +5,7 @@
 #}
 {% extends "ui/base.html" %}
 {% from "ui/_components.html" import button %}
-{% from "learned/_rule_check.html" import rule_check_buttons %}
+{% from "learned/_rule_check.html" import rule_state %}
 {% from "learned/_undo_sheet.html" import undo_trigger, undo_sheet, my_undo_trigger, my_undo_sheet %}
 {% block title %}{{ t.TITLE }}{% endblock %}
 {% block content %}
@@ -37,7 +37,7 @@
         <div>
           <span>{{ rule.words }}</span>
           {% if rule.added %}<span class="muted small">{{ rule.added }}</span>{% endif %}
-          {% if rule.flag %}<p class="muted small">{{ rule.flag }}</p>{{ rule_check_buttons(rule.check_id or rule.id, t) }}{% endif %}
+          {{ rule_state(rule, rule.check_id or rule.id, t) }}
         </div>
         {{ undo_trigger(rule, t) }}
       </li>
@@ -47,7 +47,7 @@
         <div>
           <span>{{ rule.words }}</span>
           <span class="muted small">{{ t.USER_RULE_TAG }}</span>
-          {% if rule.flag %}<p class="muted small">{{ rule.flag }}</p>{{ rule_check_buttons(rule.check_id or rule.id, t) }}{% endif %}
+          {{ rule_state(rule, rule.check_id or rule.id, t) }}
         </div>
         {{ my_undo_trigger(rule, t) }}
       </li>
@@ -56,8 +56,7 @@
       <li>
         <div>
           <span>{{ rule.words }}</span>
-          <p class="muted small">{{ rule.flag }}</p>
-          {{ rule_check_buttons(rule.id, t) }}
+          {{ rule_state(rule, rule.id, t) }}
         </div>
       </li>
       {%- endfor %}

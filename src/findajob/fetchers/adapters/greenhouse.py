@@ -13,7 +13,7 @@ from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
 from findajob.fetchers.retry_after import retry_after_seconds
 
-from .base import LiveTestResult, QueryResult
+from .base import BoardReport, LiveTestResult, QueryResult, build_board_report, was_redirected
 
 
 class GreenhouseAdapter:
@@ -39,6 +39,7 @@ class GreenhouseAdapter:
 
             feed_urls_path = f"{BASE}/config/feed_urls.txt"
         self._feed_urls_path = feed_urls_path
+        self.board_reports: list[BoardReport] = []
 
     def _parse_slugs(self) -> list[str]:
         """Extract Greenhouse slugs from feed_urls.txt; first occurrence wins."""
@@ -62,6 +63,7 @@ class GreenhouseAdapter:
     def fetch(self, queries: list[str]) -> list[dict]:
         del queries  # board-feed source — query strings don't apply
         jobs: list[dict] = []
+        self.board_reports = []
         headers = {"User-Agent": self._UA}
         for slug in self._parse_slugs():
             api_url = self._ENDPOINT_TEMPLATE.format(slug=slug)
@@ -75,7 +77,8 @@ class GreenhouseAdapter:
                 if resp.status_code != 200:
                     log_event("greenhouse_fetch_skip", slug=slug, status=resp.status_code)
                     continue
-                gh_jobs = resp.json().get("jobs", [])
+                payload = resp.json()
+                gh_jobs = payload.get("jobs", [])
                 for j in gh_jobs:
                     jobs.append(
                         {
@@ -88,6 +91,11 @@ class GreenhouseAdapter:
                         }
                     )
                 log_event("greenhouse_fetch", slug=slug, count=len(gh_jobs))
+                urls = [j.get("absolute_url") for j in gh_jobs]
+                meta = payload.get("meta", {})  # absent is fine; a null or odd one is not
+                total = meta.get("total", len(gh_jobs)) if isinstance(meta, dict) else None
+                whole = type(total) is int and total == len(gh_jobs) and not was_redirected(resp)
+                self.board_reports.append(build_board_report(f"{self.source_label}/{slug}", urls, whole=whole))
             except Exception as e:
                 log_event("greenhouse_fetch_error", slug=slug, error=str(e))
             time.sleep(0.3)

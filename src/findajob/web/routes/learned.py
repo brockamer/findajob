@@ -3,11 +3,14 @@
 ``GET /learned/`` only reads: no cookie, no write. The rules behind each card, and nearly every word, are in
 :mod:`findajob.web.learned`.
 
-The one unsafe route under ``/learned`` is ``POST /learned/my-rules/{rule_id}/undo`` (#1406): a plain form that
+The unsafe routes under ``/learned`` are five plain forms. Show, Keep, narrow and hide-all, under
+``/learned/title-rules/{rule_id}/``, answer a title rule that may hide good matches (#1474, #1537).
+``POST /learned/my-rules/{rule_id}/undo`` (#1406) is a form that
 removes a rule the user added, through ``user_rules.request_remove_title_rule``, and answers 303 to this page
 (``next=learned``) or to the rules page (``next=rules``). Undo of a suggested rule is a plain form to the
 existing ``POST /board/filter-proposals/{id}/revert`` with ``next=learned`` or ``next=rules``. Both routes
-answer with a fixed notice code (``?done=rule_undone``, ``?done=my_rule_undone`` or ``?action_error=rule_gone``);
+answer with a fixed notice code (``?done=rule_undone``, ``?done=my_rule_undone``, ``?action_error=rule_gone`` or
+``rule_not_saved``);
 :func:`findajob.web.learned.page_notice` turns only those into a sentence, and any other value shows nothing
 and is never echoed.
 
@@ -26,7 +29,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from findajob import search_pause, user_rules
-from findajob.config_loader import ConfigError, load_hard_reject_patterns
+from findajob.config_loader import ConfigError, load_hard_reject_patterns, load_rule_exceptions
 from findajob.db import read_snapshot
 from findajob.timeutil import local_tz, local_zoneinfo, today_local
 from findajob.web import learned
@@ -62,8 +65,12 @@ REVERT_URL = "/board/filter-proposals/{id}/revert"
 MY_UNDO_URL = "/learned/my-rules/{id}/undo"
 SHOW_URL = "/learned/title-rules/{id}/show"
 KEEP_URL = "/learned/title-rules/{id}/keep"
+NARROW_URL = "/learned/title-rules/{id}/narrow"
+HIDE_ALL_URL = "/learned/title-rules/{id}/hide-all"
 SHOW_AGAIN = learned.SHOW_AGAIN
 KEEP_HIDING = learned.KEEP_HIDING
+NARROW = learned.NARROW
+HIDE_THOSE = learned.HIDE_THOSE
 
 _RULE_ID = re.compile(r"[0-9a-f]{16}")
 
@@ -81,12 +88,15 @@ def user_rules_for_card() -> list[user_rules.UserRule]:
         return []
 
 
-def title_rule_patterns() -> list[tuple[str, str]]:
-    """Every title rule as ``(category, pattern)``, in file order. A rules file that cannot be read gives none."""
+def title_rules_and_exceptions() -> tuple[list[tuple[str, str]], dict[tuple[str, str], tuple[str, ...]]]:
+    """Every title rule as ``(category, pattern)``, in file order, and the rules' own exceptions.
+
+    A rules file that cannot be read gives neither, so no rule is shown with a false reason (#1537).
+    """
     try:
-        return load_hard_reject_patterns()[0]
+        return load_hard_reject_patterns()[0], load_rule_exceptions()
     except (ConfigError, OSError, UnicodeError):
-        return []
+        return [], {}
 
 
 @router.get("/learned/", response_class=HTMLResponse)
@@ -106,12 +116,12 @@ def learned_page(
         tz=tz,
         paused=search_pause.is_paused(request.app.state.base_root),
     )
-    patterns = title_rule_patterns()
+    patterns, exceptions = title_rules_and_exceptions()
     mine = user_rules_for_card()
     with read_snapshot(db):
         match = learned.match_summary(db)
         reasons = learned.passed_reasons(db)
-        card = learned.rules_card(db, mine, title_rules=patterns, today=today, tz=tz)
+        card = learned.rules_card(db, mine, title_rules=patterns, exceptions=exceptions, today=today, tz=tz, now=now)
         emails = learned.emails_confirmed(db, now=now, tz=tz)
     return request.app.state.templates.TemplateResponse(
         request=request,
@@ -150,10 +160,11 @@ def undo_my_rule(
     result = user_rules.request_remove_title_rule(db, rule_id)
     removed = result.status == "done"
     done_n = result.restored or None if removed else None
+    error = f"rule_{result.status}"  # ``rule_gone`` or ``rule_not_saved``
     if wants_learned(next):
-        target = learned_url(done="my_rule_undone", n=done_n) if removed else learned_url(error="rule_gone")
+        target = learned_url(done="my_rule_undone", n=done_n) if removed else learned_url(error=error)
     else:
-        target = rules_url(done="my_rule_undone", n=done_n) if removed else rules_url(error="rule_gone")
+        target = rules_url(done="my_rule_undone", n=done_n) if removed else rules_url(error=error)
     return RedirectResponse(url=target, status_code=303)
 
 
@@ -175,14 +186,14 @@ def show_title_rule(
     """Show these jobs again: remove the rule through the one gate; the good matches it hid come back.
 
     A plain form. The answer carries ``done=rule_shown`` and ``n``, the good matches restored, or
-    ``action_error=rule_gone`` when the rule is no longer there. ``rule_id`` is 16 lowercase hex characters,
-    any other shape is a 404.
+    ``action_error`` ``rule_gone`` (the rule is no longer there) or ``rule_not_saved``. ``rule_id`` is 16 lowercase
+    hex characters, any other shape is a 404.
     """
     if _RULE_ID.fullmatch(rule_id) is None:
         raise HTTPException(status_code=404)
     result = user_rules.request_remove_title_rule(db, rule_id)
     if result.status != "done":
-        return _answer(next, error="rule_gone")
+        return _answer(next, error=f"rule_{result.status}")
     return _answer(next, done="rule_shown", n=result.restored)
 
 
@@ -195,6 +206,45 @@ def keep_title_rule(
     """Keep hiding them: record the decision, so the rule is asked about again only when new checks arrive."""
     if _RULE_ID.fullmatch(rule_id) is None:
         raise HTTPException(status_code=404)
-    if user_rules.request_keep_title_rule(db, rule_id) != "done":
-        return _answer(next, error="rule_gone")
+    status = user_rules.request_keep_title_rule(db, rule_id)
+    if status != "done":
+        return _answer(next, error=f"rule_{status}")
     return _answer(next, done="rule_kept")
+
+
+@router.post("/learned/title-rules/{rule_id}/narrow", response_model=None)
+def narrow_title_rule(
+    rule_id: str,
+    seen: str = Form(""),
+    next: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    """Show only the ones like the good matches: keep the rule, but let those titles through (#1537).
+
+    ``seen`` names the words the page offered. Any shape other than 16 lowercase hex characters counts as
+    changed, without asking the gate. The answer carries ``done=rule_narrowed`` and ``n``, the good matches
+    restored, or ``action_error`` ``rule_gone``, ``rule_changed`` or ``rule_not_saved``.
+    """
+    if _RULE_ID.fullmatch(rule_id) is None:
+        raise HTTPException(status_code=404)
+    if _RULE_ID.fullmatch(seen) is None:
+        return _answer(next, error="rule_changed")
+    result = user_rules.request_narrow_title_rule(db, rule_id, seen)
+    if result.status != "done":
+        return _answer(next, error=f"rule_{result.status}")
+    return _answer(next, done="rule_narrowed", n=result.restored)
+
+
+@router.post("/learned/title-rules/{rule_id}/hide-all", response_model=None)
+def hide_all_title_rule(
+    rule_id: str,
+    next: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    """Hide those jobs too: take the rule's exceptions away again (#1537)."""
+    if _RULE_ID.fullmatch(rule_id) is None:
+        raise HTTPException(status_code=404)
+    status = user_rules.request_clear_title_rule_exceptions(db, rule_id)
+    if status != "done":
+        return _answer(next, error=f"rule_{status}")
+    return _answer(next, done="rule_widened")
