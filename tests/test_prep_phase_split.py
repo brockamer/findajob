@@ -2535,6 +2535,64 @@ def test_phase_b_with_an_unreadable_briefing_stops_unpaid_and_keeps_the_research
     assert ntfy_calls == [(f"Prep failed: {COMPANY} — {TITLE}", body, "prep_failure")]
 
 
+def _seed_outreach_job(base: Path, merged: bytes) -> Path:
+    """An approved outreach job: its folder holds ``merged`` and a copy of the approved research."""
+    folder = _seed_job_with_briefing(base, briefing=False)
+    (folder / _BRIEFING_FILE).write_bytes(merged)
+    (folder / "briefing.md").write_text(FAKE_BRIEFING)
+    approved = base / "companies" / "Acme_Lab_Services_SPECULATIVE_2026-09-30_120000"
+    approved.mkdir()
+    (approved / "briefing.md").write_text(FAKE_BRIEFING)
+    conn = sqlite3.connect(str(base / "data" / "pipeline.db"))
+    conn.execute("UPDATE jobs SET synthetic=1, speculative_briefing_folder=? WHERE id=?", (approved.name, JOB_ID))
+    conn.commit()
+    conn.close()
+    return folder
+
+
+@pytest.mark.parametrize(("merged", "stage"), [(b" \n", "scored"), (b"\xff\xfe", "briefing_ready")])
+def test_phase_b_of_an_outreach_job_tells_a_blank_briefing_from_an_unreadable_one(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, merged, stage
+) -> None:
+    import findajob.prep.orchestrator as orch
+
+    folder = _seed_outreach_job(isolated_base, merged)
+    db_path = str(isolated_base / "data" / "pipeline.db")
+
+    ntfy_calls = _run_drafts_only(orch, db_path, monkeypatch, "prep_in_progress")
+
+    row = _read_job(db_path)
+    kept = stage == "briefing_ready"
+    assert (row["stage"], row["prep_folder_path"]) == (stage, str(folder) if kept else None)
+    body = orch._drafts_failed_body("subprocess_failed") if kept else orch._NO_RESEARCH_BODY
+    assert [(b, k) for _t, b, k in ntfy_calls] == [(body, "prep_failure")]
+
+
+def test_the_full_run_of_an_outreach_job_with_a_blank_briefing_reuses_the_approved_research(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    import findajob.prep.orchestrator as orch
+
+    old = _seed_outreach_job(isolated_base, b"")
+    roles: list[str] = []
+
+    def _recording(role: str, prompt: str, **kwargs) -> str:
+        roles.append(role)
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _recording)
+    ntfy_calls = _capture_ntfy_calls(monkeypatch)
+    monkeypatch.setattr(orch.sys, "argv", ["prep_application.py", "--", COMPANY, TITLE, URL, JOB_ID])
+
+    orch._run_prep()
+
+    row = _read_job(str(isolated_base / "data" / "pipeline.db"))
+    assert row["stage"] == "materials_drafted"
+    assert row["prep_folder_path"] != str(old)
+    assert "fit_analyst" in roles and not {"company_researcher", "briefing_writer"} & set(roles)
+    assert "prep_failure" not in [kind for _t, _b, kind in ntfy_calls]
+
+
 def test_the_full_run_researches_a_job_whose_briefing_is_empty(
     isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
 ) -> None:

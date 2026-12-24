@@ -43,6 +43,8 @@ from findajob.paths import BASE, IMAGE_ROOT, load_env, resolve_prep_folder
 from findajob.prep.briefing import (
     NO_RECOMMENDATION,
     RECOMMENDATION_HEADING_RE,
+    ResearchState,
+    find_briefing,
     read_briefing,
     research_state,
     split_recommendation,
@@ -598,6 +600,25 @@ def research_company(
     )
 
 
+def _research_for_drafts(stored: str | None, *, synthetic: bool) -> ResearchState:
+    """:func:`research_state`, where a blank briefing of an outreach job is ``missing`` (#1625).
+
+    The folder of an outreach job also holds a copy of its approved research, so ``research_state``
+    answers ``unknown`` for a blank briefing there. That research is not bought again: Phase A
+    writes the briefing from the approved copy and pays for the fit analysis only.
+    """
+    state = research_state(stored, os.path.join(BASE, "companies"))
+    if state != "unknown" or not synthetic or not stored:
+        return state
+    try:
+        briefing = find_briefing(stored)
+        if briefing is not None and not briefing.read_text(encoding="utf-8").strip():
+            return "missing"
+    except (OSError, ValueError):  # ValueError: not UTF-8 text
+        pass
+    return state
+
+
 def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_id: int | None = None) -> bool:
     """Phase A: company_researcher → briefing_writer → fit_analyst.
 
@@ -627,7 +648,9 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
     # Guard: skip if prep already completed for this job
     conn_check = connect(DB_PATH, timeout=30)
     conn_check.row_factory = sqlite3.Row
-    existing = conn_check.execute("SELECT prep_folder_path, stage FROM jobs WHERE id=?", (job_id,)).fetchone()
+    existing = conn_check.execute(
+        "SELECT prep_folder_path, stage, synthetic FROM jobs WHERE id=?", (job_id,)
+    ).fetchone()
     redo = research_redo_origin(conn_check, job_id) is not None
     conn_check.close()
     if existing and existing["prep_folder_path"] and existing["stage"] == "materials_drafted":
@@ -663,7 +686,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
         not redo
         and existing
         and existing["stage"] == "prep_in_progress"
-        and research_state(existing["prep_folder_path"], os.path.join(BASE, "companies")) != "missing"
+        and _research_for_drafts(existing["prep_folder_path"], synthetic=bool(existing["synthetic"])) != "missing"
     ):
         resume_conn = connect(DB_PATH, timeout=30)
         try:
@@ -1053,7 +1076,7 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
         # find_briefing handles both {Prefix} Briefing - ... .md (regular) and
         # bare briefing.md (speculative), newest Title-Cased draft first (#1031).
         companies_dir = os.path.join(BASE, "companies")
-        research = research_state(outdir, companies_dir)
+        research = _research_for_drafts(outdir, synthetic=is_synthetic)
         full_briefing = read_briefing(outdir) if research == "ready" else ""
         if not full_briefing.strip():
             log_event(
