@@ -31,6 +31,7 @@ from typing import cast
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 
+from findajob import rule_files
 from findajob.audit import log_event
 from findajob.cost_tracking import log_call
 from findajob.db import connect
@@ -45,7 +46,7 @@ from findajob.llm.openrouter import (
     StreamUsage,
     complete_stream,
 )
-from findajob.onboarding import OnboardingSmokeCheckFailed, inject
+from findajob.onboarding import OnboardingSmokeCheckFailed, RulesUnusable, inject
 from findajob.onboarding.interview_runner import InterviewRunnerError, _translate, run_turn
 from findajob.onboarding.keys import current_keys
 from findajob.onboarding.parser import ALLOWED_FILENAMES, parse_emission
@@ -1052,6 +1053,21 @@ def finalize_interview(
                     error=free_mode.message_for(e),
                     error_is_notice=True,
                     status_code=402,
+                )
+            except RulesUnusable as e:
+                # Nothing was written and no key was tested; the session stays open, and the last rules the
+                # interview writes count, so asking for them again repairs it (#1420).
+                log_event("onboarding_rules_unusable", session_id=session_id)
+                return _render_chat(
+                    request,
+                    session_id=session_id,
+                    history=sess.history,
+                    captured=sess.captured_blocks,
+                    keys_collected=keys_collected,
+                    openrouter_last4=openrouter_last4,
+                    cumulative_cost_usd=cumulative_cost,
+                    error=rule_files.interview_message(e.problem),
+                    status_code=400,
                 )
             except OnboardingSmokeCheckFailed as e:
                 # #631: 402 PaymentRequired gets its own status code + recovery

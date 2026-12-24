@@ -73,7 +73,9 @@ def _build_emission_blob() -> str:
 
     parts = []
     for name in ALLOWED_FILENAMES:
-        parts.append(f"<<<FILE: {name}>>>\nbody for {name}\n<<<END FILE: {name}>>>")
+        # The title rules must be usable: finishing refuses a file the scorer cannot read (#1420).
+        body = "hard_rejects: {}" if name == "prefilter_rules.yaml" else f"body for {name}"
+        parts.append(f"<<<FILE: {name}>>>\n{body}\n<<<END FILE: {name}>>>")
     return "\n\n".join(parts)
 
 

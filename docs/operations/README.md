@@ -227,7 +227,7 @@ Sends one message listing whatever it finds, and nothing when all is well. The c
 
 - **Recent runs (last 25h):** triage did not complete or was terminated; the watchdog did not run; error events in `pipeline.jsonl`; jobs scored with no score.
 - **Feeds:** a source that returned no jobs in any run but produced jobs earlier in the week; dead company job boards (a Greenhouse, Lever or Ashby board that returned 404, a Workday board that answered 404 or 422, a Gem board that was not found): one **NOTE**, once, when findajob moved a board to its new address, and one **WARN**, once, for a board it could not repair; a board dead for 7 days or more whose latest lookup is still unreachable gets the **WARN** too (see [`../troubleshooting.md`](../troubleshooting.md)).
-- **Config:** a hard-reject rule that also matches a phrase in the profile's Target Role section; a malformed `prefilter_rules.yaml`.
+- **Config:** a hard-reject rule that also matches a phrase in the profile's Target Role section; an unusable `prefilter_rules.yaml` or `excluded_employers.yaml`.
 - **Host:** low free memory or heavy swap use.
 - **Queue:** jobs in `manual_review` with no score, or a large `manual_review` backlog; target-company jobs scored 3–6 in the last 7 days.
 - **Prep folders:** duplicate or orphan folders in `companies/`; a job stuck in `prep_in_progress` for over an hour; a `prep_folder_path` that points nowhere; a stage that does not match its folder.

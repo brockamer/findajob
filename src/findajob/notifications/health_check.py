@@ -7,8 +7,8 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from findajob import paths, search_pause
-from findajob.config_loader import ConfigError, load_hard_reject_patterns, load_rule_exceptions
+from findajob import paths, rule_files, search_pause
+from findajob.config_loader import REGEX_ERRORS, ConfigError, load_hard_reject_patterns, load_rule_exceptions
 from findajob.fetchers import dead_boards_store
 from findajob.fetchers.adapters.registry import SkippedSource
 from findajob.fetchers.board_health import listed_addresses
@@ -196,14 +196,9 @@ def _prefilter_target_overlap_issues(profile_text: str) -> list[str]:
     Role(s)`` section: both make target_role_text() return "". "Not open
     to:" lines are stripped by target_role_text() before this ever sees
     them, so a rule matching only one of those is expected and never warns.
-    A malformed ``prefilter_rules.yaml`` produces a single generic WARN
-    rather than crashing the health check or going silent — the config is
-    also broken for the live prefilter, so the operator needs to hear about
-    it even though this check can't name the specific rule (#1265 F4). A
-    hard-reject rule whose own pattern fails to compile as a regex is one
-    such malformation: ``load_hard_reject_patterns`` now raises ``ConfigError``
-    for it (instead of returning it unchecked), so it also hits this same
-    generic WARN rather than being skipped with no trace (#1284).
+    A ``prefilter_rules.yaml`` that cannot be read gives [] here:
+    ``cmd_health_check`` reports it itself, with or without a Target Role,
+    through ``rule_files.broken`` (#1420).
 
     Evaluated per comma-separated phrase within each line of the Target
     Role text, not over the whole line or section: production's
@@ -237,7 +232,7 @@ def _prefilter_target_overlap_issues(profile_text: str) -> list[str]:
         rules, suppressor_patterns = load_hard_reject_patterns()
         rule_exceptions = load_rule_exceptions()
     except ConfigError:
-        return ["WARN: prefilter_rules.yaml unreadable — target-role overlap check skipped"]
+        return []
     if not rules:
         return []
 
@@ -245,7 +240,7 @@ def _prefilter_target_overlap_issues(profile_text: str) -> list[str]:
     for sp in suppressor_patterns:
         try:
             compiled_suppressors.append(re.compile(sp, re.IGNORECASE))
-        except re.error:
+        except REGEX_ERRORS:
             continue
 
     matches: list[tuple[str, str]] = []
@@ -574,6 +569,10 @@ def cmd_health_check() -> None:
     # Target Role section would silently score-1 a job the candidate wants —
     # surface it so the operator can edit the rule or the profile.
     issues.extend(_prefilter_target_overlap_issues(_read_profile_text(BASE)))
+
+    # ── A rule file the scorer cannot use: no job is scored (#1420) ──────
+    if unusable := rule_files.broken():
+        issues.append(rule_files.alert_line(unusable))
 
     # ── Retired or unknown job sources (#1460) ───────────────────────────
     # A stale name in active_sources.txt turns a search off with only a log

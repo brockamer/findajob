@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 
-from findajob import openrouter_credits
+from findajob import openrouter_credits, rule_files
 from findajob.audit import log_event
 from findajob.env_file import check_value
 from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS, active_sources_lock
@@ -132,6 +132,14 @@ class InjectResult(NamedTuple):
     # The redaction reply was cut off at its token limit (#1146); implies
     # voice_samples_redact_failed. The banner then asks for a shorter paste.
     voice_samples_too_long: bool = False
+
+
+class RulesUnusable(Exception):
+    """The title rules the interview wrote cannot be used; nothing was written (#1420)."""
+
+    def __init__(self, problem: rule_files.Problem) -> None:
+        super().__init__("the interview's title rules cannot be used")
+        self.problem = problem
 
 
 def is_complete(base_root: Path) -> bool:
@@ -393,6 +401,9 @@ def inject(
     missing = [n for n in ALLOWED_FILENAMES if n not in found]
     if missing:
         raise ValueError(f"inject(): parsed emission is missing: {missing}")
+    # Before any key test or write: a rule file the scorer cannot use would stop all scoring (#1420).
+    if (problem := rule_files.problem_in(rule_files.TITLE_RULES, found["prefilter_rules.yaml"])) is not None:
+        raise RulesUnusable(problem)
 
     # Compute the merged data/.env content from collected updates.
     env_updates: dict[str, str] = {}

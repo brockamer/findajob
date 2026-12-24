@@ -11,12 +11,14 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from findajob import title_rule_audit
 from findajob.analyze_feedback import analyze
 from findajob.audit import log_event, write_audit
 from findajob.config_loader import (
+    REGEX_ERRORS,
     ConfigError,
     RuleNotFound,
     add_prefilter_title_pattern,
@@ -38,7 +40,8 @@ _AUTO_CATEGORY = "auto_added"
 def _active_jobs(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         """
-        SELECT id, title, company, relevance_score, llm_relevance_score, scored_by, score_status, stage
+        SELECT id, title, company, relevance_score, llm_relevance_score, scored_by, score_status, stage,
+               synthetic, archived_at
         FROM jobs
         WHERE (dupe_of = '' OR dupe_of IS NULL)
           AND stage IN ({})
@@ -63,7 +66,7 @@ def _preview(regex: str, jobs: list[sqlite3.Row]) -> tuple[int, int, list[dict]]
     """
     try:
         rx = re.compile(regex, re.IGNORECASE)
-    except re.error:
+    except REGEX_ERRORS:
         return (0, 0, [])
     matches = [j for j in jobs if rx.search(j["title"] or "")]
     danger = [j for j in matches if _base(j) >= _DANGER_SCORE_MIN]
@@ -71,6 +74,47 @@ def _preview(regex: str, jobs: list[sqlite3.Row]) -> tuple[int, int, list[dict]]
         {"title": j["title"], "company": j["company"], "score": base_score_of(j)} for j in matches[:_PREVIEW_SAMPLE_MAX]
     ]
     return (len(matches), len(danger), sample)
+
+
+@dataclass(frozen=True)
+class RuleReach:
+    """What a title rule matches now: ``matched`` of the ``found`` jobs, and the good ones on the user's list."""
+
+    found: int
+    matched: int
+    good: int
+    good_sample: list[dict]
+
+
+def rule_reach(
+    conn: sqlite3.Connection, pattern: str, *, except_job: str, spared: re.Pattern[str] | None = None
+) -> RuleReach:
+    """How far a new title rule reaches (#1420). ``pattern`` compiles.
+
+    Good jobs are the ones the rules page warns about (:func:`_preview`), without the job the rule was made
+    from and without archived and outreach jobs, which are not new matches a rule could hide. ``spared`` is
+    the file's context suppressors: no rule hides a title they match.
+    """
+    rx = re.compile(pattern, re.IGNORECASE)
+
+    def hidden(title: str | None) -> bool:
+        return bool(rx.search(title or "")) and not (spared is not None and spared.search(title or ""))
+
+    titles = [
+        row["title"]
+        for row in conn.execute("SELECT title FROM jobs WHERE synthetic = 0 AND (dupe_of = '' OR dupe_of IS NULL)")
+    ]
+    listed = [
+        j
+        for j in _active_jobs(conn)
+        if j["id"] != except_job
+        and not j["synthetic"]
+        and not j["archived_at"]
+        and _base(j) >= _DANGER_SCORE_MIN
+        and hidden(j["title"])
+    ]
+    good, _danger, sample = _preview(pattern, listed)
+    return RuleReach(len(titles), sum(1 for t in titles if hidden(t)), good, sample)
 
 
 def _read_profile_text(profile_path: str | None = None) -> str:
@@ -139,7 +183,7 @@ def _sync_queue(
         if target_text:
             try:
                 targets_own_role = bool(re.search(regex, target_text, re.IGNORECASE))
-            except re.error:
+            except REGEX_ERRORS:
                 targets_own_role = False
             if targets_own_role:
                 events.append(("filter_proposal_skipped_target_role", {"pattern": regex}))
@@ -214,7 +258,7 @@ def apply_proposal(conn: sqlite3.Connection, proposal_id: int, final_pattern: st
     pattern = (final_pattern or prop["pattern"]).strip()
     try:
         rx = re.compile(pattern, re.IGNORECASE)
-    except re.error as e:
+    except REGEX_ERRORS as e:
         raise ConfigError(f"prefilter_rules: invalid regex {pattern!r} — {e}") from e
 
     active = _active_jobs(conn)

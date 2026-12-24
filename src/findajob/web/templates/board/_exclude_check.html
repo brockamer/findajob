@@ -1,0 +1,28 @@
+{#
+  The question before the classic board's Exclude saves a title rule that reaches too far (#1420). Nothing is saved yet.
+  It replaces the form cell (_exclude_modal.html); Cancel restores the icon cell.
+  Context: row, ask (findajob.web.hide_check.Question), pattern, hide_anyway, cancel.
+#}
+{% set fp = row.fingerprint %}
+<td class="px-3 py-1 align-top text-sm">
+  <div class="rounded border border-rose-300 bg-rose-50 p-2 text-[11px] text-rose-900" role="group" aria-labelledby="exclude-check-{{ fp }}">
+    <p id="exclude-check-{{ fp }}" class="font-medium mb-1">{{ ask.heading }}</p>
+    {% if ask.text %}<p class="mb-1">{{ ask.text }}</p>{% endif %}
+    {% if ask.jobs %}
+    <ul class="list-disc pl-4 mb-1">
+      {%- for job in ask.jobs %}
+      <li>{{ job }}</li>
+      {%- endfor %}
+    </ul>
+    {% endif %}
+    {% if ask.after %}<p class="mb-1">{{ ask.after }}</p>{% endif %}
+    <form hx-post="/board/jobs/{{ fp }}/exclude" hx-target="closest td" hx-swap="outerHTML" class="flex gap-1">
+      <input type="hidden" name="locus" value="title">
+      <input type="hidden" name="pattern" value="{{ pattern }}">
+      <input type="hidden" name="confirm" value="1">
+      <button type="submit" class="px-2 py-0.5 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs">{{ hide_anyway }}</button>
+      <button type="button" hx-get="/board/jobs/{{ fp }}/exclude/cell" hx-target="closest td" hx-swap="outerHTML"
+              class="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs">{{ cancel }}</button>
+    </form>
+  </div>
+</td>

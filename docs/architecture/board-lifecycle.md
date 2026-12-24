@@ -51,7 +51,7 @@ The table lists the POST endpoints and where each is used. The tab names in the 
 | Promote from Fallback | `POST /board/jobs/{fp}/promote-from-fallback` | Fallback tab button (#358). Restores the stage before the withdrawal ([undo restore rule](#undo-restores-the-stage-before-the-first-entry-1481), skipping `withdrawn`). Clears reject_reason. |
 | Un-reject | `POST /board/jobs/{fp}/un-reject` | Rejected tab undo (`GET …/un-reject/confirm` and `…/un-reject/cell` serve its confirm and cancel). Calls `request_un_reject`, which deletes the job's `feedback_log` row. |
 | Trigger triage | `POST /board/trigger-triage` | The first-triage banner and the decide deck's Search now. Starts a triage run through the shared cron launcher (`web/cron_dispatch.py`); with `next=decide` it returns to `/decide/`. Changes no job. |
-| Hide like this | `POST /board/jobs/{fp}/exclude` | Dashboard exclude modal (`GET …/exclude/modal`, `…/exclude/cell`). Adds a title pattern or an excluded category through `config_loader`; changes no stage. A title pattern equal to one of your narrowed rules first clears that rule's exceptions (`user_rules.request_clear_title_rule_exceptions`), so it hides all it matches again (#1537). |
+| Hide like this | `POST /board/jobs/{fp}/exclude` | Dashboard exclude modal (`GET …/exclude/modal`, `…/exclude/cell`). Adds a title pattern or an excluded category through `config_loader`; changes no stage. A title pattern equal to one of your narrowed rules first clears that rule's exceptions (`user_rules.request_clear_title_rule_exceptions`), so it hides all it matches again (#1537). A title pattern that reaches too far is answered with a question and saves nothing without `confirm=1` (#1420). |
 | Generate a podcast | `POST /materials/{fp}/podcast/{format}` | Materials page and job page button. Records a `kind='podcast'` `background_tasks` row; checks the spend ceiling before it starts; needs `GEMINI_API_KEY`. A free-mode pause records the task `paused`. A non-synthetic job with a missing posting (`classification.posting_missing`) redirects 303 to `?podcast_error=posting_missing` and records no task (#1570). |
 | Un-withdraw | `POST /board/jobs/{fp}/un-withdraw` | Archive actions cell (#701) |
 | Reattribute | `POST /board/jobs/{fp}/reattribute-from-archive` | Archive reattribute modal (#701) |
@@ -178,7 +178,7 @@ The decide deck (`GET /decide/`, #1402) posts to `research`, `later`, `pass` and
 | `keep` | `request_promote` | `/promote` |
 | `score-fine` | `request_keep_learned_score` (not a stage change; see Operator-set scores below) | none |
 | `unarchive` | `request_unarchive` (a flag, not a stage: see [Archive](#archive-a-flag-not-a-stage-1465); no board route) | none |
-| `hide-like-this` | `config_loader.add_prefilter_title_pattern` or `append_profile_excluded_category`; a title pattern equal to one of your narrowed rules first clears that rule's exceptions (#1537) | `/board/jobs/{fp}/exclude` |
+| `hide-like-this` | `config_loader.add_prefilter_title_pattern` or `append_profile_excluded_category`; a title pattern equal to one of your narrowed rules first clears that rule's exceptions (#1537); one that reaches too far is asked about first and needs `confirm=1` (#1420) | `/board/jobs/{fp}/exclude` |
 | `posting` | `request_save_posting` (not a transition: no stage change; see [Pasting a missing posting](#pasting-a-missing-posting-1575)) | none |
 | `notes` | `save_notes(history=True)` (not a transition: no stage change; answers 303 to `/jobs/{fp}/?done=notes_saved#notes`) | `/board/jobs/{fp}/notes` |
 

@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from findajob import config_loader, user_rules
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
+from tests.conftest import init_test_db
 from tests.job_page_seed import _connect, client_for, make_base, seed_job
 from tests.plain_copy import visible_text
 
@@ -47,26 +48,11 @@ def client(
     monkeypatch.setattr(config_loader, "_PROFILE_PATH", profile_path)
 
     db = tmp_path / "pipeline.db"
+    init_test_db(db)
     conn = sqlite3.connect(db)
     conn.execute(
-        "CREATE TABLE jobs ("
-        "id TEXT PRIMARY KEY, fingerprint TEXT, title TEXT, company TEXT, "
-        "stage TEXT, reject_reason TEXT, relevance_score INTEGER, "
-        "fit_score REAL, probability_score REAL, interview_likelihood INTEGER, "
-        "location TEXT, remote_status TEXT, known_contacts TEXT, "
-        "comp_estimate TEXT, ai_notes TEXT, created_at TEXT, "
-        "stage_updated TEXT, url TEXT, prep_folder_path TEXT"
-        ")"
-    )
-    conn.execute(
-        "CREATE TABLE audit_log ("
-        "id INTEGER PRIMARY KEY, job_id TEXT, field_changed TEXT, "
-        "old_value TEXT, new_value TEXT, changed_at TEXT, changed_by TEXT"
-        ")"
-    )
-    conn.execute(
-        "INSERT INTO jobs (id, fingerprint, title, company, stage) "
-        "VALUES ('j1', 'fp1', 'Senior Sales Engineer', 'AcmeCo', 'scored')"
+        "INSERT INTO jobs (id, fingerprint, url, source, title, company, stage) "
+        "VALUES ('j1', 'fp1', 'https://jobs.example.test/1', 'manual', 'Senior Sales Engineer', 'AcmeCo', 'scored')"
     )
     conn.commit()
     conn.close()
