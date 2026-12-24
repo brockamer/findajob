@@ -4323,6 +4323,10 @@ def request_accept_offer(
     -> with ``withdraw``, ``seen`` is not :func:`applications_digest` of the open applications
     now (``changed``). A locked database is ``busy``. None of these does anything.
 
+    When every check passes, that same transaction empties the prep queue, held rows included, and
+    commits (#1523), so no waiting job can start a paid run once the offer is being accepted. It does
+    not depend on the ticks, and the jobs keep their stage and files.
+
     Then, each step ticked: pause; withdraw exactly the applications listed under that lock,
     through :func:`request_withdraw`, with no notices; sweep the default lists at any age. An
     application is withdrawn only while it is as the page showed it and this job is still an offer
@@ -4340,6 +4344,7 @@ def request_accept_offer(
         raise RuntimeError("request_accept_offer needs a connection with no open transaction")
     targets: list[tuple[str, str]] = []
     moved = False
+    queue_cleared = 0
     try:
         db.execute("BEGIN IMMEDIATE")
         job = _transition_job(db, fingerprint)
@@ -4348,7 +4353,11 @@ def request_accept_offer(
             applications = open_applications(db, job["id"])
             moved = applications_digest(applications) != seen
             targets = [(row["fingerprint"], row["stage"]) for row in applications]
-        db.rollback()  # nothing was written; let the steps take their own locks
+        if job is None or refused is not None or moved:
+            db.rollback()  # nothing was written
+        else:
+            queue_cleared = prep_queue.clear(db)
+            db.commit()  # and let the steps take their own locks
     except sqlite3.OperationalError as exc:
         db.rollback()
         if _locked(exc):
@@ -4403,6 +4412,7 @@ def request_accept_offer(
                 skipped=len(withdrew.skipped),
                 not_tried=len(withdrew.not_tried),
                 archived=sweep.count if sweep else 0,
+                queue_cleared=queue_cleared,
             )
         except Exception:
             pass  # the writes are committed; a log failure must not hide that they landed

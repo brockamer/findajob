@@ -34,7 +34,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from findajob import actions, search_pause
+from findajob import actions, prep_queue, search_pause
 from findajob.web import job_actions, job_story, pause_words
 from findajob.web.all_jobs_bulk import MAX_NAMED, count_words
 from findajob.web.return_to import parse_fingerprint
@@ -71,6 +71,11 @@ ARCHIVE_HELP = (
     "or drafts ready; their files stay saved. Jobs you saved for later stay where they are."
 )
 NOTHING_WAITING = "No jobs are waiting for you."
+# Jobs in the prep queue, held ones included (#1523). Accepting empties it, whatever is ticked.
+QUEUE_WONT_START = (
+    "1 job in the queue won't start. It goes back to how it was, and nothing you made is deleted.",
+    "{n} jobs in the queue won't start. They go back to how they were, and nothing you made is deleted.",
+)
 YES_BUTTON = "Yes, I accepted"
 CANCEL_BUTTON = "Cancel"
 
@@ -397,7 +402,8 @@ class SheetView:
     ``paused``: show :data:`ALREADY_PAUSED` in place of the Pause box. ``withdraw_label`` is
     ``None`` with no open application (show :data:`NO_APPLICATIONS`, no box). ``archive_label``
     is ``None`` with no waiting job (show :data:`NOTHING_WAITING`, no box). ``seen`` is the
-    hidden :data:`FIELD_SEEN` value for the list shown.
+    hidden :data:`FIELD_SEEN` value for the list shown. ``queue_label`` is ``None`` with an empty
+    prep queue (show nothing).
     """
 
     paused: bool
@@ -406,6 +412,7 @@ class SheetView:
     seen: str
     waiting: int
     archive_label: str | None
+    queue_label: str | None
 
 
 def sheet_view(db: sqlite3.Connection, job_id: str, base: Path | str | None) -> SheetView:
@@ -437,6 +444,7 @@ def sheet_view(db: sqlite3.Connection, job_id: str, base: Path | str | None) -> 
     )
     counts = actions.archive_sweep_counts(db, actions.SWEEP_DEFAULT_DAYS, any_age=True)
     waiting = sum(counts[name] for name in actions.SWEEP_DEFAULT_LISTS)
+    queued = len(prep_queue.rows(db))  # every row: that is what accepting deletes
     return SheetView(
         paused=search_pause.state(base).paused,
         applications=applications,
@@ -444,4 +452,5 @@ def sheet_view(db: sqlite3.Connection, job_id: str, base: Path | str | None) -> 
         seen=actions.applications_digest(rows),
         waiting=waiting,
         archive_label=count_words(waiting, *ARCHIVE_LABEL) if waiting else None,
+        queue_label=count_words(queued, *QUEUE_WONT_START) if queued else None,
     )
