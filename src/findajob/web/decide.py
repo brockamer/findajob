@@ -56,6 +56,7 @@ SEARCHING = "findajob is searching now. New matches show up here when it finishe
 SKIPPED_ONE = "You skipped 1 job."
 MOVED = "That job had changed, so findajob moved on to the next one."
 SEARCH_FAILED = "findajob couldn't start a search. Try again in a few minutes."
+QUEUED = "Queued. It starts by itself when its turn comes."
 CHECK_FAILED = "findajob couldn't finish judging this one. Have a look yourself."
 CHECK_UNSURE = "findajob wasn't sure about this one. Have a look yourself."
 
@@ -77,7 +78,7 @@ _ERROR_NOTICES: dict[str, str] = {
     "resume_failed": pause_words.RESUME_FAILED,
     **{
         code: job_actions.NOTICES[code]
-        for code in ("queue_full", "spend_ceiling", "hide_empty", "hide_pattern", "hide_failed", "hide_no_section")
+        for code in ("spend_ceiling", "hide_empty", "hide_pattern", "hide_failed", "hide_no_section")
     },
 }
 # The free-mode codes and the task kinds whose live sentence each one speaks for. The route reads
@@ -89,7 +90,7 @@ FREE_KINDS: dict[str, tuple[str, ...]] = {
 # A live sentence like the free-mode ones: the route shows it only while the search is paused (#1467).
 SEARCH_PAUSED_CODE = "search_paused"
 NOTICE_CODES: frozenset[str] = frozenset({*_ERROR_NOTICES, *FREE_KINDS, SEARCH_PAUSED_CODE})
-_DONE_NOTICES: dict[str, str] = {"hidden": job_actions.DONE_NOTICES["hidden"]}
+_DONE_NOTICES: dict[str, str] = {"hidden": job_actions.DONE_NOTICES["hidden"], "queued": QUEUED}
 
 
 def error_notice(code: str) -> str:
@@ -98,7 +99,7 @@ def error_notice(code: str) -> str:
 
 
 def done_notice(code: str) -> str:
-    """The sentence for a fixed ``?done=`` code (only ``hidden``), or ""."""
+    """The sentence for a fixed ``?done=`` code (``hidden`` or ``queued``), or ""."""
     return _DONE_NOTICES.get(code, "")
 
 

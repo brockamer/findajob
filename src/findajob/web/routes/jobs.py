@@ -25,7 +25,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import actions, config_loader, posting_tidy, search_pause, urlcheck, user_rules
+from findajob import actions, config_loader, posting_tidy, prep_queue_worker, search_pause, urlcheck, user_rules
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
 from findajob.llm.tts import gemini_key_usable
@@ -519,7 +519,7 @@ _OUTCOME_CODES = {
     "wrong_stage": "stale",
     "sent_kept": "sent_kept",
     "prep_running": "prep_running",
-    "queue_full": "queue_full",
+    "redo_no_posting": "redo_no_posting",
     "spend_ceiling": "spend_ceiling",
     "undo_expired": "undo_expired",
     "bad_target": "pick_job",
@@ -611,8 +611,8 @@ def _to_list(
 def _moves_on(error: str | None) -> bool:
     """True when the deck leaves the card: a done choice (no error), or a job that changed (``moved``).
 
-    ``already`` and ``lost_race`` carry no error, so they count as done. A refusal that keeps the
-    same card (``queue_full``, ``spend_ceiling``, ``free_prep``) and any code this map does not
+    ``already``, ``queued`` and ``lost_race`` carry no error, so they count as done. A refusal that
+    keeps the same card (``spend_ceiling``, ``free_prep``) and any code this map does not
     know stay on it.
     """
     return error is None or error in decide.DECIDE_CODE_MAP
@@ -646,7 +646,8 @@ def _answer(
 
 
 def _error_code(result: actions.ActionResult, free: str | None = None) -> str | None:
-    """The ``?action_error`` code for a refused result; ``None`` for ``done``, ``already`` and ``lost_race``.
+    """The ``?action_error`` code for a refused result; ``None`` for ``done``, ``already``, ``queued`` and
+    ``lost_race``: the page shows where the job is now.
 
     ``free`` is the code a free-mode refusal gets for this action (``free_prep``, ``free_drafts``
     or ``free_interview``). A missing job is a 404, except a reattribute target, which the page
@@ -664,6 +665,12 @@ def _error_code(result: actions.ActionResult, free: str | None = None) -> str | 
     return _OUTCOME_CODES.get(outcome)
 
 
+def _wake_if_queued(result: actions.ActionResult) -> None:
+    """After a click that waits in line (#1523), let the worker look at the queue at once."""
+    if result.outcome == "queued":
+        prep_queue_worker.wake()
+
+
 @router.post("/jobs/{fingerprint}/research")
 def research(
     fingerprint: str,
@@ -674,8 +681,11 @@ def research(
     origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
     result = actions.request_prep(db, fingerprint, source_event="job_page_prep_dispatched")
+    _wake_if_queued(result)
     error = _error_code(result, "free_prep")
-    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), error=error, origin=origin)
+    # Only the deck says it in a notice, and not for a held job, which does not start by itself.
+    done = "queued" if result.outcome == "queued" and not result.held and wants_decide(next) else None
+    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), done=done, error=error, origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/later")
@@ -724,6 +734,7 @@ def write_application(
     result = actions.request_continue_prep(
         db, fingerprint, resurface_kept_briefing=True, source_event="job_page_continue_prep_dispatched"
     )
+    _wake_if_queued(result)
     return _back(fingerprint, error=_error_code(result, "free_drafts"), origin=origin)
 
 
@@ -758,6 +769,7 @@ def redo_drafts(
     origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
     result = actions.request_regenerate(db, fingerprint, source_event="job_page_regen_dispatched")
+    _wake_if_queued(result)
     return _back(fingerprint, error=_error_code(result, "free_prep"), origin=origin)
 
 
@@ -954,6 +966,7 @@ def bring_back_research(
     result = actions.request_reactivate_and_prep(
         db, fingerprint, source_event="job_page_reactivate_and_prep_dispatched"
     )
+    _wake_if_queued(result)
     return _back(fingerprint, error=_error_code(result, "free_prep"), origin=origin)
 
 

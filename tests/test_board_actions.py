@@ -120,6 +120,26 @@ def _fetch_stage(client: TestClient, fingerprint: str) -> str | None:
     return row[0] if row else None
 
 
+def _fetch_queue(client: TestClient) -> list[tuple[str, str, str | None]]:
+    """``(fingerprint, action, hold_reason)`` of every waiting prep, in order (#1523)."""
+    conn = sqlite3.connect(client._db_path)
+    rows = conn.execute(
+        "SELECT j.fingerprint, q.action, q.hold_reason FROM prep_queue q JOIN jobs j ON j.id = q.job_id ORDER BY q.id"
+    ).fetchall()
+    conn.close()
+    return rows
+
+
+@pytest.fixture()
+def wakes(monkeypatch) -> list[None]:
+    """One entry per call of the queue worker's ``wake``."""
+    from findajob import prep_queue_worker
+
+    calls: list[None] = []
+    monkeypatch.setattr(prep_queue_worker, "wake", lambda: calls.append(None))
+    return calls
+
+
 def _fetch_audit(client: TestClient, fingerprint: str) -> list[tuple[str, str | None, str | None]]:
     conn = sqlite3.connect(client._db_path)
     rows = conn.execute(
@@ -642,6 +662,13 @@ class TestNotSelected:
         assert before == after
 
 
+def _clear_posting(client: TestClient, fingerprint: str) -> None:
+    conn = sqlite3.connect(client._db_path)
+    conn.execute("UPDATE jobs SET raw_jd_text=NULL WHERE fingerprint=?", (fingerprint,))
+    conn.commit()
+    conn.close()
+
+
 # ── /regenerate handler ───────────────────────────────────────────────────
 
 
@@ -749,6 +776,25 @@ class TestRegenerate:
         assert _fetch_stage(client, "fp_drafted") == "prep_in_progress"
         assert len(popen_calls) == 1
 
+    def test_no_posting_is_a_409_with_its_sentence_and_keeps_the_folder(self, client: TestClient, popen_calls, wakes):
+        """#1523: refused with a free slot too, before anything is deleted."""
+        from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+
+        folder = self._seed_prep_folder(client, "fp_drafted")
+        _clear_posting(client, "fp_drafted")
+
+        response = client.post("/board/jobs/fp_drafted/regenerate")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == (
+            "findajob can't redo these drafts because the saved job description is missing or too short. "
+            "Your drafts are unchanged."
+        )
+        assert response.headers[TOAST_DETAIL_HEADER] == "1"
+        assert (folder / "resume.pdf").is_file()
+        assert _fetch_stage(client, "fp_drafted") == "materials_drafted"
+        assert _fetch_queue(client) == [] and wakes == [] and popen_calls == []
+
     def test_404_on_unknown_fingerprint(self, client: TestClient, popen_calls):
         response = client.post("/board/jobs/fp_nonexistent/regenerate")
         assert response.status_code == 404
@@ -793,8 +839,8 @@ class TestRegenerateFromMaterials:
         assert popen_calls == []
         assert _fetch_audit(client, "fp_prep") == []
 
-    def test_queue_full_redirects_with_error_param(self, client: TestClient, popen_calls):
-        """3 in flight → 4th regen request bounces to /materials/ with regen_error=queue_full."""
+    def test_a_full_cap_queues_and_goes_to_the_job_page(self, client: TestClient, popen_calls, wakes):
+        """3 in flight → the 4th regen waits in line (#1523) and the job page says so."""
         conn = sqlite3.connect(client._db_path)
         conn.execute(
             "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage) "
@@ -810,10 +856,24 @@ class TestRegenerateFromMaterials:
         response = client.post("/materials/fp_drafted/regenerate", follow_redirects=False)
 
         assert response.status_code == 303
-        assert response.headers["location"] == "/materials/?regen_error=queue_full"
+        assert response.headers["location"] == "/jobs/fp_drafted/"
         assert _fetch_stage(client, "fp_drafted") == "materials_drafted"
+        assert _fetch_queue(client) == [("fp_drafted", "redo", None)]
+        assert len(wakes) == 1
         prep_calls = [c for c in popen_calls if "prep_application.py" in c[1]]
         assert prep_calls == []
+
+    def test_no_posting_goes_to_the_job_page_and_keeps_the_folder(self, client: TestClient, popen_calls, wakes):
+        folder = TestRegenerate()._seed_prep_folder(client, "fp_drafted")
+        _clear_posting(client, "fp_drafted")
+
+        response = client.post("/materials/fp_drafted/regenerate", follow_redirects=False)
+
+        assert response.status_code == 303
+        assert response.headers["location"] == "/jobs/fp_drafted/?action_error=redo_no_posting#actions"
+        assert (folder / "resume.pdf").is_file()
+        assert _fetch_stage(client, "fp_drafted") == "materials_drafted"
+        assert _fetch_queue(client) == [] and wakes == [] and popen_calls == []
 
 
 # ── Concurrency cap ──────────────────────────────────────────────────────
@@ -835,31 +895,42 @@ class TestPrepConcurrencyCap:
         conn.commit()
         conn.close()
 
-    def test_prep_returns_429_when_cap_reached(self, client: TestClient, popen_calls):
+    def test_prep_queues_when_cap_reached(self, client: TestClient, popen_calls, wakes):
         self._set_three_in_flight(client)
 
         response = client.post("/board/jobs/fp_scored/prep")
 
-        assert response.status_code == 429
-        assert "queue full" in response.text.lower()
-        # DB unchanged
+        assert response.status_code == 200
+        assert response.headers["HX-Redirect"] == "/jobs/fp_scored/"
+        assert response.text == ""
+        assert _fetch_queue(client) == [("fp_scored", "research", None)]
+        assert len(wakes) == 1
+        # The job itself is unchanged
         assert _fetch_stage(client, "fp_scored") == "scored"
         assert _fetch_audit(client, "fp_scored") == []
         # No new subprocess
         prep_calls = [c for c in popen_calls if "prep_application.py" in c[1]]
         assert prep_calls == []
 
-    def test_regenerate_returns_429_when_cap_reached(self, client: TestClient, popen_calls):
+    def test_regenerate_queues_when_cap_reached(self, client: TestClient, popen_calls, wakes):
         self._set_three_in_flight(client)
 
         # fp_drafted is at materials_drafted — regen would push to 4 in flight
         response = client.post("/board/jobs/fp_drafted/regenerate")
 
-        assert response.status_code == 429
+        assert response.status_code == 200
+        assert response.headers["HX-Redirect"] == "/jobs/fp_drafted/"
+        assert _fetch_queue(client) == [("fp_drafted", "redo", None)]
+        assert len(wakes) == 1
         # Stage unchanged
         assert _fetch_stage(client, "fp_drafted") == "materials_drafted"
         prep_calls = [c for c in popen_calls if "prep_application.py" in c[1]]
         assert prep_calls == []
+
+    def test_a_start_wakes_nothing(self, client: TestClient, popen_calls, wakes):
+        response = client.post("/board/jobs/fp_scored/prep")
+        assert response.status_code == 200 and "HX-Redirect" not in response.headers
+        assert _fetch_queue(client) == [] and wakes == []
 
     def test_prep_allowed_at_cap_minus_one(self, client: TestClient, popen_calls):
         """With 2 in flight, a 3rd prep is allowed."""
@@ -906,8 +977,9 @@ def _seed_briefing_ready(
     """Insert a job at stage='briefing_ready' for the /continue-prep tests."""
     conn = sqlite3.connect(client._db_path)
     conn.execute(
-        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score) "
-        "VALUES (?, ?, 'https://example.com/job', ?, ?, 'test', 'briefing_ready', 8)",
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score, raw_jd_text) "
+        "VALUES (?, ?, 'https://example.com/job', ?, ?, 'test', 'briefing_ready', 8, "
+        "'Coordinate weekly deliveries across two warehouses and lead the operations team.')",
         (job_id, fingerprint, title, company),
     )
     conn.commit()
@@ -1019,9 +1091,9 @@ class TestContinuePrep:
         assert len(prep_calls) == 1
         assert _fetch_stage(client, "fp_briefing") == "prep_in_progress"
 
-    def test_429_when_queue_full(self, client: TestClient, popen_calls):
-        """Phase B shares the cap with Phase A — three Phase A subprocesses
-        in flight should block a new continue-prep."""
+    def test_a_full_cap_queues(self, client: TestClient, popen_calls, wakes):
+        """Phase B shares the cap with Phase A — with three Phase A subprocesses
+        in flight a new continue-prep waits in line (#1523)."""
         _seed_briefing_ready(client)
         conn = sqlite3.connect(client._db_path)
         conn.execute(
@@ -1038,7 +1110,10 @@ class TestContinuePrep:
 
         response = client.post("/board/jobs/fp_briefing/continue-prep")
 
-        assert response.status_code == 429
+        assert response.status_code == 200
+        assert response.headers["HX-Redirect"] == "/jobs/fp_briefing/"
+        assert _fetch_queue(client) == [("fp_briefing", "write", None)]
+        assert len(wakes) == 1
         assert _fetch_stage(client, "fp_briefing") == "briefing_ready"
         assert _fetch_audit(client, "fp_briefing") == []
         prep_calls = [c for c in popen_calls if "prep_application.py" in c[1]]
@@ -3148,9 +3223,9 @@ class TestReactivateAndPrep:
         assert response.status_code == 404
         assert popen_calls == []
 
-    def test_429_when_queue_full(self, client: TestClient, popen_calls):
-        """Same 3-in-flight cap as /prep and /regenerate. Returns 429 and
-        does NOT advance the row's stage."""
+    def test_a_full_cap_queues(self, client: TestClient, popen_calls, wakes):
+        """Same 3-in-flight cap as /prep and /regenerate. The job waits in line
+        (#1523) and its stage does NOT change."""
         conn = sqlite3.connect(client._db_path)
         conn.execute(
             "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage) "
@@ -3165,7 +3240,11 @@ class TestReactivateAndPrep:
         conn.close()
 
         response = client.post("/board/jobs/fp_waitlisted/reactivate-and-prep")
-        assert response.status_code == 429
+        assert response.status_code == 200
+        assert response.headers["HX-Redirect"] == "/jobs/fp_waitlisted/"
+        assert "X-Row-Outcome" not in response.headers  # the row stays on the Waitlist tab
+        assert _fetch_queue(client) == [("fp_waitlisted", "bring_back", None)]
+        assert len(wakes) == 1
 
         # Stage unchanged, no audit rows, no subprocess
         assert _fetch_stage(client, "fp_waitlisted") == "waitlisted"

@@ -498,7 +498,9 @@ def test_a_queued_outreach_redo_needs_no_posting(db, tmp_path, popen_calls) -> N
     assert actions.request_regenerate(db, "fp_j1", queue_id=queue_id).outcome == "done"
 
 
-def test_a_direct_redo_is_not_checked_for_a_posting_yet(db, tmp_path, popen_calls) -> None:
-    _job(db, "materials_drafted", folder=tmp_path / "companies" / "Acme_1", jd=None)
+def test_a_direct_redo_is_checked_for_a_posting_too(db, tmp_path, popen_calls) -> None:
+    folder = tmp_path / "companies" / "Acme_1"
+    _job(db, "materials_drafted", folder=folder, jd=None)
 
-    assert actions.request_regenerate(db, "fp_j1").outcome == "done"
+    assert actions.request_regenerate(db, "fp_j1") == ActionResult("redo_no_posting")
+    assert folder.is_dir()

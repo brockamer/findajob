@@ -766,7 +766,7 @@ EXPECTED_CODES = {
     "posting_exists",
     "spend_ceiling",
     "sent_kept",
-    "queue_full",
+    "redo_no_posting",
     "prep_running",
     "undo_expired",
     "stale",
@@ -791,7 +791,10 @@ def test_the_notice_codes_are_the_fixed_list():
 
 def test_the_approved_sentences_are_used_as_written():
     assert ja.notice("spend_ceiling") == "Your monthly budget is used up."
-    assert ja.notice("queue_full") == "findajob is already working on other jobs. Try again in a few minutes."
+    assert ja.notice("redo_no_posting") == (
+        "findajob can't redo these drafts because the saved job description is missing or too short. "
+        "Your drafts are unchanged."
+    )
     assert ja.notice("prep_running") == "findajob is still working on this job. Try again when it finishes."
     assert ja.notice("undo_expired") == "It's too late to undo that here."
     assert ja.notice("stale") == "This job changed since the page loaded. Here's where it is now."

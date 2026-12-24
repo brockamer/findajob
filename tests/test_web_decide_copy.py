@@ -230,7 +230,6 @@ VARIANTS = [
         absent=("Your drafts stopped", "Check this one"),
     ),
     _notice("moved", MOVED),
-    _notice("queue_full", "findajob is already working on other jobs. Try again in a few minutes."),
     _notice("spend_ceiling", BUDGET),
     _notice("hide_empty", "Write what to hide first."),
     _notice("hide_pattern", "findajob couldn't read that pattern."),
@@ -244,6 +243,7 @@ VARIANTS = [
     ),
     _notice("resume_failed", RESUME_FAILED, _paused_three),
     _notice("hidden", "findajob will hide jobs like this from now on.", kind="done"),
+    _notice("queued", "Queued. It starts by itself when its turn comes.", kind="done"),
     _notice("free_prep", FREE_PREP, _free),
     _notice("free_search", FREE_SEARCH, _free),
     Variant(

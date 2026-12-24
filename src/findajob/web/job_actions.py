@@ -83,6 +83,12 @@ TOAST_SENT = "Marked as sent."
 SENT_KEPT = "You already sent these drafts, so findajob kept them."
 """Redo refused: the job's folder holds the drafts it sent (the job page notice and the board's 409)."""
 
+REDO_NO_POSTING = (
+    "findajob can't redo these drafts because the saved job description is missing or too short. "
+    "Your drafts are unchanged."
+)
+"""Redo refused at the click (#1523): a run could not replace the drafts it would delete first."""
+
 BUDGET_USED_UP = "Your monthly budget is used up."
 """The notice for a refused generate or research request when the monthly budget is spent."""
 SEE_SPENDING = "See spending"
@@ -103,7 +109,7 @@ POSTING_EXISTS = "This job already has a description, so nothing was changed."
 NOTICES: dict[str, str] = {
     "sent_kept": SENT_KEPT,
     "spend_ceiling": BUDGET_USED_UP,
-    "queue_full": "findajob is already working on other jobs. Try again in a few minutes.",
+    "redo_no_posting": REDO_NO_POSTING,
     "prep_running": "findajob is still working on this job. Try again when it finishes.",
     "undo_expired": "It's too late to undo that here.",
     "save_busy": "findajob is busy right now. Try again in a minute.",

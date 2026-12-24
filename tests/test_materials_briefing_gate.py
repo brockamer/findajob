@@ -355,10 +355,12 @@ class TestContinuePrepFromMaterials:
         assert _stage_from_tmp(tmp_path) == "prep_in_progress"
         assert popen_calls == []
 
-    def test_queue_full_redirects_with_error_param(self, folder_client, tmp_path, popen_calls):
-        """When the 3-job cap is reached, redirect to /materials/ with an
-        error param so the index page can surface a banner — mirrors the
-        ?regen_error=queue_full convention from regenerate_from_materials."""
+    def test_a_full_cap_queues_and_goes_to_the_job_page(self, folder_client, tmp_path, popen_calls, monkeypatch):
+        """When the 3-job cap is reached the job waits in line (#1523); the job page says so."""
+        from findajob import prep_queue_worker
+
+        wakes: list[None] = []
+        monkeypatch.setattr(prep_queue_worker, "wake", lambda: wakes.append(None))
         client = folder_client(stage="briefing_ready")
         # Seed three in-flight prep rows to trip the cap.
         db_path = tmp_path / "pipeline.db"
@@ -374,9 +376,13 @@ class TestContinuePrepFromMaterials:
 
         resp = client.post("/materials/fp/continue-prep", follow_redirects=False)
         assert resp.status_code == 303
-        assert "continue_prep_error=queue_full" in resp.headers["location"]
-        # Stage unchanged — gate refusals must not advance the row.
+        assert resp.headers["location"] == "/jobs/fp/"
+        # Stage unchanged — a waiting job is not advanced.
         assert _stage_from_tmp(tmp_path) == "briefing_ready"
+        conn = sqlite3.connect(str(db_path))
+        assert conn.execute("SELECT job_id, action FROM prep_queue").fetchall() == [("jid", "write")]
+        conn.close()
+        assert len(wakes) == 1
         prep_calls = [c for c in popen_calls if "prep_application.py" in c[1]]
         assert prep_calls == []
 

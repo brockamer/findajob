@@ -483,6 +483,10 @@ def test_worker_death_between_the_claim_and_record_start(db):
 def test_a_folder_delete_that_raised_in_redo(db, tmp_path, monkeypatch):
     folder = tmp_path / "companies" / "Acme_1"
     job_id = _job(db, "materials_drafted", folder=folder)
+    # Redo is refused without a usable posting (#1523).
+    posting = "Coordinate weekly deliveries across two warehouses and lead the operations team."
+    db.execute("UPDATE jobs SET raw_jd_text=? WHERE id=?", (posting, job_id))
+    db.commit()
 
     def _boom(_path, *a, **k):
         raise OSError("device busy")

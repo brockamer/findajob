@@ -29,7 +29,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 
-from findajob import actions
+from findajob import actions, prep_queue_worker
 from findajob.classification import posting_missing
 from findajob.llm import free_mode
 from findajob.llm.free_mode import launch_refusal
@@ -1167,6 +1167,12 @@ def generate_flashcards_from_materials(
     )
 
 
+def _to_queued_job(fingerprint: str) -> RedirectResponse:
+    """The prep waits in line (#1523): 303 to the job page, which shows its place."""
+    prep_queue_worker.wake()
+    return RedirectResponse(url=job_page_url(fingerprint), status_code=303)
+
+
 @router.post("/materials/{fingerprint}/regenerate", response_class=RedirectResponse)
 def regenerate_from_materials(
     fingerprint: str,
@@ -1178,8 +1184,9 @@ def regenerate_from_materials(
     Calls :func:`findajob.actions.request_regenerate`, the same gate function as
     ``board_actions.regenerate``, and redirects to ``/materials/`` rather than
     returning the dashboard's HTMX row. Gate order here: 404, idempotent on
-    ``prep_in_progress`` or a running prep task, spend ceiling (``?regen_error=spend_ceiling``; this
-    route had no budget check before #1401), free mode, queue cap.
+    ``prep_in_progress`` or a running prep task, no usable posting (the job page says so), spend
+    ceiling (``?regen_error=spend_ceiling``; this route had no budget check before #1401), free
+    mode. A job that waits in line goes to its job page.
     """
     result = actions.request_regenerate(db, fingerprint, source_event="web_regen_dispatched_from_materials")
     if result.outcome == "not_found":
@@ -1194,8 +1201,11 @@ def regenerate_from_materials(
         return RedirectResponse(url="/materials/?regen_error=spend_ceiling", status_code=303)
     if result.outcome == "free_refused":
         return RedirectResponse(url=f"/materials/?regen_error={_FREE_REFUSED}", status_code=303)
-    if result.outcome == "queue_full":
-        return RedirectResponse(url="/materials/?regen_error=queue_full", status_code=303)
+    if result.outcome == "redo_no_posting":
+        url = f"{job_page_url(fingerprint)}?action_error=redo_no_posting#actions"
+        return RedirectResponse(url=url, status_code=303)
+    if result.outcome == "queued":
+        return _to_queued_job(fingerprint)
     return RedirectResponse(url="/materials/", status_code=303)
 
 
@@ -1279,12 +1289,12 @@ def continue_prep_from_materials(
     redirect back to ``/materials/`` so the operator lands somewhere
     coherent. Gate order here: 404, idempotent on an advanced row, free
     mode, resurface a kept briefing (#1222), 409 on any other stage than
-    ``briefing_ready``, spend ceiling, queue cap.
+    ``briefing_ready``, spend ceiling. A job that waits in line goes to its
+    job page.
 
-    Queue-full and spend-ceiling refusals redirect with a query-param
-    error signal that ``materials_index`` can surface via a banner
-    (mirrors ``regenerate_from_materials``'s ``?regen_error=queue_full``
-    convention).
+    A spend-ceiling refusal redirects with a query-param error signal that
+    ``materials_index`` can surface via a banner (mirrors
+    ``regenerate_from_materials``'s ``?regen_error=spend_ceiling``).
     """
     result = actions.request_continue_prep(
         db,
@@ -1303,10 +1313,10 @@ def continue_prep_from_materials(
         return RedirectResponse(url=f"/materials/{fingerprint}?continue_prep_error={_FREE_REFUSED}", status_code=303)
     if result.outcome == "spend_ceiling":
         # Surface via /materials/ banner. The exact param name + UI
-        # follows the same convention as `?regen_error=queue_full`.
+        # follows the same convention as `?regen_error=spend_ceiling`.
         return RedirectResponse(url="/materials/?continue_prep_error=spend_ceiling", status_code=303)
-    if result.outcome == "queue_full":
-        return RedirectResponse(url="/materials/?continue_prep_error=queue_full", status_code=303)
+    if result.outcome == "queued":
+        return _to_queued_job(fingerprint)
     if result.outcome == "prep_running":
         # A run of the job is still going: the page shows its in-progress state.
         return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)

@@ -20,7 +20,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from findajob import actions, config_loader
+from findajob import actions, config_loader, prep_queue_worker
 from findajob.config_loader import title_pattern_matches
 from findajob.spend_ceiling import LaunchGateRefusal
 from findajob.web import job_actions
@@ -694,8 +694,34 @@ def test_interview_with_a_real_posting_has_no_missing_posting_notice(
     assert _NO_NOTES not in visible_text(client.get(r.headers["location"]).text)
 
 
+@pytest.fixture()
+def wakes(monkeypatch: pytest.MonkeyPatch) -> list[None]:
+    """One entry per call of the queue worker's ``wake``."""
+    calls: list[None] = []
+    monkeypatch.setattr(prep_queue_worker, "wake", lambda: calls.append(None))
+    return calls
+
+
+def _queue(base: Path) -> list[tuple[str, str, str | None]]:
+    return [tuple(r) for r in _q(base, "SELECT job_id, action, hold_reason FROM prep_queue ORDER BY id")]
+
+
+def _enqueue(base: Path, job_id: str, action: str, *, hold: str | None = None) -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, ?, ?)", (job_id, action, hold))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+_QUEUE_ACTION = {"research": "research", "write": "write", "redo-drafts": "redo", "bring-back-research": "bring_back"}
+
+
 @pytest.mark.parametrize("route", ["research", "write", "redo-drafts", "bring-back-research"])
-def test_queue_full(client: TestClient, base: Path, popen_calls: list[list[str]], route: str) -> None:
+def test_a_full_cap_queues_with_no_error(
+    client: TestClient, base: Path, popen_calls: list[list[str]], wakes: list[None], route: str
+) -> None:
     stage = {"research": "scored", "write": "briefing_ready", "redo-drafts": "materials_drafted"}.get(
         route, "waitlisted"
     )
@@ -703,8 +729,31 @@ def test_queue_full(client: TestClient, base: Path, popen_calls: list[list[str]]
     for i in range(actions.MAX_CONCURRENT_PREPS):
         seed_job(base, fingerprint=f"busy{i}", stage="prep_in_progress")
     r = _post(client, route)
-    assert r.headers["location"] == "/jobs/fp/?action_error=queue_full#actions"
+    assert (r.status_code, r.headers["location"]) == (303, BACK)
     assert _stage(base) == stage and popen_calls == []
+    assert _queue(base) == [("id-fp", _QUEUE_ACTION[route], None)]
+    assert len(wakes) == 1
+
+
+def test_a_start_wakes_nothing(client: TestClient, base: Path, wakes: list[None]) -> None:
+    seed_job(base, stage="scored")
+    _post(client, "research")
+    assert _stage(base) == "prep_in_progress" and wakes == []
+
+
+def test_redo_without_a_posting_says_so_and_keeps_the_drafts(
+    client: TestClient, base: Path, popen_calls: list[list[str]], wakes: list[None]
+) -> None:
+    folder = make_folder(base, "Lakeside_Supply_Operations_Coordinator", {"Resume.md": "Kept."})
+    seed_job(base, stage="materials_drafted", prep_folder_path=str(folder), raw_jd_text=None)
+    r = _post(client, "redo-drafts")
+    assert r.headers["location"] == "/jobs/fp/?action_error=redo_no_posting#actions"
+    assert (folder / "Resume.md").read_text() == "Kept."
+    assert _stage(base) == "materials_drafted" and popen_calls == [] and _queue(base) == [] and wakes == []
+    assert (
+        "findajob can't redo these drafts because the saved job description is missing or too short. "
+        "Your drafts are unchanged."
+    ) in visible_text(client.get(r.headers["location"]).text)
 
 
 @pytest.mark.parametrize(
@@ -1128,8 +1177,8 @@ def test_a_job_that_cannot_be_hidden_has_no_hide_sheet(client: TestClient, base:
 
 def test_an_error_code_shows_its_sentence_in_a_status_card(client: TestClient, base: Path) -> None:
     seed_job(base, stage="scored")
-    block = _actions_block(_page(client, "?action_error=queue_full"))
-    assert re.search(r'role="status"[^>]*>[^<]*findajob is already working on other jobs\.', block)
+    block = _actions_block(_page(client, "?action_error=prep_running"))
+    assert re.search(r'role="status"[^>]*>[^<]*findajob is still working on this job\.', block)
 
 
 @pytest.mark.parametrize("value", ["bogus", "<b>x</b>", "free_mode_refused", "stage_code", ""])
@@ -1183,7 +1232,7 @@ def test_every_code_a_route_can_send_has_a_sentence(monkeypatch: pytest.MonkeyPa
     codes |= set(job_actions.FREE_KINDS)  # the interview route's own free code
     codes |= {"interview_no_posting", "interview_no_posting_moved"}  # the interview route's own codes
     codes |= {"interview_paste_posting", "interview_paste_posting_moved"}
-    assert {"stale", "prep_running", "queue_full", "spend_ceiling", "undo_expired", "pick_job"} <= codes
+    assert {"stale", "prep_running", "redo_no_posting", "spend_ceiling", "undo_expired", "pick_job"} <= codes
     assert {"missing_target", "free_prep", "free_drafts", "free_interview"} <= codes
     for code in sorted(codes):
         assert jobs_routes._action_notice(code), f"no sentence for {code!r}"
@@ -1730,13 +1779,28 @@ class TestDecideReturn:
         assert "stale" not in loc and "prep_running" not in loc
         assert _stage(base) == stage and popen_calls == [] and _feedback_rows(base) == 0
 
-    def test_queue_full_keeps_n(self, client: TestClient, base: Path, popen_calls: list[list[str]]) -> None:
+    def test_a_queued_job_adds_one_and_says_queued(
+        self, client: TestClient, base: Path, popen_calls: list[list[str]], wakes: list[None]
+    ) -> None:
         seed_job(base, stage="scored")
         for i in range(actions.MAX_CONCURRENT_PREPS):
             seed_job(base, fingerprint=f"busy{i}", stage="prep_in_progress")
         r = _post(client, "research", next="decide", n="2", skip="aa11")
-        assert _loc(r) == "/decide/?n=2&skip=aa11&action_error=queue_full"
+        assert _loc(r) == "/decide/?n=3&skip=aa11&done=queued"
         assert _stage(base) == "scored" and popen_calls == []
+        assert _queue(base) == [("id-fp", "research", None)] and len(wakes) == 1
+
+    def test_a_job_already_in_line_says_queued_again(self, client: TestClient, base: Path) -> None:
+        _enqueue(base, seed_job(base, stage="scored"), "research")
+        assert _loc(_post(client, "research", next="decide", n="2")) == "/decide/?n=3&done=queued"
+
+    def test_a_held_job_adds_one_with_no_notice(
+        self, client: TestClient, base: Path, popen_calls: list[list[str]]
+    ) -> None:
+        """It does not start by itself, so the deck must not say that it does."""
+        _enqueue(base, seed_job(base, stage="scored"), "research", hold="budget")
+        assert _loc(_post(client, "research", next="decide", n="2")) == "/decide/?n=3"
+        assert _queue(base) == [("id-fp", "research", "budget")] and popen_calls == []
 
     def test_spend_ceiling_keeps_n(
         self, client: TestClient, base: Path, popen_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
