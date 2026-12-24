@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from findajob import title_rule_audit
@@ -39,7 +40,8 @@ _AUTO_CATEGORY = "auto_added"
 def _active_jobs(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         """
-        SELECT id, title, company, relevance_score, llm_relevance_score, scored_by, score_status, stage
+        SELECT id, title, company, relevance_score, llm_relevance_score, scored_by, score_status, stage,
+               synthetic, archived_at
         FROM jobs
         WHERE (dupe_of = '' OR dupe_of IS NULL)
           AND stage IN ({})
@@ -72,6 +74,36 @@ def _preview(regex: str, jobs: list[sqlite3.Row]) -> tuple[int, int, list[dict]]
         {"title": j["title"], "company": j["company"], "score": base_score_of(j)} for j in matches[:_PREVIEW_SAMPLE_MAX]
     ]
     return (len(matches), len(danger), sample)
+
+
+@dataclass(frozen=True)
+class RuleReach:
+    """What a title rule matches now: ``matched`` of the ``found`` jobs, and the good ones on the user's list."""
+
+    found: int
+    matched: int
+    good: int
+    good_sample: list[dict]
+
+
+def rule_reach(conn: sqlite3.Connection, pattern: str, *, except_job: str) -> RuleReach:
+    """How far a new title rule reaches (#1420). ``pattern`` compiles.
+
+    Good jobs are the ones the rules page warns about (:func:`_preview`), without the job the rule was made
+    from and without archived and outreach jobs, which are not new matches a rule could hide.
+    """
+    rx = re.compile(pattern, re.IGNORECASE)
+    titles = [
+        row["title"] or ""
+        for row in conn.execute("SELECT title FROM jobs WHERE synthetic = 0 AND (dupe_of = '' OR dupe_of IS NULL)")
+    ]
+    listed = [
+        j
+        for j in _active_jobs(conn)
+        if j["id"] != except_job and not j["synthetic"] and not j["archived_at"] and _base(j) >= _DANGER_SCORE_MIN
+    ]
+    good, _danger, sample = _preview(pattern, listed)
+    return RuleReach(len(titles), sum(1 for t in titles if rx.search(t)), good, sample)
 
 
 def _read_profile_text(profile_path: str | None = None) -> str:

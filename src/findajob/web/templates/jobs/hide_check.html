@@ -1,0 +1,30 @@
+{#
+  The question before "Hide jobs like this…" saves a title rule that reaches too far (#1420). Nothing is saved yet.
+  Context: ask (findajob.web.hide_check.Question), action (the form's address), fields ((name, value) pairs that repeat
+  the first post, with confirm=1), cancel_url (where the user came from), hide_anyway and cancel (the buttons' words).
+#}
+{% extends "ui/base.html" %}
+{% block title %}{{ ask.heading }}{% endblock %}
+{% block content %}
+<div class="card pad rule-confirm">
+  <h1>{{ ask.heading }}</h1>
+  {% if ask.text %}<p>{{ ask.text }}</p>{% endif %}
+  {% if ask.jobs %}
+  <ul class="rule-titles">
+    {%- for job in ask.jobs %}
+    <li>{{ job }}</li>
+    {%- endfor %}
+  </ul>
+  {% endif %}
+  {% if ask.after %}<p>{{ ask.after }}</p>{% endif %}
+  <div class="job-buttons">
+    <form method="post" action="{{ action }}">
+      {%- for name, value in fields %}
+      <input type="hidden" name="{{ name }}" value="{{ value }}">
+      {%- endfor %}
+      <button class="btn danger" type="submit">{{ hide_anyway }}</button>
+    </form>
+    <a class="btn" href="{{ cancel_url }}">{{ cancel }}</a>
+  </div>
+</div>
+{% endblock %}

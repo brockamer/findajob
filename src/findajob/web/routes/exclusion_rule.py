@@ -33,7 +33,7 @@ from findajob.config_loader import (
     append_profile_excluded_category,
     load_rule_exceptions,
 )
-from findajob.web import learned
+from findajob.web import hide_check, learned
 from findajob.web.routes.materials import get_db
 from findajob.web.title_drafting import draft_title_pattern
 
@@ -106,6 +106,7 @@ def exclude_apply(
     locus: str = Form(""),
     pattern: str = Form(""),
     entry: str = Form(""),
+    confirm: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
     row = _fetch_job(db, fingerprint)
@@ -119,6 +120,19 @@ def exclude_apply(
         return _render_error(request, row, rule_files.CANNOT_ADD)
     try:
         if locus == "title":
+            ask = None if confirm == "1" else hide_check.question(db, pattern, job_id=row["id"])
+            if ask is not None:  # nothing is saved until the user confirms (#1420)
+                return request.app.state.templates.TemplateResponse(
+                    request=request,
+                    name="board/_exclude_check.html",
+                    context={
+                        "row": row,
+                        "ask": ask,
+                        "pattern": pattern,
+                        "hide_anyway": hide_check.HIDE_ANYWAY,
+                        "cancel": hide_check.CANCEL,
+                    },
+                )
             # A rule with this text that was narrowed must hide them all again, as with "Hide jobs like this"
             # (#1537). The add below still answers "duplicate"; a clear that cannot be saved changes nothing
             # and says so.

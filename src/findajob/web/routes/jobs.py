@@ -49,6 +49,7 @@ from findajob.timeutil import parse_utc
 from findajob.web import (
     accept_offer,
     decide,
+    hide_check,
     job_actions,
     job_documents,
     job_story,
@@ -1384,18 +1385,20 @@ def save_notes(
     return RedirectResponse(url, status_code=303)
 
 
-@router.post("/jobs/{fingerprint}/hide-like-this")
+@router.post("/jobs/{fingerprint}/hide-like-this", response_model=None)
 def hide_like_this(
     fingerprint: str,
+    request: Request,
     choice: str = Form(""),
     pattern: str = Form(""),
     sentence: str = Form(""),
+    confirm: str = Form(""),
     next: str = Form(""),
     n: str = Form(""),
     skip: list[str] = Form([]),  # noqa: B008
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
     origin: Origin | None = Depends(_origin),  # noqa: B008
-) -> RedirectResponse:
+) -> RedirectResponse | HTMLResponse:
     """ "Hide jobs like this…": the per-job exclusion path of #653, as a plain form post.
 
     ``choice=title`` adds the (possibly edited) title pattern to ``prefilter_rules.yaml``;
@@ -1404,6 +1407,10 @@ def hide_like_this(
     and affects only jobs found from now on. The route checks an empty value and compiles the
     pattern first, so ``ConfigError`` text never reaches the page: a failure is a fixed code.
 
+    A title rule that also matches good matches on the list, or most jobs found, is answered with a question
+    page and saves nothing (``hide_check``, #1420). Its form repeats this post with ``confirm=1``; its Cancel
+    is a link back to where the user was.
+
     With ``next=decide`` the answer goes to the deck instead, and every outcome keeps the card (and
     ``n``): the user can still Pass the job after hiding jobs like it.
     """
@@ -1411,7 +1418,8 @@ def hide_like_this(
     def answer(*, done: str | None = None, error: str | None = None) -> RedirectResponse:
         return _answer(fingerprint, next, n, skip, moved_on=False, done=done, error=error, origin=origin)
 
-    if db.execute("SELECT 1 FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone() is None:
+    job = db.execute("SELECT id FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
+    if job is None:
         raise HTTPException(status_code=404, detail="job not found")
     if choice not in ("title", "describe"):
         return answer(error="hide_failed")
@@ -1432,6 +1440,21 @@ def hide_like_this(
     added = False
     try:
         if choice == "title":
+            ask = None if confirm == "1" else hide_check.question(db, value, job_id=job["id"])
+            if ask is not None:
+                fields = [("choice", "title"), ("pattern", value), ("confirm", "1"), ("next", next), ("n", n)]
+                return request.app.state.templates.TemplateResponse(
+                    request=request,
+                    name="jobs/hide_check.html",
+                    context={
+                        "ask": ask,
+                        "action": f"{job_page_url(fingerprint)}hide-like-this{origin.query() if origin else ''}",
+                        "fields": [*fields, *(("skip", fp) for fp in skip)],
+                        "cancel_url": answer().headers["location"],
+                        "hide_anyway": hide_check.HIDE_ANYWAY,
+                        "cancel": hide_check.CANCEL,
+                    },
+                )
             # A rule with this text that was narrowed must hide them all again: the page says it will (#1537).
             # Only then is the gate called, since it takes the database's write lock.
             if any(rule.pattern == value for rule in user_rules.title_rules()) and (

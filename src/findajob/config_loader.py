@@ -1202,6 +1202,21 @@ def _write_rules(
         raise
 
 
+def check_title_pattern(pattern: str) -> str:
+    """The stripped title rule, or an error when it is not usable by itself. Reads and writes no file."""
+    cleaned = pattern.strip()
+    if not cleaned:
+        raise ConfigError("prefilter_rules: pattern must be non-empty")
+    _check_one_line(cleaned)
+    try:
+        re.compile(cleaned)
+    except REGEX_ERRORS as e:
+        raise PatternError(f"prefilter_rules: invalid regex {cleaned!r} — {e}") from e
+    if _matches_empty_span(cleaned):
+        raise PatternError(f"prefilter_rules: pattern {cleaned!r} matches an empty span")
+    return cleaned
+
+
 @_rules_writer
 def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") -> None:
     """Append a single title regex to `hard_rejects[category]` in prefilter_rules.yaml (#653).
@@ -1232,16 +1247,7 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
     `save_excluded_employers` — yaml.safe_load + hand-rolled emit). The first
     save will drop the guidance comments in `prefilter_rules.yaml.example`.
     """
-    cleaned = pattern.strip()
-    if not cleaned:
-        raise ConfigError("prefilter_rules: pattern must be non-empty")
-    _check_one_line(cleaned)
-    try:
-        re.compile(cleaned)
-    except REGEX_ERRORS as e:
-        raise PatternError(f"prefilter_rules: invalid regex {cleaned!r} — {e}") from e
-    if _matches_empty_span(cleaned):
-        raise PatternError(f"prefilter_rules: pattern {cleaned!r} matches an empty span")
+    cleaned = check_title_pattern(pattern)
 
     data = _read_rules_mapping()
 
