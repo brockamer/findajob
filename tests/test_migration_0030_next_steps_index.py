@@ -1,0 +1,104 @@
+"""#1593 migration 0030: one index that holds every ``jobs`` column the slow Next steps reads use.
+
+Without it, the chip counts and the kept-briefing read fetch each job's row, which also holds the
+long posting text, so the first load with a large database took many seconds. The tests run the
+app's own functions, so a query that starts to read another ``jobs`` column fails here.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from findajob.db.migrate import apply_pending
+from findajob.web import all_jobs, new_matches
+from tests.fixtures._historical_schema_shapes import _apply_files_through
+
+INDEX = "idx_jobs_next_steps"
+
+
+def _seed(conn: sqlite3.Connection) -> None:
+    stages = ("scored", "scored", "scored", "manual_review", "applied", "rejected")
+    conn.executemany(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score, "
+        "prep_folder_path, dupe_of, raw_jd_text) VALUES (?, ?, ?, ?, ?, 'test', ?, ?, ?, ?, ?)",
+        [
+            (
+                f"j{i}",
+                f"fp-{i}",
+                f"https://example.test/{i}",
+                f"Title {i % 7}",
+                f"Company {i % 5}",
+                stages[i % 6],
+                i % 10 + 1,
+                "/nowhere/folder" if i % 12 == 0 else None,
+                "j1" if i % 11 == 0 else None,
+                "posting text " * 50,
+            )
+            for i in range(60)
+        ],
+    )
+    conn.commit()
+
+
+def _answers(conn: sqlite3.Connection) -> tuple[object, ...]:
+    kept = frozenset({"fp-7"})
+    return (
+        new_matches.kept_briefing_fingerprints(conn),
+        all_jobs.counts(conn, kept=kept),
+        new_matches.load_queue(conn, kept),
+    )
+
+
+def _jobs_plan(conn: sqlite3.Connection, read: Callable[[], object]) -> list[str]:
+    """The plan lines for the ``jobs`` table itself, for each SELECT that ``read`` runs."""
+    seen: list[str] = []
+    conn.set_trace_callback(lambda sql: seen.append(sql) if sql.lstrip().upper().startswith("SELECT") else None)
+    try:
+        read()
+    finally:
+        conn.set_trace_callback(None)
+    lines = [str(r[3]) for sql in seen for r in conn.execute(f"EXPLAIN QUERY PLAN {sql}")]
+    return [line for line in lines if line.startswith(("SCAN jobs", "SEARCH jobs"))]
+
+
+@pytest.fixture
+def conn(tmp_path: Path):
+    connection = sqlite3.connect(str(tmp_path / "pipeline.db"))
+    connection.row_factory = sqlite3.Row
+    yield connection
+    connection.close()
+
+
+def test_0030_runs_on_a_database_with_jobs_and_changes_no_answer(conn: sqlite3.Connection) -> None:
+    _apply_files_through(conn, 29)
+    _seed(conn)
+    assert INDEX not in {r[1] for r in conn.execute("PRAGMA index_list(jobs)")}
+    cols = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(jobs)").fetchall())
+    rows = [tuple(r) for r in conn.execute(f"SELECT {cols} FROM jobs ORDER BY id")]
+    before = _answers(conn)
+    assert before[2], "the seed must give the queue something to order"
+
+    apply_pending(conn)
+
+    assert INDEX in {r[1] for r in conn.execute("PRAGMA index_list(jobs)")}
+    assert [tuple(r) for r in conn.execute(f"SELECT {cols} FROM jobs ORDER BY id")] == rows
+    assert _answers(conn) == before
+    assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def test_the_three_next_steps_reads_use_the_index(conn: sqlite3.Connection) -> None:
+    apply_pending(conn)
+    _seed(conn)
+
+    briefings = _jobs_plan(conn, lambda: new_matches.kept_briefing_fingerprints(conn))
+    assert briefings and all(f"COVERING INDEX {INDEX}" in line for line in briefings), briefings
+
+    counts = _jobs_plan(conn, lambda: all_jobs.counts(conn, kept=frozenset({"x"})))
+    assert counts and all(f"COVERING INDEX {INDEX}" in line for line in counts), counts
+
+    queue = _jobs_plan(conn, lambda: new_matches.load_queue(conn, frozenset()))
+    assert any(f"INDEX {INDEX} (stage=? AND relevance_score>?)" in line for line in queue), queue
