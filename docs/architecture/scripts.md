@@ -217,6 +217,8 @@ A one-off check, run from a dev checkout with `OPENROUTER_API_KEY` set, that pro
 
 `check_compiled_modules.py` fails when a module that importing uvicorn and the web app loads has no up-to-date compiled file. The parts uvicorn loads only when it starts serving are not checked. CI pipes it into the built image as a non-root user (`.github/workflows/ci.yml`, `docker-build-smoke`). It takes no arguments and writes nothing.
 
+`test_prep_restart.sh <image>` checks the run lock (#1586) in a real container with no network and stand-in AI calls: a prep that `docker restart` killed is reset by one watchdog run, a live prep is not touched, and a prep killed alone is left until the program it started has ended. CI runs it in the same job. It needs Docker and removes its own container.
+
 ## Container smoke test
 
 `scripts/test_container_integration.sh` starts a throwaway stack with empty mounts, one fixture profile and live API keys, runs triage once and checks that a scored job lands in the database. Run it on a host with Docker before cutting a release tag (see [`docs/maintainers/release-process.md`](../maintainers/release-process.md)).

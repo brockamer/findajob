@@ -220,8 +220,11 @@ def _own_record(db_path: str, task_id: int) -> RunRecord:
         conn.close()
     if row is None:
         raise LookupError("no task row for this run")
+    pgid = os.getpgid(0)
+    if pgid <= 1:
+        raise OSError("this run has no process group of its own to record")
     boot_id, init_start = start_identity()
-    return RunRecord(task_id, str(row[0]), str(row[1]), os.getpgid(0), boot_id, init_start)
+    return RunRecord(task_id, str(row[0]), str(row[1]), pgid, boot_id, init_start)
 
 
 def hold(db_path: str) -> int | None:
@@ -250,6 +253,21 @@ def hold(db_path: str) -> int | None:
 # ── the watchdog's side ──────────────────────────────────────────────────
 
 
+def _still_named(dir_fd: int, name: str, fd: int) -> bool:
+    locked = os.fstat(fd)
+    named = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    return (locked.st_dev, locked.st_ino) == (named.st_dev, named.st_ino)
+
+
+def delete_claimed(dir_fd: int, name: str, fd: int) -> None:
+    """Delete the file ``fd`` holds, unless a new run with the same task number has replaced it."""
+    try:
+        if _still_named(dir_fd, name, fd):
+            os.unlink(name, dir_fd=dir_fd)
+    except FileNotFoundError:
+        pass
+
+
 def claim_ended(dir_fd: int, name: str) -> int | None:
     """Lock an ended run's file and return the descriptor, which the caller closes.
 
@@ -266,9 +284,7 @@ def claim_ended(dir_fd: int, name: str) -> int | None:
         except BlockingIOError:
             os.close(fd)
             return None
-        locked = os.fstat(fd)
-        named = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-        if (locked.st_dev, locked.st_ino) != (named.st_dev, named.st_ino):
+        if not _still_named(dir_fd, name, fd):
             raise OSError(errno.ESTALE, "the name no longer points at the locked file", name)
     except BaseException:
         os.close(fd)

@@ -91,6 +91,8 @@ reset off."""
 _WATCHDOG_REASON = "watchdog_stale_reset"
 _BRIEFING_STALE_REASON = "watchdog_briefing_ready_stale"
 _ENDED_PREP_ERROR = "watchdog: the prep process ended without a result"
+UNREADABLE_LOCK_MAX_AGE_SECONDS = 86400
+"""How long a lock file with unreadable content is kept and reported."""
 
 
 PREP_SCRIPT_NAME = "prep_application.py"
@@ -253,11 +255,35 @@ def _extend_phase_all_run(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
 
 
 def _group_may_be_alive(pgid: int) -> bool:
-    """:func:`_group_has_live_member`, but True whenever ``/proc`` cannot answer."""
+    """False only when process group ``pgid`` is proven to have no running member.
+
+    Unlike :func:`_group_has_live_member`, every doubt counts as alive: an entry of ``/proc``
+    that cannot be read, or a group that exists but shows no member. Members that have exited
+    and only wait to be collected do not count; that answer is taken twice, because a program
+    can start another one while ``/proc`` is being read.
+    """
     try:
-        Path("/proc/self/stat").read_text()  # no /proc at all would read as an empty group
-        return _group_has_live_member(pgid)
-    except Exception:  # noqa: BLE001 — a doubt is never a proof that the group has ended
+        for _ in range(2):
+            try:
+                os.killpg(pgid, 0)  # sends nothing
+            except ProcessLookupError:
+                return False
+            exited = 0
+            for entry in Path("/proc").iterdir():
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    fields = (entry / "stat").read_text().rpartition(")")[2].split()
+                except (FileNotFoundError, ProcessLookupError):
+                    continue  # ended while we looked
+                if fields[2] == str(pgid):
+                    if fields[0] != "Z":
+                        return True
+                    exited += 1
+            if not exited:
+                return True
+        return False
+    except Exception:  # noqa: BLE001 - a PermissionError too: the group is there, and not ours to see
         return True
 
 
@@ -319,8 +345,12 @@ def reap_ended_prep(conn: sqlite3.Connection) -> int:
     """
     unproven: list[str] = []
     count = 0
+    # Beside the database this connection has open, so that locks and rows are of one instance.
+    db_file = conn.execute("PRAGMA database_list").fetchone()[2]
+    if not db_file:
+        return 0  # an in-memory database has no folder
     try:
-        dir_fd = run_lock.open_lock_dir(DB_PATH)
+        dir_fd = run_lock.open_lock_dir(db_file)
     except FileNotFoundError:
         return 0
     except OSError as exc:
@@ -344,11 +374,13 @@ def reap_ended_prep(conn: sqlite3.Connection) -> int:
                 record = run_lock.read_record(fd)
                 if record is None:
                     unproven.append(name)  # unreadable or half-written
+                    if time.time() - os.fstat(fd).st_mtime > UNREADABLE_LOCK_MAX_AGE_SECONDS:
+                        run_lock.delete_claimed(dir_fd, name, fd)  # no live run holds it; stop reporting it
                     continue
                 delete, reset = _reap_ended_run(conn, record, task_id)
                 count += reset
                 if delete:
-                    os.unlink(name, dir_fd=dir_fd)
+                    run_lock.delete_claimed(dir_fd, name, fd)
             except Exception as exc:
                 # Drop this row's open write so the next row's commit does not make it durable.
                 try:

@@ -119,6 +119,15 @@ def test_a_half_written_record_reads_as_none(tmp_path, content):
         assert run_lock.read_record(f.fileno()) is None
 
 
+def test_a_run_without_a_group_of_its_own_takes_no_lock(world, monkeypatch):
+    _, task_id = world.seed()
+    monkeypatch.setattr(run_lock.os, "getpgid", lambda _pid: 0)
+
+    assert _hold_here(world, monkeypatch, task_id) is None
+
+    assert not world.lock_file(task_id).exists()
+
+
 def test_a_group_number_that_cannot_be_checked_reads_as_none(tmp_path):
     record = {"task_id": 1, "job_id": "a", "started_at": "x", "pgid": 0, "boot_id": None, "init_start": None}
     path = tmp_path / "1.lock"

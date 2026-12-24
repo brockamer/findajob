@@ -50,6 +50,7 @@ def _leftover(
     world: PrepWorld,
     job_id: str,
     task_id: int,
+    /,  # so that ``changed`` can hold a job_id or a task_id
     *,
     pgid: int = 999_999_999,
     **changed: object,
@@ -239,8 +240,10 @@ def test_a_newer_claim_is_not_reset_by_an_older_runs_file(world, newer_task):
     job_id, task_id = world.seed()
     _leftover(world, job_id, task_id)
     if newer_task:
+        # The newer run has failed and its own reset is still to come: only the task number tells.
         background_tasks.record_failed(world.db, task_id, "reaped")
-        background_tasks.record_start(world.db, job_id=job_id, kind="prep")
+        newer = background_tasks.record_start(world.db, job_id=job_id, kind="prep")
+        background_tasks.record_failed(world.db, newer, "failed")
     else:
         world.db.execute("UPDATE jobs SET stage_updated=? WHERE id=?", (datetime.now(UTC).isoformat(), job_id))
         world.db.commit()
@@ -351,18 +354,109 @@ def test_a_start_that_cannot_be_told_apart_keeps_the_group_check(world, unknown)
     _untouched(world, job_id, task_id)
 
 
-def test_a_proc_that_cannot_be_read_counts_as_alive(world, monkeypatch):
+@pytest.mark.parametrize("unreadable", ["one entry", "the list"])
+def test_a_proc_that_cannot_be_read_counts_as_alive(world, monkeypatch, unreadable):
+    """The prep is gone and its program lives, but the program's entry cannot be read."""
     job_id, task_id = world.seed()
-    _leftover(world, job_id, task_id)
+    proc = world.start_prep(job_id, task_id, child=True)
+    child = world.child_pid(task_id)
+    _kill(proc)
+    real_read, real_iterdir = Path.read_text, Path.iterdir
 
-    def _unreadable(_pgid: int) -> bool:
-        raise OSError("no /proc")
+    def read_text(path, *args, **kwargs):
+        if str(path) == f"/proc/{child}/stat":
+            raise PermissionError("hidden")
+        return real_read(path, *args, **kwargs)
 
-    monkeypatch.setattr(watchdog, "_group_has_live_member", _unreadable)
+    def iterdir(path):
+        if str(path) == "/proc":
+            raise OSError("no /proc")
+        return real_iterdir(path)
+
+    with monkeypatch.context() as patched:
+        if unreadable == "one entry":
+            patched.setattr(Path, "read_text", read_text)
+        else:
+            patched.setattr(Path, "iterdir", iterdir)
+        assert _pass(world) == 0
+
+    _untouched(world, job_id, task_id)
+
+
+def test_a_group_that_exists_but_shows_no_member_counts_as_alive(monkeypatch):
+    """``/proc`` can hide the processes of another user."""
+    monkeypatch.setattr(watchdog.Path, "iterdir", lambda _path: iter(()))
+
+    assert watchdog._group_may_be_alive(os.getpgid(0)) is True
+
+
+def test_a_group_that_is_not_ours_to_signal_counts_as_alive(monkeypatch):
+    def refuse(_pgid, _signal):
+        raise PermissionError
+
+    monkeypatch.setattr(watchdog.os, "killpg", refuse)
+
+    assert watchdog._group_may_be_alive(999_999_999) is True
+
+
+def test_a_new_runs_file_with_the_same_number_is_not_deleted(world, monkeypatch):
+    job_id, task_id = world.seed()
+    path = _leftover(world, job_id, task_id, job_id="another")
+    real_settle = watchdog._reap_ended_run
+
+    def settle_then_replace(*args):
+        result = real_settle(*args)
+        (path.parent / "new").write_text("a new run's file")
+        (path.parent / "new").rename(path)
+        return result
+
+    monkeypatch.setattr(watchdog, "_reap_ended_run", settle_then_replace)
+
+    assert _pass(world) == 0
+
+    assert path.read_text() == "a new run's file"
+
+
+def test_a_file_replaced_before_the_lock_was_taken_proves_nothing(world, monkeypatch):
+    job_id, task_id = world.seed()
+    path = _leftover(world, job_id, task_id)
+    real_open = run_lock._open_plain
+
+    def open_then_replace(dir_fd, name):
+        fd = real_open(dir_fd, name)
+        (path.parent / "new").write_text(path.read_text())
+        (path.parent / "new").rename(path)
+        return fd
+
+    monkeypatch.setattr(run_lock, "_open_plain", open_then_replace)
 
     assert _pass(world) == 0
 
     _untouched(world, job_id, task_id)
+
+
+def test_an_unreadable_file_goes_after_a_day(world):
+    job_id, task_id = world.seed()
+    path = _leftover(world, job_id, task_id)
+    path.write_text("{")
+    old = path.stat().st_mtime - watchdog.UNREADABLE_LOCK_MAX_AGE_SECONDS - 60
+    os.utime(path, (old, old))
+
+    assert _pass(world) == 0
+
+    assert not path.exists()
+    assert world.stage(job_id) == "prep_in_progress"
+    assert world.task(task_id)["status"] == "running"
+
+
+def test_a_task_of_another_kind_is_not_touched(world):
+    job_id, task_id = world.seed(kind="interview_prep")
+    _leftover(world, job_id, task_id)
+
+    assert _pass(world) == 0
+
+    assert world.stage(job_id) == "prep_in_progress"
+    assert world.task(task_id)["status"] == "running"
 
 
 @pytest.mark.parametrize(
