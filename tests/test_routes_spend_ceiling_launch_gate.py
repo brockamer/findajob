@@ -99,7 +99,8 @@ def board_client(tmp_path: Path, monkeypatch, _ceiling_file) -> TestClient:
 
     conn = sqlite3.connect(str(db_path))
     _insert_job(conn, fingerprint="fp_scored", stage="scored")
-    _insert_job(conn, fingerprint="fp_applied", stage="applied")
+    _insert_job(conn, fingerprint="fp_interview", stage="interview")
+    conn.execute("UPDATE jobs SET raw_jd_text = ? WHERE fingerprint = 'fp_interview'", ("Plan the work. " * 20,))
     _insert_cost_at_ceiling(conn, ceiling=50.0)
     conn.commit()
     conn.close()
@@ -170,8 +171,11 @@ class TestRegenerateLaunchGate:
 
 
 class TestInterviewLaunchGate:
-    def test_returns_402_when_ceiling_exceeded(self, board_client: TestClient):
-        resp = board_client.post("/board/jobs/fp_applied/interview")
+    def test_returns_402_when_ceiling_exceeded_and_there_is_nothing_to_record(
+        self, board_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr("findajob.actions.interview_research_state", lambda _db, _job: "ready")
+        resp = board_client.post("/board/jobs/fp_interview/interview")
         assert resp.status_code == 402
         detail = resp.json()["detail"]
         assert "50.00" in detail
