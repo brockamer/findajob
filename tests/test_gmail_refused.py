@@ -188,6 +188,9 @@ def test_an_email_that_arrives_during_a_run_is_read_next(reader: Reader) -> None
 
     box.on_search = arrive
     reader.run(box)
+    # The second search matched 502, but the mailbox ended at 500 when the run began.
+    assert box.downloaded == []
+    assert reader.position() == (500, 7)
     reader.run(box)
     assert sorted(box.downloaded) == [501, 502]
     assert reader.position() == (502, 7)
