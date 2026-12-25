@@ -16,6 +16,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, Response
 
 from findajob.config_loader import load_spend_ceiling
+from findajob.llm.model_resolver import free_mode_enabled
 
 router = APIRouter(prefix="/settings/spend-ceiling", tags=["settings"])
 
@@ -96,6 +97,7 @@ def get_spend_ceiling(request: Request) -> HTMLResponse:
             "recommendations": recommendations,
             "scoring_floor_usd": SCORING_FLOOR_USD,
             "per_prep_usd": PER_PREP_USD,
+            "free_mode_on": free_mode_enabled(Path(request.app.state.base_root) / "config"),
         },
     )
 

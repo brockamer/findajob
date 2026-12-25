@@ -22,7 +22,8 @@ Push notifications via [ntfy.sh](https://ntfy.sh) — free, open source, cross-p
 
 With no topic set, nothing is sent to ntfy: every notification still shows
 on `/notifications/` in the app. The placeholder values `your-ntfy-topic` and
-`your-topic-name` count as no topic.
+`your-topic-name` count as no topic. When you tell the setup interview that you
+don't want notifications, it writes `your-ntfy-topic`.
 
 While the search is paused (Settings → Pause search), the apply reminder, the daily stats and the weekly feedback review are not sent. The health check keeps running and stays quiet about the search it isn't running.
 

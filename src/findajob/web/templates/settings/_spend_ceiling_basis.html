@@ -1,0 +1,13 @@
+{# What the recommended amounts are based on. Shared by /settings/spend-ceiling/ and the setup step (#1430). #}
+{% if free_mode_on %}
+<p class="text-sm text-slate-600" data-testid="cap-basis">
+  Free models are on. The amounts below are worked out for paid models, so you
+  should spend less than this. Some steps, such as company research and the cover
+  letter, still use paid models and count towards the cap.
+</p>
+{% else %}
+<p class="text-sm text-slate-600" data-testid="cap-basis">
+  Formula: ${{ "%.2f" | format(scoring_floor_usd) }} scoring floor +
+  (applications/week × 4.3 weeks × ${{ "%.2f" | format(per_prep_usd) }}/prep).
+</p>
+{% endif %}

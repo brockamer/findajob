@@ -10,8 +10,12 @@
     <h1 class="text-2xl font-semibold">Confirm your timezone</h1>
     <p class="text-slate-700">
       findajob uses your timezone to schedule the daily run and to show times
-      on your board. We've guessed it from your browser — confirm it's right,
-      or pick another. You can change it later at
+      on your board. <span id="tz-guess">We've guessed it from your browser — confirm it's right,
+      or pick another.</span>{% if interview_tz %}
+      {# #1430: shown instead of the line above when the browser's zone is another one. #}
+      <span id="tz-differs" class="hidden" data-interview-zone="{{ interview_tz }}">Your browser says
+      <strong id="tz-browser-zone"></strong>. In the interview you gave a place in
+      <strong>{{ interview_tz }}</strong>. Pick the one that's right.</span>{% endif %} You can change it later at
       <code>/settings/timezone/</code>.
     </p>
   </div>
@@ -61,10 +65,25 @@
       try {
         var zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         if (!zone) return;
+        var differs = document.getElementById('tz-differs');
+        // One zone can have an old and a new name (Asia/Calcutta, Asia/Kolkata): compare the browser's name for both.
+        var isOther = false;
+        if (differs) {
+          var said = differs.dataset.interviewZone;
+          try {
+            said = Intl.DateTimeFormat('en-US', { timeZone: said }).resolvedOptions().timeZone;
+          } catch (e) { /* a zone this browser doesn't know: compare it as it is */ }
+          isOther = said !== zone;
+        }
+        if (isOther) {
+          document.getElementById('tz-browser-zone').textContent = zone;
+          document.getElementById('tz-guess').classList.add('hidden');
+          differs.classList.remove('hidden');
+        }
         for (var i = 0; i < sel.options.length; i++) {
           if (sel.options[i].value === zone) {
             sel.value = zone;
-            if (note) {
+            if (note && !isOther) {
               note.textContent = 'Detected ' + zone + ' from your browser. Change it if you travel or use a VPN.';
               note.classList.remove('hidden');
             }

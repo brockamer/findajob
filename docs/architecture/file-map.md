@@ -81,6 +81,8 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/routes/settings_models.py # GET /settings/models/ (+ /{role}/panel, /{role}/row), POST /settings/models/ — choose each role's model; writes config/model_overrides.yaml through model_resolver.set_override (#1169)
 <repo>/src/findajob/web/templates/settings/models.html # the Models page; `_models_row.html` (one role), `_models_panel.html` (the Change panel), `_models_error.html` (a refused request)
 <repo>/src/findajob/web/routes/settings_free_mode.py # GET /settings/free-mode/, POST /settings/free-mode/on (needs confirm=1) and /off — the free-mode switch; writes config/free_mode.yaml through model_resolver.set_free_mode, `off` also clears the pause (#1355)
+<repo>/src/findajob/web/templates/settings/_spend_ceiling_basis.html # what the recommended cap is based on, for paid and free mode; both cap pages (#1430)
+<repo>/tests/test_setup_wording.py            # what the setup, cap and Models pages say with free mode on and off, Connect by address, the resume window (#1430)
 <repo>/src/findajob/web/templates/settings/free_mode.html # the label and the Use free models / Switch back to paid models button (#1355); the pause banner is a block in `base.html` fed by the `free_mode_banner` Jinja global from `create_app`
 <repo>/src/findajob/web/routes/settings_search_pause.py # GET /settings/pause/, POST /settings/pause/pause and /resume (next= name from NEXT_TARGETS) — the search pause switch; Resume says `resume_failed` when the delete fails (#1467)
 <repo>/src/findajob/web/templates/settings/search_pause.html # the Pause your search page: how to pause, or since when and when the next search runs, with the button (#1467)

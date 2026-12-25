@@ -47,10 +47,11 @@ credit at <https://openrouter.ai/settings/credits> before you use the AI feature
 [`cost.md`](cost.md) has monthly estimates. Or click **Use free models** to
 try findajob first ([Free models](#free-models-optional), below).
 
-**If OpenRouter does not send you back to findajob** (some addresses, such
-as a private network name, may not be accepted), click **Didn't come back
-here? Paste the code OpenRouter shows you.** Open the sign-in link on that
-page, approve the connection, copy the code OpenRouter shows you, paste it
+OpenRouter does not send you back to a plain `http://` address other than
+`localhost`. There, **Connect OpenRouter** opens a page where you paste a code
+instead. **If OpenRouter does not send you back from another address**, click
+**Didn't come back here? Paste the code OpenRouter shows you.** Open the
+sign-in link on that page, approve the connection, copy the code OpenRouter shows you, paste it
 into the field and click **Connect**. A sign-in link works once and lasts 10
 minutes; if it has run out, findajob says so and nothing is saved. Click
 **Connect OpenRouter** again.

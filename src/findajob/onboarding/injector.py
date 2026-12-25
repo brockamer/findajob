@@ -285,6 +285,13 @@ def merge_env_content(existing: str, example: str, updates: dict[str, str]) -> s
     return "".join(new_lines)
 
 
+# The topic name that means "no notifications": ``findajob.notifications.ntfy`` reads it as unset.
+NO_NTFY_TOPIC = "your-ntfy-topic"
+# What a model may write instead when the user declines. Taken as a topic, each is a public one that
+# anyone could subscribe to (#1430).
+_DECLINED_TOPICS = frozenset({"none", "no", "off", "disabled", "skip", "n/a", "null", "false"})
+
+
 def _parse_ntfy_topic_body(body: str) -> str:
     """Parse the ``ntfy_topic.txt`` emission body into the bare topic string.
 
@@ -294,7 +301,7 @@ def _parse_ntfy_topic_body(body: str) -> str:
     Returns the trimmed value. Empty result raises ValueError so onboarding
     fails loudly rather than writing an empty topic that silently misroutes.
     """
-    text = body.strip()
+    text = body.strip().strip("`").strip()
     if not text:
         raise ValueError("ntfy_topic.txt is empty")
     # Strip a leading `NTFY_TOPIC=` if present
@@ -304,9 +311,10 @@ def _parse_ntfy_topic_body(body: str) -> str:
     # Strip optional surrounding quotes
     if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
         text = text[1:-1]
+    text = text.strip().strip("`").strip()
     if not text:
         raise ValueError("ntfy_topic.txt yielded empty value after stripping prefix/quotes")
-    return text
+    return NO_NTFY_TOPIC if text.casefold() in _DECLINED_TOPICS else text
 
 
 def backup_existing(base_root: Path, stamp: str) -> Path:
@@ -607,6 +615,14 @@ def inject(
     try:
         _emission_consistency_warnings(base_root, found)
     except Exception:  # noqa: BLE001 — warnings must never fail onboarding
+        pass
+
+    # This process may hold the old notification topic; a new or a declined one applies now (#1430).
+    try:
+        from findajob.notifications import ntfy  # noqa: PLC0415
+
+        ntfy._runtime.cache_clear()
+    except Exception:  # noqa: BLE001 — a stale topic must never fail onboarding
         pass
 
     # Config-drift detection — record all levers that just landed.

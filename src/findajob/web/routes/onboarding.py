@@ -18,11 +18,14 @@ import hmac
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob.db import connect
+from findajob.llm import free_mode
+from findajob.llm.model_resolver import free_mode_enabled
 from findajob.onboarding.key_validation import (
     validate_gemini_format,
     validate_openrouter_format,
@@ -36,8 +39,13 @@ from findajob.onboarding.session_store import (
     find_active,
 )
 from findajob.web.auth_env import is_auth_configured, write_auth_credentials
+from findajob.web.instance_origin import instance_origin
 
 router = APIRouter()
+
+# How long the page offers "Resume interview" after the last message. More than a day: an interview
+# that free mode's daily limit stopped is picked up the next day (#1430).
+RESUME_WINDOW_HOURS = 7 * 24
 
 
 def _humanize_minutes_ago(iso_utc: str) -> str:
@@ -59,6 +67,8 @@ def _humanize_minutes_ago(iso_utc: str) -> str:
     if minutes < 60:
         return f"{minutes} minute{'s' if minutes != 1 else ''} ago"
     hours = minutes // 60
+    if hours >= 48:
+        return f"{hours // 24} days ago"
     return f"{hours} hour{'s' if hours != 1 else ''} ago"
 
 
@@ -95,15 +105,9 @@ def _active_session_for_index(request: Request) -> Session | None:
     except sqlite3.Error:
         return None
     try:
-        active = find_active(conn)
-        # A session row the user created by clicking Start
-        # (/onboarding/interview/start) but never chatted in satisfies
-        # find_active's filter (no completed_at, recent last_turn_at) but has
-        # history=[]. The resume banner should only fire when the user has
-        # actually started chatting.
-        if active is not None and not active.history:
-            active = None
-        return active
+        # with_messages: clicking Start makes a session before any chat. That one must neither
+        # raise the resume banner nor hide an older interview behind it.
+        return find_active(conn, max_age_hours=RESUME_WINDOW_HOURS, unless_finished_since=True, with_messages=True)
     except sqlite3.Error:
         return None
     finally:
@@ -129,6 +133,25 @@ _CONNECT_RESULTS: dict[str, tuple[str, bool, bool]] = {
         True,
     ),
 }
+
+
+def _needs_pasted_code(request: Request) -> bool:
+    """True when OpenRouter won't send the browser back here: plain http, and not ``localhost`` (#1430)."""
+    try:
+        origin = urlsplit(instance_origin(request).origin)
+        return origin.scheme != "https" and origin.hostname != "localhost"
+    except ValueError:
+        return True
+
+
+def _setup_context(request: Request) -> dict[str, bool]:
+    """What every render of the page needs to know about free mode and Connect OpenRouter."""
+    config_dir = Path(request.app.state.base_root) / "config"
+    return {
+        "free_mode_on": free_mode_enabled(config_dir),
+        "interview_is_free": free_mode.launch_is_free("onboarding_interview", config_dir=config_dir),
+        "connect_needs_code": _needs_pasted_code(request),
+    }
 
 
 def _last4(value: str | None) -> str:
@@ -187,6 +210,7 @@ def onboarding_index(
         request=request,
         name="onboarding/index.html",
         context={
+            **_setup_context(request),
             "is_rerun": mode == "rerun",
             "active_session_id": active.id if active else None,
             "active_session_age": _humanize_minutes_ago(active.last_turn_at) if active else None,
@@ -317,6 +341,7 @@ def _render_keys_error(
         request=request,
         name="onboarding/index.html",
         context={
+            **_setup_context(request),
             "is_rerun": False,
             "active_session_id": None,
             "active_session_age": None,

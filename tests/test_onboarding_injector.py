@@ -1058,3 +1058,14 @@ def test_derive_active_sources_keeps_a_registered_rapidapi_name(monkeypatch) -> 
     monkeypatch.setattr(injector, "log_event", lambda name, **kw: events.append((name, kw)))
     assert _derive_active_sources({"rapidapi_feed.txt": "jobs-api14-indeed\n"}) == ["jobs-api14-indeed"]
     assert events == []
+
+
+def test_inject_makes_this_process_read_the_new_topic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1430: a person who declines notifications on a second setup gets none from the running web app either."""
+    from findajob.notifications import ntfy
+
+    monkeypatch.setattr(ntfy, "load_env", lambda: {})
+    ntfy._runtime()
+    assert ntfy._runtime.cache_info().currsize == 1
+    inject(tmp_path, _MIN_FILES, openrouter_api_key="", rapidapi_key="", skip_smoke_check=True)
+    assert ntfy._runtime.cache_info().currsize == 0
