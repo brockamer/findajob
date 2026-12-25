@@ -551,6 +551,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/.github/scripts/image_tags.sh       # the `:latest` decision and the retag input check, shared by both image workflows; tested by tests/test_image_tag_rules.py
 <repo>/.github/workflows/pii-scan.yml       # PR diff scan against the PII_PATTERNS_REGEX secret; pull requests only
 <repo>/.github/workflows/create-release.yml # GitHub release from a pushed version tag
+<repo>/.github/scripts/action_required.sh  # the "Action required" list of a release page: labelled PRs whose commit is between the two tags (#1434); tested by tests/test_release_action_list.py
 <repo>/.github/workflows/docs-drift.yml     # warn-only: names the doc a PR should update, from .github/docs-map.txt (#1555)
 <repo>/.github/docs-map.txt                 # code path → doc rules read by docs-drift.yml
 <repo>/.github/PULL_REQUEST_TEMPLATE.md     # PR template, with the Docs line

@@ -9,7 +9,11 @@ Two GitHub Actions workflows do the mechanical work once a tag is pushed:
 - [`.github/workflows/create-release.yml`](../../.github/workflows/create-release.yml)
   generates a GitHub Release page with auto-generated notes, prepending an
   "Action required before upgrade" section that surfaces any PRs labeled
-  `migration-required` in the range.
+  `migration-required` in the range. The range is the commits between the previous
+  version tag and the new one, never a date, so a maintenance release cut in between
+  hides nothing (#1434). A PR that shipped early through a separate backport PR is
+  listed again by the next release from `main`. If the PR query fails, the workflow
+  stops before it creates the release; re-run it.
 
 Everything in this doc assumes those two workflows remain in place. If they
 change, update this doc in the same commit.
@@ -57,10 +61,15 @@ Before tagging, confirm:
    entry for every PR merged since the last tag. Enumerate with:
 
    ```bash
-   gh pr list --state merged \
-     --search "merged:>$(git log -1 --format=%cI <last-tag>)" \
-     --json number,title
+   git fetch origin --tags
+   git log --format='%h %s' <last-tag>..origin/main
    ```
+
+   For a maintenance release, use the release branch instead of `origin/main`.
+   Do not list them by merge date: after a maintenance release, the last tag is
+   newer than PRs that only `main` has. A few titles end with the issue number
+   instead of the PR number; `gh pr list --state merged --search <commit>` finds
+   the PR.
 
    Cross-reference against `[Unreleased]`. Any PR without a CHANGELOG entry
    should either get one or be deliberately omitted as internal-only.
