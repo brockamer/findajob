@@ -101,6 +101,7 @@ MSG_STILL_PAID = (
     "Free models are on. These steps still use paid models: {steps}. "
     "They don't run when your OpenRouter account has no credit."
 )
+MSG_GOOGLE_BILLS = "Google bills the podcast voices separately."
 MSG_NO_SEARCH = "This model can't search the web, so company research will be weaker."
 MSG_CUT_OFF = "This model may cut off long answers for this step."
 MSG_UNREADABLE = "Your saved choices couldn't be read, so findajob is using the defaults. Save a choice to fix this."
@@ -239,8 +240,11 @@ def _still_paid_sentence(rows: list[Row]) -> str | None:
     nothing calls costs nothing, and free mode skips the posting tidier (``posting_tidy.available``).
     """
     started = frozenset().union(*KIND_ROLES.values()) | {"voice_processor", TTS_KEY}
-    steps = [r.label for r in rows if r.paid and not r.model_unavailable and r.role in started]
-    return MSG_STILL_PAID.format(steps=", ".join(steps)) if steps else None
+    paid = [r for r in rows if r.paid and not r.model_unavailable and r.role in started]
+    if not paid:
+        return None
+    said = MSG_STILL_PAID.format(steps=", ".join(r.label for r in paid))
+    return f"{said} {MSG_GOOGLE_BILLS}" if any(r.role == TTS_KEY for r in paid) else said
 
 
 def _warnings(

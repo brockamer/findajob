@@ -261,7 +261,7 @@ def test_the_models_page_names_the_steps_that_still_cost_money() -> None:
         _row("company_researcher", "Company researcher"),
         _row("posting_formatter", "Posting tidier"),  # skipped in free mode, not paid for
         _row("network_analyst", "Network analyst"),  # a role file that nothing calls
-        _row("podcast_tts", "Podcast voices", model_unavailable="unavailable"),
+        _row(settings_models.TTS_KEY, "Podcast voices", model_unavailable="unavailable"),
         _row("cover_letter_writer", "Cover letter writer"),
     ]
     assert _still_paid_sentence(rows) == (
@@ -269,6 +269,8 @@ def test_the_models_page_names_the_steps_that_still_cost_money() -> None:
         "They don't run when your OpenRouter account has no credit."
     )
     assert _still_paid_sentence(rows[:1]) is None
+    voices = _still_paid_sentence([_row(settings_models.TTS_KEY, "Podcast voices")]) or ""
+    assert voices.endswith("has no credit. Google bills the podcast voices separately.")
 
 
 def test_the_shipped_steps_are_named_as_the_docs_list_them() -> None:
@@ -369,6 +371,7 @@ def test_the_name_the_interviewer_writes_for_no_notifications_sends_nothing(monk
         ('`"none"`', NO_NTFY_TOPIC),
         ("findajob-jane-202604", "findajob-jane-202604"),
         ("no-spam-please-4821", "no-spam-please-4821"),
+        ("office-jobs", "office-jobs"),
     ],
 )
 def test_a_no_in_other_words_is_not_taken_as_a_topic(written: str, topic: str) -> None:
