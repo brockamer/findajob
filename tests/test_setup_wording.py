@@ -368,6 +368,8 @@ def test_the_name_the_interviewer_writes_for_no_notifications_sends_nothing(monk
         (f"`{NO_NTFY_TOPIC}`", NO_NTFY_TOPIC),
         ("NTFY_TOPIC=off", NO_NTFY_TOPIC),
         ("`NTFY_TOPIC=off`", NO_NTFY_TOPIC),
+        ("NTFY_TOPIC=`off`", NO_NTFY_TOPIC),
+        ("NTFY_TOPIC=`findajob-jane-202604`", "findajob-jane-202604"),
         ('`"none"`', NO_NTFY_TOPIC),
         ("findajob-jane-202604", "findajob-jane-202604"),
         ("no-spam-please-4821", "no-spam-please-4821"),

@@ -310,7 +310,8 @@ def _parse_ntfy_topic_body(body: str) -> str:
         text = m.group(1).strip()
     # Strip optional surrounding quotes
     if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
-        text = text[1:-1].strip()
+        text = text[1:-1]
+    text = text.strip().strip("`").strip()
     if not text:
         raise ValueError("ntfy_topic.txt yielded empty value after stripping prefix/quotes")
     return NO_NTFY_TOPIC if text.casefold() in _DECLINED_TOPICS else text
