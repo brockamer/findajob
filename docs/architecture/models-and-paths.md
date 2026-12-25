@@ -211,12 +211,11 @@ No guard event name contains `error`, and none has a field named `error`, `excep
 |---|---|
 | Greenhouse | `first_published`; `updated_at` is the last change and is never used |
 | Ashby | `publishedAt` |
-| Jobicy, We Work Remotely | `pubDate` |
-| Remotive | `publication_date`, no time zone, read as UTC |
-| Remote OK | `date` |
+| Remote OK | `date`, the day the job went up on that site; compared with 15 jobs on the companies' own boards, at most 5 days later |
 | Hacker News | `time` of the hiring comment |
 | Lever, Algora | none: they send only the day the posting was created, which can be long before it was published |
-| Himalayas | none: its `pubDate` may be renewed for an old job |
+| Jobicy, We Work Remotely | none: `pubDate` is the day the site copied the job, up to months after the company posted it |
+| Remotive, Himalayas | none: the date looks renewed for old jobs |
 | Workday, Gem, LinkedIn, Indeed, Bing | none: no field confirmed to be the posting date |
 | Gmail alerts, jobs added by hand | none |
 

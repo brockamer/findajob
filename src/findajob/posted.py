@@ -1,14 +1,13 @@
 """When a job was posted, as its source says: ``jobs.posted_at`` (#1135).
 
 An adapter puts the source's raw posting date in a row's ``posted_at``, and only a date that says
-when the posting went up. A date of the last change, or of the day a draft was created, is left out,
-because the pages call it "Posted".
+when the posting went up. The date of its last change, of the day it was created, or of the day another
+site copied it is left out: the pages call it "Posted", and an old job must not look new.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from email.utils import parsedate_to_datetime
 
 from findajob.timeutil import parse_utc
 
@@ -23,20 +22,17 @@ def _read(value: object) -> datetime | None:
             return datetime.fromtimestamp(value, UTC)
         if not isinstance(value, str) or ":" not in value:
             return None  # a day without a time can be another day in the user's zone
-        if (parsed := parse_utc(value)) is not None:
-            return parsed
-        moment = parsedate_to_datetime(value)
-        return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
-    except (ValueError, TypeError, OverflowError, OSError):
+        return parse_utc(value)
+    except (ValueError, OverflowError, OSError):
         return None
 
 
 def stamp(value: object, now: datetime | None = None) -> str | None:
     """The value to store for a source's posting date, or None when there is no usable one. Never raises.
 
-    Reads ISO 8601, the RSS form ("Fri, 04 Dec 2026 18:31:55 +0000") and seconds since 1970. A date
-    without a time zone is read as UTC. One up to a day ahead of ``now`` is stored as ``now``; one
-    further ahead is no date.
+    Reads ISO 8601 and seconds since 1970. A date without a time zone is read as UTC. One up to a day
+    ahead of ``now`` is stored as ``now``. One further ahead, one before 2000 and a day without a time
+    are no date.
     """
     moment = _read(value)
     if moment is None or moment.year < _OLDEST_YEAR:

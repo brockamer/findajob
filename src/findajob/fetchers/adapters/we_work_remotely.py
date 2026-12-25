@@ -80,7 +80,6 @@ class WeWorkRemotelyAdapter:
                     "url": link,
                     "location": location,
                     "source": self.source_label,
-                    "posted_at": (item.findtext("pubDate") or "").strip(),
                     "description": html.unescape(description),
                 }
             )

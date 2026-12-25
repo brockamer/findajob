@@ -48,8 +48,8 @@ JD_WORDS = "You plan the work of the crew."
     [
         ("2026-12-16T04:49:42-05:00", "2026-12-16 09:49:42"),  # Greenhouse
         ("2024-03-04T14:29:08.532+00:00", "2024-03-04 14:29:08"),  # Ashby
-        ("2026-12-18T17:17:18", "2026-12-18 17:17:18"),  # Remotive names no zone: read as UTC
-        ("Fri, 04 Dec 2026 18:31:55 +0000", "2026-12-04 18:31:55"),  # We Work Remotely
+        ("2026-12-24T06:20:22+00:00", "2026-12-24 06:20:22"),  # Remote OK
+        ("2026-12-18T17:17:18", "2026-12-18 17:17:18"),  # no zone: read as UTC
         (1796144823, "2026-12-01 17:07:03"),  # Hacker News
     ],
 )
@@ -120,22 +120,12 @@ def test_ashby_gives_its_publishing_date(feeds) -> None:
     assert rows[0]["posted_at"] == "2026-12-01T10:00:00.000+00:00"
 
 
-@pytest.mark.parametrize(
-    ("adapter", "fixture"),
-    [(JobicyAdapter, "jobicy"), (RemotiveAdapter, "remotive"), (RemoteOkAdapter, "remoteok")],
-)
-def test_a_remote_job_site_gives_a_date_for_every_job(adapter, fixture: str) -> None:
-    payload = json.loads((FIXTURES / f"{fixture}_envelope.json").read_text())
-    rows = _fetch(adapter(), _answer(payload))
+def test_remote_ok_gives_its_date_for_every_job() -> None:
+    payload = json.loads((FIXTURES / "remoteok_envelope.json").read_text())
+    rows = _fetch(RemoteOkAdapter(), _answer(payload))
     assert rows
-    assert all(posted.stamp(r["posted_at"]) for r in rows), [r["posted_at"] for r in rows]
-
-
-def test_we_work_remotely_gives_the_rss_date() -> None:
-    text = (FIXTURES / "wwr_envelope.xml").read_text()
-    rows = _fetch(WeWorkRemotelyAdapter(), _answer(text=text))
-    assert rows
-    assert all(posted.stamp(r["posted_at"]) for r in rows), [r["posted_at"] for r in rows]
+    assert [r["posted_at"] for r in rows] == [j["date"] for j in payload if "position" in j]
+    assert all(posted.stamp(r["posted_at"]) for r in rows)
 
 
 def test_hacker_news_gives_the_time_of_the_comment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -149,22 +139,23 @@ def test_hacker_news_gives_the_time_of_the_comment(monkeypatch: pytest.MonkeyPat
     assert [r["posted_at"] for r in adapter._parse_thread(1)] == [1796144823]
 
 
-def test_a_source_whose_date_means_something_else_gives_none(feeds, tmp_path: Path) -> None:
-    """Lever and Algora send the day of creation, and Himalayas a date that may be renewed."""
+def test_a_source_whose_date_means_something_else_gives_none(feeds) -> None:
+    """Lever and Algora send the day of creation; the others a date that is renewed or the day they copied the job."""
     lever = {"text": "Planner", "hostedUrl": "https://example.com/1", "createdAt": 1259971200000}
     rows = _fetch(LeverAdapter(feeds("https://jobs.lever.co/example")), _answer([lever]))
-    himalayas = json.loads((FIXTURES / "himalayas_envelope.json").read_text())
-    with patch("findajob.fetchers.adapters.himalayas.time.sleep"):
-        rows += _fetch(HimalayasAdapter(), _answer(himalayas))
-    with patch.object(AlgoraBountiesAdapter, "_read_orgs", return_value=["example"]):
-        rows += _fetch(
-            AlgoraBountiesAdapter(), _answer(json.loads((FIXTURES / "algora_bounties_envelope.json").read_text()))
-        )
-    assert {r["source"] for r in rows} == {
-        LeverAdapter.source_label,
-        HimalayasAdapter.source_label,
-        AlgoraBountiesAdapter.source_label,
-    }
+    with (
+        patch("findajob.fetchers.adapters.himalayas.time.sleep"),
+        patch.object(AlgoraBountiesAdapter, "_read_orgs", return_value=["example"]),
+    ):
+        for adapter, fixture in (
+            (HimalayasAdapter(), "himalayas"),
+            (JobicyAdapter(), "jobicy"),
+            (RemotiveAdapter(), "remotive"),
+            (AlgoraBountiesAdapter(), "algora_bounties"),
+        ):
+            rows += _fetch(adapter, _answer(json.loads((FIXTURES / f"{fixture}_envelope.json").read_text())))
+    rows += _fetch(WeWorkRemotelyAdapter(), _answer(text=(FIXTURES / "wwr_envelope.xml").read_text()))
+    assert len({r["source"] for r in rows}) == 6
     assert all("posted_at" not in r for r in rows)
 
 
