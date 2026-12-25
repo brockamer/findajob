@@ -143,7 +143,9 @@ def test_an_interview_stopped_by_the_daily_limit_can_be_resumed_the_next_day(
         assert "6 days ago" in page
 
 
-def _session(base: Path, sid: str, ago: timedelta, *, finished: bool = False, blocks: str = "{}", chat: bool = True) -> None:
+def _session(
+    base: Path, sid: str, ago: timedelta, *, finished: bool = False, blocks: str = "{}", chat: bool = True
+) -> None:
     at = (datetime.now(UTC) - ago).strftime("%Y-%m-%dT%H:%M:%SZ")
     conn = sqlite3.connect(base / "pipeline.db")
     conn.execute(
