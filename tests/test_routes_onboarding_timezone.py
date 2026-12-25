@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob.timeutil import read_timezone_file
+from findajob.timeutil import local_tz, read_timezone_file
 from findajob.web.app import create_app
 
 SID = "test-onboarding-sid"
@@ -159,3 +159,10 @@ def test_the_too_long_flag_survives_the_timezone_step(client: TestClient) -> Non
     assert "too much text to process at once" in resp.text
     resp = client.post(f"/onboarding/timezone/{SID}/", data={"timezone": "Europe/Berlin", "voice_redact_failed": "2"})
     assert resp.headers["location"].endswith("?voice_redact_failed=2")
+
+
+def test_the_confirmed_zone_is_in_use_at_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No restart between setup and the first search (#1134)."""
+    monkeypatch.setenv("TZ", "UTC")
+    client.post(f"/onboarding/timezone/{SID}/", data={"timezone": "Europe/Berlin"})
+    assert local_tz() == "Europe/Berlin"

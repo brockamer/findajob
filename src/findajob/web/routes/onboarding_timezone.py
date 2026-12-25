@@ -18,6 +18,7 @@ from pathlib import Path
 from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Form, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from findajob.db import connect
@@ -99,4 +100,5 @@ async def post_timezone_step(
     candidate = timezone.strip()
     if is_valid_timezone(candidate):
         write_timezone_file(base, candidate)
+        await run_in_threadpool(request.app.state.live_zone.sync)  # in use from the next page on (#1134)
     return RedirectResponse(_next_url(session_id, voice_redact_failed), status_code=303)

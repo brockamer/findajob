@@ -11,6 +11,7 @@ import copy
 import os
 import shutil
 import sqlite3
+import time
 from pathlib import Path
 
 import fastapi.routing
@@ -20,6 +21,7 @@ from fastapi.datastructures import DefaultPlaceholder
 from findajob import config_loader
 from tests.db_template import db_template, migrate
 
+_TZNAME = time.tzname
 FIXTURES = Path(__file__).parent / "fixtures" / "config"
 
 
@@ -410,6 +412,19 @@ def _isolate_api_key_env():
         os.environ.pop(name, None)
         if value is not None:
             os.environ[name] = value
+
+
+@pytest.fixture(autouse=True)
+def _restore_time_zone():
+    """Put ``TZ`` and the C library's zone back: saving a time zone changes both for the process (#1134)."""
+    saved = os.environ.get("TZ")
+    yield
+    if os.environ.get("TZ") != saved or time.tzname != _TZNAME:
+        if saved is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = saved
+        time.tzset()
 
 
 @pytest.fixture

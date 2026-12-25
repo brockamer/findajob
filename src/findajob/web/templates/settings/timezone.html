@@ -10,18 +10,7 @@
     change it here if you move, travel, or picked the wrong one.
   </p>
 
-  <div class="rounded border border-slate-200 bg-slate-50 px-4 py-3 mb-4 text-sm text-slate-700">
-    <div>
-      Currently running in
-      <span class="font-mono font-medium">{{ active_tz }}</span>.
-    </div>
-    {% if pending_tz %}
-    <div class="mt-1 text-sky-800">
-      You picked <span class="font-mono font-medium">{{ pending_tz }}</span> —
-      restart your app to apply it.
-    </div>
-    {% endif %}
-  </div>
+  {% include "settings/_timezone_now.html" %}
 
   <form
     hx-post="/settings/timezone/"

@@ -138,6 +138,9 @@ gosu "$PUID:$PGID" python3 /app/scripts/seed_runtime_config.py >/dev/null
 gosu "$PUID:$PGID" python3 -m findajob.env_exec -- python3 /app/scripts/render_crontab.py \
     --input /app/scheduled-jobs.yaml >/app/crontab
 chmod 0644 /app/crontab
+# The web app writes a newly picked time zone into it and has supercronic read it
+# again (#1134, findajob.web.live_zone). It runs as the user that runs every job here.
+chown "$PUID:$PGID" /app/crontab
 
 # --- 7.5. Apply operator-picked timezone (#981) ---------------------------
 # Onboarding writes an IANA zone to $JSP_BASE/data/timezone. If present and
@@ -146,7 +149,9 @@ chmod 0644 /app/crontab
 # exits nonzero (and prints nothing) when there is no valid pick, in which case
 # we keep whatever TZ the deploy config set. Runs as the app user (the file is
 # owned by PUID:PGID). Both the backgrounded uvicorn and the exec'd supercronic
-# below inherit this exported TZ.
+# below inherit this exported TZ. A zone picked while they run needs no restart:
+# findajob.web.live_zone applies it to both (#1134), and relies on uvicorn being
+# started by this shell, which then becomes supercronic.
 if TZ_FROM_FILE="$(gosu "$PUID:$PGID" python3 /app/scripts/resolve_timezone.py 2>/dev/null)"; then
     export TZ="$TZ_FROM_FILE"
 fi

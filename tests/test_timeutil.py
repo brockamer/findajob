@@ -17,7 +17,6 @@ from findajob.timeutil import (
     day_window_start_utc,
     is_valid_timezone,
     local_zoneinfo,
-    pending_timezone,
     read_timezone_file,
     today_local,
     utc_str_to_local_date,
@@ -109,18 +108,6 @@ def test_read_timezone_file_invalid_zone_is_none(tmp_path: Path) -> None:
     assert read_timezone_file(tmp_path) is None
 
 
-def test_pending_timezone_returns_pick_when_it_differs(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("TZ", "America/New_York")
-    _write_tz(tmp_path, "Asia/Tokyo\n")
-    assert pending_timezone(tmp_path) == "Asia/Tokyo"
-
-
-def test_pending_timezone_none_when_pick_matches_active(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("TZ", "Asia/Tokyo")
-    _write_tz(tmp_path, "Asia/Tokyo\n")
-    assert pending_timezone(tmp_path) is None
-
-
 def test_is_valid_timezone_accepts_iana_zone() -> None:
     assert is_valid_timezone("America/Los_Angeles") is True
     assert is_valid_timezone("Asia/Tokyo") is True
@@ -176,8 +163,3 @@ def test_write_timezone_file_no_partial_write_on_invalid(tmp_path: Path) -> None
     with pytest.raises(ValueError):
         write_timezone_file(tmp_path, "Not/AZone")
     assert read_timezone_file(tmp_path) == "Asia/Tokyo"
-
-
-def test_pending_timezone_none_when_no_pick(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("TZ", "America/New_York")
-    assert pending_timezone(tmp_path) is None

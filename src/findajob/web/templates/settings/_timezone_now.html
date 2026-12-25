@@ -1,0 +1,6 @@
+{# The zone in use (#1134). When the schedule could not take it, the line speaks of the dates only.
+   oob: in the answer to Save, where it replaces the line at the top of the page. #}
+<div id="timezone-now"{% if oob %} hx-swap-oob="true"{% endif %} class="rounded border border-slate-200 bg-slate-50 px-4 py-3 mb-4 text-sm text-slate-700">
+  {% if schedule_ok %}findajob now uses{% else %}Your dates now use{% endif %}
+  <span class="font-mono font-medium">{{ active_tz }}</span>.
+</div>

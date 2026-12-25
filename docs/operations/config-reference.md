@@ -20,7 +20,7 @@ Two kinds of editor, both on the instance's web port. A changed file under `conf
 | `/settings/excluded-employers/` | `excluded_employers.yaml` |
 | `/settings/reject-reasons/` | `reject_reasons.yaml` |
 | `/settings/spend-ceiling/` | `spend_ceiling.txt` |
-| `/settings/timezone/` | `data/timezone` (applies after a restart) |
+| `/settings/timezone/` | `data/timezone` (applies at once) |
 | `/settings/connections/` | `data/connections.csv` upload and removal |
 | `/settings/gemini/` | `GEMINI_API_KEY` in `data/.env` |
 | `/settings/backup/` | the backup download |
@@ -284,7 +284,7 @@ Other config files that no other section of this page covers. All are optional, 
 | `business_sector_employers_reference.md` | nothing at run time; onboarding writes it as a reference of employer categories | `/config/` |
 | `companies_of_interest.txt` | the scorer's `company_tier` stamp (`findajob.tiers.resolve_tier`), one company name per line: an exact line match ignoring case gives `'tier1'`, else `'other'`, and `'unknown'` with no file. Nothing reads `company_tier` today | none; edit on disk |
 | `algora_orgs.txt` | the `algora-bounties` source, one org slug per line; it runs only when ticked at `/settings/active-sources/` | none; edit on disk |
-| `data/timezone` | the container's timezone, read at start | `/settings/timezone/` |
+| `data/timezone` | the container's timezone, read at start and whenever it changes | `/settings/timezone/` |
 
 ---
 

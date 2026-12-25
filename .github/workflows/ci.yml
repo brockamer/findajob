@@ -139,3 +139,6 @@ jobs:
 
       - name: Smoke — a container restart frees the prep it stopped (#1586)
         run: scripts/test_prep_restart.sh findajob:ci-smoke
+
+      - name: A new time zone applies without a restart (#1134)
+        run: scripts/test_timezone_live.sh findajob:ci-smoke

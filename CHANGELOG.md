@@ -79,6 +79,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Changed
 
+- **A new time zone counts at once.** When you pick another time zone in Settings, findajob now uses it right away for your dates and for the nightly search. Before, you had to restart findajob. (#1134)
 - **Restore from backup without a username and password is now two steps.** Enter your setup token first, then choose the backup file within 30 minutes. A script that restores this way now makes two requests; see the restore guide. No migration is required.
 - **findajob loads only its own settings from `data/.env`.** Any other line in that file is skipped, and so is a schedule, on/off switch, timeout, port or time zone that findajob cannot use. The container log says at start-up what it skipped. A restore follows the same rule for a `data/.env` inside a backup, and keeps the instance's own addresses, port and `config/paths.env`, and its sign-in when the backup has none.
 

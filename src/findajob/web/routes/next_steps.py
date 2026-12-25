@@ -97,7 +97,6 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
         return tile is not None and tile.enabled
 
     update = update_check.update_banner_state(request, background_tasks)
-    timezone = setup_reminders.timezone_reminder(request.cookies, base_root)
     sources = setup_reminders.sources_reminder(request.cookies)
     sources_empty = setup_reminders.sources_empty()
     # The slow reads come before the snapshot: the credit lookup is an HTTP call, cached for five
@@ -124,7 +123,6 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
                 now=now,
                 companies_root=request.app.state.companies_root,
                 update=update,
-                timezone=timezone,
                 budget=budget,
                 sources=sources,
                 when=lambda: decide.next_search_words(now),

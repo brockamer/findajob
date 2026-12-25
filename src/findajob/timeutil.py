@@ -108,7 +108,7 @@ def write_timezone_file(base: Path | str, zone: str) -> None:
 
     Mirrors the format :func:`read_timezone_file` parses (a single bare line),
     so the operator's pick round-trips through the same reader the boot path and
-    the restart-to-apply banner use. Raises :class:`ValueError` — writing
+    ``findajob.web.live_zone`` use. Raises :class:`ValueError` — writing
     nothing — when ``zone`` is blank or names an unresolvable zone, so a bad
     submission can never leave a half-written or invalid ``data/timezone`` on
     disk (the no-partial-write guarantee both #988 and #989 depend on). The
@@ -148,15 +148,3 @@ def read_timezone_file(base: Path | str) -> str | None:
             return None
         return candidate
     return None
-
-
-def pending_timezone(base: Path | str) -> str | None:
-    """The picked zone from ``data/timezone`` only when it differs from the
-    active :func:`local_tz` — i.e. a restart is still needed for it to take
-    effect. ``None`` when there is no pick, the pick is invalid, or it already
-    matches ``TZ``. Drives the dashboard "restart to apply" banner (#981).
-    """
-    picked = read_timezone_file(base)
-    if picked is None or picked == local_tz():
-        return None
-    return picked
