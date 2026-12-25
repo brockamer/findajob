@@ -441,6 +441,7 @@ def test_a_line_is_switched_only_when_this_run_found_its_board_gone(
     after = f"{ASHBY_ACME}  # Acme\n".encode()
     assert stack.feed.read_bytes() == (after if switched else before)
     assert fake.calls == ([("Acme", "lever", "acme")] if switched else [])
+    assert stack.row(LEVER_ACME) is not None  # not pruned: the filter, not a missing row, kept the line
 
 
 def test_workday_and_gem_are_never_resolved(stack: Stack) -> None:
