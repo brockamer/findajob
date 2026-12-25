@@ -13,11 +13,13 @@ import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import IO, Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from findajob import audit
+from findajob.paths import load_env
 from findajob.timeutil import local_tz
 from findajob.web import live_zone
 from findajob.web.app import create_app
@@ -175,15 +177,20 @@ def test_a_crontab_supercronic_refuses_is_never_written_or_signalled(
 def test_a_crontab_that_cannot_be_written_is_not_signalled(
     base: Path, monkeypatch: pytest.MonkeyPatch, crontab: Path, scheduler: subprocess.Popen[bytes]
 ) -> None:
-    def _no(*_a: object, **_k: object) -> int:
-        raise PermissionError
+    really_open = Path.open
+
+    def _read_only(self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> IO[Any]:
+        if self == crontab and mode != "r":
+            raise PermissionError
+        return really_open(self, mode, *args, **kwargs)
 
     zone = LiveZone(base)
     _pick(base, "Asia/Tokyo")
-    monkeypatch.setattr(Path, "write_text", _no)
+    monkeypatch.setattr(Path, "open", _read_only)
     zone.sync()
     assert not zone.schedule_follows() and scheduler.poll() is None
     assert _events(base)[-1]["reason"] == "crontab_not_written"
+    assert crontab.read_text() == CRONTAB
 
 
 def test_saving_again_after_a_failure_tries_again(
@@ -223,3 +230,19 @@ def test_a_file_changed_by_anything_applies_at_the_next_request(base: Path) -> N
     assert local_tz() == "UTC"
     client.get("/about/")
     assert local_tz() == "Asia/Tokyo"
+
+
+def test_a_zone_line_in_the_settings_file_does_not_undo_the_pick(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every scheduled job, and the first notification the web app sends, loads ``data/.env``."""
+    env = base / "data" / ".env"
+    env.write_text("TZ=America/New_York\nNTFY_TOPIC=example-topic\n", encoding="utf-8")
+    monkeypatch.setenv("NTFY_TOPIC", "")
+    (base / "data" / "timezone").write_text("Europe/Berlin\n", encoding="utf-8")
+    LiveZone(base).sync()
+
+    assert load_env(str(env)) == {"NTFY_TOPIC": "example-topic"}
+    assert local_tz() == "Europe/Berlin"
+
+    monkeypatch.delenv("TZ")
+    load_env(str(env))
+    assert local_tz() == "America/New_York"  # nothing else names a zone

@@ -140,7 +140,8 @@ gosu "$PUID:$PGID" python3 -m findajob.env_exec -- python3 /app/scripts/render_c
 chmod 0644 /app/crontab
 # The web app writes a newly picked time zone into it and has supercronic read it
 # again (#1134, findajob.web.live_zone). It runs as the user that runs every job here.
-chown "$PUID:$PGID" /app/crontab
+# Without it the schedule keeps its zone until the next start.
+chown "$PUID:$PGID" /app/crontab || true
 
 # --- 7.5. Apply operator-picked timezone (#981) ---------------------------
 # Onboarding writes an IANA zone to $JSP_BASE/data/timezone. If present and

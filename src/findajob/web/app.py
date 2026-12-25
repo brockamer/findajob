@@ -238,8 +238,8 @@ def create_app(
     from findajob.web.routes import onboarding_interview
 
     app.include_router(onboarding_interview.router)
-    # A time zone picked later applies without a restart (#1134). Innermost: only a request that passed
-    # the sign-in, the cross-site check and the restore gate looks at the file.
+    # A time zone picked later applies without a restart (#1134). Innermost: a request that the
+    # sign-in, the cross-site check or the restore gate refuses never gets here.
     app.state.live_zone = LiveZone(app.state.base_root)
     app.add_middleware(LiveZoneMiddleware, zone=app.state.live_zone)
     # Restore gate (innermost of the four, around the time zone check): while an in-app restore swaps the
