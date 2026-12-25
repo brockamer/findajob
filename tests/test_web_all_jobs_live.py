@@ -133,7 +133,7 @@ def test_the_page_has_one_poll_for_all_rows_with_its_conditions(base: Path, clie
     for condition in (
         "document.visibilityState === 'visible'",
         "!document.querySelector('dialog[open], details.menu[open]')",
-        "document.querySelector('.jrow[data-live]')",
+        "&& !!document.querySelector('.jrow[data-live]')]",  # htmx polls only when the filter gives exactly true
     ):
         assert condition in polls[0]
     assert "hx-push-url" not in html
