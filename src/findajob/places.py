@@ -26,7 +26,10 @@ def pack(first: str, others: Iterable[object]) -> str | None:
     cut = False
     for other in others:
         place = _clean(other)
-        if not place or place == CUT or place.casefold() in seen:
+        if place == CUT:  # the board's own "and more"
+            cut = True
+            continue
+        if not place or place.casefold() in seen:
             continue
         if len(kept) == MAX_OTHER_PLACES:
             cut = True
@@ -49,7 +52,8 @@ def is_cut(stored: str | None) -> bool:
 
 def others_text(first: str | None, stored: str | None) -> str:
     """The other places in one line: "New York, NY; Paris, France", with "and more" at the end of a cut list."""
-    return "; ".join([*_others(first, stored), *(["and more"] if is_cut(stored) else [])])
+    names = _others(first, stored)
+    return "; ".join([*names, "and more"] if names and is_cut(stored) else names)
 
 
 def summary(first: str | None, stored: str | None) -> str:

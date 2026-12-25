@@ -94,7 +94,8 @@ class AshbyAdapter:
     def _other_locations(posting: dict) -> list[object]:
         """The posting's second and later places (#1637). An odd answer gives none, never an error."""
         others = posting.get("secondaryLocations")
-        return [o.get("location") for o in others if isinstance(o, dict)] if isinstance(others, list) else []
+        found = [o.get("location") for o in others if isinstance(o, dict)] if isinstance(others, list) else []
+        return [place.get("name") if isinstance(place, dict) else place for place in found]
 
     def live_test(self, queries: list[str]) -> LiveTestResult:
         del queries

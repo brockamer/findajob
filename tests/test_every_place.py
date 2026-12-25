@@ -329,7 +329,7 @@ def _gem(feeds, locations: list) -> dict:
 
 
 def test_ashby_gives_every_place(feeds) -> None:
-    second = [{"location": "New York, NY", "address": {}}, {"location": "Paris, France", "address": {}}]
+    second = [{"location": "New York, NY", "address": {}}, {"location": {"name": "Paris, France"}}]
     row = _ashby(feeds, {"location": "London, UK", "secondaryLocations": second})
     assert _both(row) == ("London, UK", "New York, NY\nParis, France")
 
@@ -400,6 +400,22 @@ def test_a_long_list_never_hides_a_fitting_place(new_york, at: int) -> None:
     listed = [*STATES_AWAY[:at], "New York, NY", *STATES_AWAY[at:299]]
     stored = places.pack("London, UK", listed) or ""
     assert prefilter_score("Planner", "Acme", True, location="London, UK", other_locations=stored) == (None, None)
+
+
+@pytest.mark.parametrize("at", [34, 199], ids=lambda n: f"number {n + 1}")
+def test_a_fitting_place_in_a_full_list_is_read(new_york, at: int) -> None:
+    stored = places.pack("London, UK", [*STATES_AWAY[:at], "New York, NY", *STATES_AWAY[at:199]]) or ""
+    assert not places.is_cut(stored)
+    assert prefilter_score("Planner", "Acme", True, location="London, UK", other_locations=stored) == (None, None)
+
+
+def test_a_boards_own_and_more_counts_as_a_cut_list(new_york) -> None:
+    stored = places.pack("London, UK", ["…"]) or ""
+    assert prefilter_score("Planner", "Acme", True, location="London, UK", other_locations=stored) == (None, None)
+    assert (places.others_text("London, UK", stored), places.summary("London, UK", stored)) == ("", "London, UK")
+    assert (
+        places.others_text("London, UK", places.pack("London, UK", ["…", "Paris, France"])) == "Paris, France; and more"
+    )
 
 
 def test_a_fitting_place_in_a_name_that_was_cut_does_not_hide_the_job(new_york) -> None:
