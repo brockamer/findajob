@@ -76,6 +76,7 @@ class AshbyAdapter:
                             "company": clean_company(display_name),
                             "url": j.get("jobUrl", ""),
                             "location": loc,
+                            "other_locations": self._other_locations(j),
                             "source": self.source_label,
                             "description": j.get("descriptionHtml", "") or j.get("descriptionPlain", ""),
                         }
@@ -88,6 +89,12 @@ class AshbyAdapter:
                 log_event("ashby_fetch_error", slug=slug, error=str(e))
             time.sleep(0.3)
         return jobs
+
+    @staticmethod
+    def _other_locations(posting: dict) -> list[object]:
+        """The posting's second and later places (#1637). An odd answer gives none, never an error."""
+        others = posting.get("secondaryLocations")
+        return [o.get("location") for o in others if isinstance(o, dict)] if isinstance(others, list) else []
 
     def live_test(self, queries: list[str]) -> LiveTestResult:
         del queries

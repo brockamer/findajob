@@ -52,6 +52,7 @@ from datetime import date
 from typing import Literal
 from urllib.parse import parse_qsl, quote, urlencode
 
+from findajob import places
 from findajob.actions import CLOSED_JOBS_SQL, DASHBOARD_SCORE_MIN, OFFER_ACCEPTED_SQL
 from findajob.audit import log_event
 from findajob.prep_queue import order_sql, queued_sql
@@ -489,7 +490,7 @@ def _state_clauses(state: ListState) -> Where:
     out_params: list[object] = list(params)
     if state.q:
         pattern = f"%{_like_escape(state.q)}%"
-        cols = ("title", "company", "location", "user_notes")
+        cols = ("title", "company", "location", "other_locations", "user_notes")
         sql += " AND (" + " OR ".join(f"LOWER(jobs.{c}) LIKE LOWER(?) ESCAPE '\\'" for c in cols) + ")"
         out_params.extend([pattern] * len(cols))
     if state.people:
@@ -523,7 +524,8 @@ JD_LEN_SQL = (
 # ``applied_at``, ``set_aside`` and ``blocked`` are computed per row, ``blocked`` only for a
 # waitlisted one.
 _LIST_COLUMNS = (
-    "jobs.id, jobs.fingerprint, jobs.title, jobs.company, jobs.location, jobs.remote_status, "
+    "jobs.id, jobs.fingerprint, jobs.title, jobs.company, jobs.location, jobs.other_locations, "
+    "jobs.remote_status, "
     "jobs.relevance_score, jobs.llm_relevance_score, jobs.scored_by, "
     "jobs.stage, jobs.stage_updated, jobs.created_at, jobs.synthetic, jobs.dupe_of, "
     "jobs.comp_estimate, jobs.known_contacts, jobs.user_notes, jobs.strengths_alignment, jobs.ai_notes, "
@@ -844,7 +846,7 @@ def _extra(
     applied_days: Mapping[str, date] | None = None,
 ) -> str:
     if name == "place":
-        place = (row["location"] or "").strip()
+        place = places.summary(row["location"], row["other_locations"])
         mode = job_story.work_mode(row["remote_status"], row["location"])
         return " · ".join(p for p in (place, mode) if p)
     if name == "pay":

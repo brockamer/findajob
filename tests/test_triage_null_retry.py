@@ -26,6 +26,7 @@ CREATE TABLE jobs (
     title TEXT NOT NULL,
     company TEXT NOT NULL DEFAULT '',
     location TEXT DEFAULT '',
+    other_locations TEXT,
     raw_jd_text TEXT,
     relevance_score INTEGER,
     interview_likelihood INTEGER,

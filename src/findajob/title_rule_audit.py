@@ -218,6 +218,7 @@ class Candidate:
     location: str
     jd: str
     rule: Rule
+    other_locations: str = ""
 
 
 def is_title_reject(scored: Mapping[str, object], completion: object | None) -> bool:
@@ -266,7 +267,7 @@ def find_candidates(
         return []
     marks = ",".join("?" * len(job_ids))
     rows = conn.execute(
-        "SELECT id, title, company, location, raw_jd_text FROM jobs "
+        "SELECT id, title, company, location, raw_jd_text, other_locations FROM jobs "
         f"WHERE id IN ({marks}) AND COALESCE(synthetic, 0) = 0 AND COALESCE(dupe_of, '') = '' "
         "AND stage = 'scored' AND relevance_score = 1 AND scored_by = 'prefilter_stage1'",
         tuple(job_ids),
@@ -277,11 +278,14 @@ def find_candidates(
         row = by_id.get(job_id)
         if row is None:
             continue
-        _, title, company, location, jd = row
+        _, title, company, location, jd, others = row
+        others = others or ""
         hiding = rules_hiding(title, rules, suppressors, exceptions)
-        if len(hiding) != 1 or not jd_is_usable(jd) or not passes_after_title(company or "", location or ""):
+        if len(hiding) != 1 or not jd_is_usable(jd):
             continue
-        out.append(Candidate(job_id, title, company or "", location or "", jd, hiding[0]))
+        if not passes_after_title(company or "", location or "", others):
+            continue
+        out.append(Candidate(job_id, title, company or "", location or "", jd, hiding[0], others))
     return out
 
 
@@ -354,7 +358,12 @@ def run_audit(
     for cand in chosen:
         try:
             scored, latency_ms, completion = score_job_llm(
-                cand.title, cand.company, cand.location, cand.jd, candidate_profile
+                cand.title,
+                cand.company,
+                cand.location,
+                cand.jd,
+                candidate_profile,
+                other_locations=cand.other_locations,
             )
             model = completion.model if completion is not None else role_model("job_scorer")
             log_call(
@@ -424,7 +433,7 @@ def _restore_good_matches(conn: sqlite3.Connection, rule: Rule) -> tuple[int, in
     config_loader._reset_cache()
     rows = conn.execute(
         _LIVE_CHECKS_SQL + "SELECT j.id, j.title, j.company, j.location, j.raw_jd_text, v.audit_result, "
-        "j.archived_at, v.audit_score FROM live v JOIN jobs j ON j.id = v.job_id "
+        "j.archived_at, v.audit_score, j.other_locations FROM live v JOIN jobs j ON j.id = v.job_id "
         f"WHERE v.category = ? AND v.pattern = ? AND {_RESTORABLE_JOB_SQL} "
         "ORDER BY v.checked_at, v.id",
         (_NO_WINDOW, rule[0], rule[1]),
@@ -432,11 +441,13 @@ def _restore_good_matches(conn: sqlite3.Connection, rule: Rule) -> tuple[int, in
     latest = {r[0]: r for r in rows}  # ascending order, so the last check of a job wins
     restored = 0
     unverified = 0
-    for job_id, title, company, location, jd, audit_result, archived_at, audit_score in latest.values():
+    for job_id, title, company, location, jd, audit_result, archived_at, audit_score, others in latest.values():
         if audit_score < DASHBOARD_SCORE_MIN:  # the latest answer is not a good match
             continue
         try:
-            outcome = prefilter_score(title, company or "", jd_is_usable(jd), location=location or "")
+            outcome = prefilter_score(
+                title, company or "", jd_is_usable(jd), location=location or "", other_locations=others or ""
+            )
         except config_loader.ConfigError:
             unverified += 1  # cannot verify the rules now in force, so the job stays hidden
             continue

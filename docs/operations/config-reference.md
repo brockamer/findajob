@@ -205,7 +205,10 @@ listed, is below), and every doubtful reading passes to the scorer. Because of t
   US (`Americas`, `North America`) passes when the list includes the US.
 - A two-letter code is a US state only after a comma (`Austin, TX`) and only when the
   list includes the US. `LA` alone, `SF / LA` and `IN-OFFICE` name no state.
-- A posting with several locations passes if any of them is covered.
+- A posting with several locations passes if any of them is covered. That includes the
+  other places an Ashby, Lever, Workday or Gem board lists for the job (`jobs.other_locations`,
+  #1637): the gate reads each place on its own and scores the job 2 only when none passes.
+  The scorer prompt names them too.
 - A remote posting passes if it is in a listed country. `Remote - India` against a
   US list scores 2.
 - **A commute area that crosses a state line needs one line per state.** A metro on

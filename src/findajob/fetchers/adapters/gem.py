@@ -169,7 +169,8 @@ class GemAdapter:
             )
             detail = (detail_data or {}).get("oatsExternalJobPosting") or {}
 
-            location = self._extract_location(detail.get("locations") or posting.get("locations") or [])
+            locations = detail.get("locations") or posting.get("locations") or []
+            location = self._extract_location(locations)
 
             rows.append(
                 {
@@ -177,6 +178,9 @@ class GemAdapter:
                     "company": company,
                     "url": url,
                     "location": location,
+                    "other_locations": [
+                        self._extract_location([loc]) for loc in locations[1:] if isinstance(loc, dict)
+                    ],
                     "source": self.source_label,
                     "description": detail.get("descriptionHtml", ""),
                 }

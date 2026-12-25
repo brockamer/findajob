@@ -13,6 +13,7 @@ import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
 
+from findajob import places
 from findajob.audit import log_event
 from findajob.classification import jd_is_usable
 from findajob.cost_tracking import billed_error_model
@@ -155,6 +156,8 @@ def score_job(
     jd_text: str,
     candidate_profile: str = "",
     feedback_block: str = "",
+    *,
+    other_locations: str = "",
 ) -> tuple[dict[str, object], int, CompletionResult | None]:
     """Score a job via deterministic prefilter, then LLM if needed.
 
@@ -166,6 +169,7 @@ def score_job(
         candidate_profile: Contents of profile.md for the LLM prompt.
         feedback_block: A rejection-history block for the prompt. No live caller sends one
             (#1391); the #1331 eval passes ``format_feedback_block`` output to measure it.
+        other_locations: The job's stored ``other_locations``: one place per line (#1637).
 
     Returns:
         Tuple of ``(score_dict, latency_ms, completion_result)``.
@@ -178,13 +182,20 @@ def score_job(
     usable = jd_is_usable(jd_text)
 
     # Stage 1, location gate, Stage 2: deterministic pre-filter — no LLM call
-    pre, reason = prefilter_score(title, company, usable, location=location)
+    pre, reason = prefilter_score(title, company, usable, location=location, other_locations=other_locations)
     if pre is not None:
         log_event("score_prefilter", title=title, company=company, reason=reason, score=pre.get("relevance_score"))
         return pre, 0, None
 
     return _score_with_llm(
-        title, company, location, jd_text, candidate_profile, feedback_block, title_rule_fallback=True
+        title,
+        company,
+        location,
+        jd_text,
+        candidate_profile,
+        feedback_block,
+        title_rule_fallback=True,
+        other_locations=other_locations,
     )
 
 
@@ -194,6 +205,8 @@ def score_job_llm(
     location: str,
     jd_text: str,
     candidate_profile: str = "",
+    *,
+    other_locations: str = "",
 ) -> tuple[dict[str, object], int, CompletionResult | None]:
     """Score a job with the LLM only: no prefilter, no location gate, no Stage 1.5 title fallback.
 
@@ -205,7 +218,16 @@ def score_job_llm(
         Tuple of ``(score_dict, latency_ms, completion_result)`` as for ``score_job``;
         ``completion_result`` is ``None`` only for a scorer error that never billed (no prefilter runs).
     """
-    return _score_with_llm(title, company, location, jd_text, candidate_profile, "", title_rule_fallback=False)
+    return _score_with_llm(
+        title,
+        company,
+        location,
+        jd_text,
+        candidate_profile,
+        "",
+        title_rule_fallback=False,
+        other_locations=other_locations,
+    )
 
 
 def _score_with_llm(
@@ -217,6 +239,7 @@ def _score_with_llm(
     feedback_block: str,
     *,
     title_rule_fallback: bool,
+    other_locations: str,
 ) -> tuple[dict[str, object], int, CompletionResult | None]:
     """Stage 3: the LLM call, validation and normalisation shared by ``score_job`` and ``score_job_llm``.
 
@@ -231,7 +254,7 @@ def _score_with_llm(
     # (#1217; omitted when config/target_locations.txt is absent) and the
     # rejection-history feedback block — content that is stable across every scoring call
     # within a session. The prompt argument carries only the per-job tail
-    # (title, company, location, JD). The split helps only when the scorer's
+    # (title, company, every location, JD). The split helps only when the scorer's
     # model honours cache_control (Anthropic models do); on other models it is
     # harmless.
     effective_jd = jd_text if usable else "[Job description unavailable — score from title and company only]"
@@ -240,10 +263,12 @@ def _score_with_llm(
         "\nTARGET LOCATIONS (config/target_locations.txt):\n" + "".join(f"- {t}\n" for t in targets) if targets else ""
     )
     cached_prefix = f"CANDIDATE PROFILE:\n{candidate_profile}\n{target_block}{feedback_block}\n\n---\n\n"
+    others = "; ".join(places.unpack(other_locations))
+    others_line = f"Other locations for this job: {others}\n" if others else ""
     job_tail = (
         f"Evaluate this job posting for the candidate described above.\n"
         f"Job: {title} at {company}\n"
-        f"Location: {location}\n"
+        f"Location: {location}\n{others_line}"
         f"JD:\n{effective_jd[:6000]}"
     )
 
