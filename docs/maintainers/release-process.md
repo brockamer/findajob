@@ -9,7 +9,11 @@ Two GitHub Actions workflows do the mechanical work once a tag is pushed:
 - [`.github/workflows/create-release.yml`](../../.github/workflows/create-release.yml)
   generates a GitHub Release page with auto-generated notes, prepending an
   "Action required before upgrade" section that surfaces any PRs labeled
-  `migration-required` in the range.
+  `migration-required` in the range. The range is the commits between the previous
+  version tag and the new one, never a date, so a maintenance release cut in between
+  hides nothing (#1434). A PR that shipped early through a separate backport PR is
+  listed again by the next release from `main`. If the PR query fails, the workflow
+  stops before it creates the release; re-run it.
 
 Everything in this doc assumes those two workflows remain in place. If they
 change, update this doc in the same commit.
