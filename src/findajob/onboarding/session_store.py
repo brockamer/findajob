@@ -211,7 +211,11 @@ def add_turn_cost(db: sqlite3.Connection, session_id: str, usage: dict) -> None:
 
 
 def find_active(
-    db: sqlite3.Connection, *, max_age_hours: int = 24, unless_finished_since: bool = False
+    db: sqlite3.Connection,
+    *,
+    max_age_hours: int = 24,
+    unless_finished_since: bool = False,
+    with_messages: bool = False,
 ) -> Session | None:
     """Return the most recently active un-completed session, or ``None``.
 
@@ -224,10 +228,12 @@ def find_active(
       so a user who walked away days ago doesn't see an outdated affordance
     - with ``unless_finished_since``: no session was completed after its last
       turn, so an abandoned interview isn't offered over a newer setup (#1430)
+    - with ``with_messages``: a session nobody chatted in is passed over, so
+      it can't hide an older interview (#1430)
 
     Sessions with ``error_state`` set are still returned: the user can
-    retry from the chat page. Empty-history sessions are also returned —
-    they may have a /start error worth seeing.
+    retry from the chat page. Without ``with_messages``, empty-history sessions
+    are also returned — they may have a /start error worth seeing.
     """
     # ``datetime()`` on both sides: the stored ISO text ("…T…Z") sorts after SQLite's own format on the same day.
     finished = """AND NOT EXISTS (SELECT 1 FROM onboarding_sessions AS done
@@ -238,6 +244,7 @@ def find_active(
             WHERE completed_at IS NULL
               AND datetime(last_turn_at) >= datetime('now', ?)
               {finished if unless_finished_since else ""}
+              {"AND history_json != '[]'" if with_messages else ""}
             ORDER BY last_turn_at DESC
             LIMIT 1""",
         (f"-{max_age_hours} hours",),

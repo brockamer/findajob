@@ -817,8 +817,9 @@ Group 1 — **Identity** (emit all five back-to-back, then pause):
    **If the user doesn't want notifications**, don't suggest a topic again. Say:
    "OK, no phone notifications. You can still see them all on the Notifications page
    in findajob." Then emit this file with exactly `your-ntfy-topic` as its body.
-   findajob reads that one name as "no topic" and sends nothing. Never write that
-   name in your message to the user. findajob does send to every other topic, so
+   findajob reads that one name as "no topic" and sends nothing. Outside the
+   FILE block, never write that name to the user; in the group summary say "no phone
+   notifications" instead of a topic. findajob does send to every other topic, so
    never call a topic unused, dormant or a placeholder.
 
 Group 2 — **Targeting** (emit applicable files back-to-back, then pause):

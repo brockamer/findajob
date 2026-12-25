@@ -105,15 +105,9 @@ def _active_session_for_index(request: Request) -> Session | None:
     except sqlite3.Error:
         return None
     try:
-        active = find_active(conn, max_age_hours=RESUME_WINDOW_HOURS, unless_finished_since=True)
-        # A session row the user created by clicking Start
-        # (/onboarding/interview/start) but never chatted in satisfies
-        # find_active's filter (no completed_at, recent last_turn_at) but has
-        # history=[]. The resume banner should only fire when the user has
-        # actually started chatting.
-        if active is not None and not active.history:
-            active = None
-        return active
+        # with_messages: clicking Start makes a session before any chat. That one must neither
+        # raise the resume banner nor hide an older interview behind it.
+        return find_active(conn, max_age_hours=RESUME_WINDOW_HOURS, unless_finished_since=True, with_messages=True)
     except sqlite3.Error:
         return None
     finally:

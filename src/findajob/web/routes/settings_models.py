@@ -234,10 +234,11 @@ def _total_sentence(rows: list[Row]) -> str:
 def _still_paid_sentence(rows: list[Row]) -> str | None:
     """While free mode is on: which steps on the page still cost money, by their names there (#1430).
 
-    Only steps that findajob starts (``free_mode.KIND_ROLES``) and the podcast voices: a role file that
+    Only steps that findajob starts (``free_mode.KIND_ROLES``), the writing-sample step of setup, which
+    has no launch of its own, and the podcast voices: a role file that
     nothing calls costs nothing, and free mode skips the posting tidier (``posting_tidy.available``).
     """
-    started = frozenset().union(*KIND_ROLES.values()) | {TTS_KEY}
+    started = frozenset().union(*KIND_ROLES.values()) | {"voice_processor", TTS_KEY}
     steps = [r.label for r in rows if r.paid and not r.model_unavailable and r.role in started]
     return MSG_STILL_PAID.format(steps=", ".join(steps)) if steps else None
 

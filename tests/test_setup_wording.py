@@ -143,13 +143,13 @@ def test_an_interview_stopped_by_the_daily_limit_can_be_resumed_the_next_day(
         assert "6 days ago" in page
 
 
-def _session(base: Path, sid: str, ago: timedelta, *, finished: bool = False, blocks: str = "{}") -> None:
+def _session(base: Path, sid: str, ago: timedelta, *, finished: bool = False, blocks: str = "{}", chat: bool = True) -> None:
     at = (datetime.now(UTC) - ago).strftime("%Y-%m-%dT%H:%M:%SZ")
     conn = sqlite3.connect(base / "pipeline.db")
     conn.execute(
         "INSERT INTO onboarding_sessions (id, history_json, captured_blocks_json, started_at, last_turn_at,"
         " completed_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (sid, '[{"role": "user", "content": "hi"}]', blocks, at, at, at if finished else None),
+        (sid, '[{"role": "user", "content": "hi"}]' if chat else "[]", blocks, at, at, at if finished else None),
     )
     conn.commit()
     conn.close()
@@ -162,6 +162,19 @@ def test_an_old_interview_is_not_offered_after_a_newer_setup(
     _session(base, "left", timedelta(days=3))
     _session(base, "done", finished_ago, finished=True)
     assert ("/onboarding/interview/left" in client.get("/onboarding/").text) is offered
+
+
+def test_a_new_interview_without_a_message_does_not_hide_the_old_one(client: TestClient, base: Path) -> None:
+    _session(base, "left", timedelta(days=3))
+    _session(base, "new", timedelta(minutes=1), chat=False)
+    assert "/onboarding/interview/left" in client.get("/onboarding/").text
+
+
+def test_start_does_not_reopen_an_interview_older_than_a_finished_setup(client: TestClient, base: Path) -> None:
+    _session(base, "left", timedelta(hours=30))
+    _session(base, "done", timedelta(hours=5), finished=True)
+    resp = client.post("/onboarding/interview/start")
+    assert resp.status_code == 303 and not resp.headers["location"].endswith("/left")
 
 
 @pytest.mark.parametrize(("ago", "reused"), [(timedelta(hours=47), True), (timedelta(hours=49), False)])
@@ -350,6 +363,8 @@ def test_the_name_the_interviewer_writes_for_no_notifications_sends_nothing(monk
         ("Disabled\n", NO_NTFY_TOPIC),
         (f"`{NO_NTFY_TOPIC}`", NO_NTFY_TOPIC),
         ("NTFY_TOPIC=off", NO_NTFY_TOPIC),
+        ("`NTFY_TOPIC=off`", NO_NTFY_TOPIC),
+        ('`"none"`', NO_NTFY_TOPIC),
         ("findajob-jane-202604", "findajob-jane-202604"),
         ("no-spam-please-4821", "no-spam-please-4821"),
     ],
