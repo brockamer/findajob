@@ -43,7 +43,6 @@ from tests.title_rule_seed import seed_flagged, write_rules
 Setup = Callable[[Path, pytest.MonkeyPatch, dict[str, Path]], None]
 
 SENDER = "hr@example.org"
-ZONE = "Asia/Tokyo"
 SEEDED_VERSIONS = ("9.8.7", "9.9.0")
 SUBJECT = "Update on your application"
 OPEN_ENDED = "Operations Coordinator."
@@ -80,7 +79,6 @@ MARKERS: dict[str, tuple[str, ...]] = {
     "setup": (
         "Choose where findajob looks for jobs",
         "Set a monthly budget",
-        "New time zone waiting",
         "setup item",
     ),
     "empty": ("All done for today.", "Your first search hasn't run yet.", "findajob is searching now."),
@@ -357,16 +355,13 @@ def _update(base: Path, mp: pytest.MonkeyPatch, _cfg: dict[str, Path]) -> None:
     mp.setattr(update_check, "update_banner_state", lambda request, background_tasks: banner)
 
 
-def _setup_items(*, sources: bool, budget: bool, zone: bool) -> Setup:
+def _setup_items(*, sources: bool, budget: bool) -> Setup:
     def setup(base: Path, mp: pytest.MonkeyPatch, cfg: dict[str, Path]) -> None:
         _quiet(base)
         if sources:
             cfg["sources"].unlink()
         if budget:
             cfg["ceiling"].unlink()
-        if zone:
-            mp.setenv("TZ", "America/New_York")
-            (base / "data" / "timezone").write_text(ZONE + "\n", encoding="utf-8")
 
     return setup
 
@@ -747,54 +742,31 @@ VARIANTS: tuple[Variant, ...] = (
     # setup cards, alone and grouped
     Variant(
         "setup-sources-alone",
-        _setup_items(sources=True, budget=False, zone=False),
+        _setup_items(sources=True, budget=False),
         _kinds("setup", "empty"),
         (
             "Choose where findajob looks for jobs",
             "It is using its starting list of job sites.",
             "Set up",
         ),
-        ("setup item", "Set a monthly budget", "New time zone waiting", "adapter"),
+        ("setup item", "Set a monthly budget", "adapter"),
     ),
     Variant(
         "setup-budget-alone",
-        _setup_items(sources=False, budget=True, zone=False),
+        _setup_items(sources=False, budget=True),
         _kinds("setup", "empty"),
         ("Set a monthly budget", "Nothing limits spending yet.", "Set up"),
-        ("setup item", "Choose where findajob looks", "New time zone waiting", "spend ceiling"),
-    ),
-    Variant(
-        "setup-time-zone-alone",
-        _setup_items(sources=False, budget=False, zone=True),
-        _kinds("setup", "empty"),
-        (
-            "New time zone waiting",
-            "Your new time zone starts after the next update.",
-            "Time zone settings",
-        ),
-        ("setup item", "Set a monthly budget", "Choose where findajob looks", "Tokyo"),
-        (ZONE, "Tokyo", "America/New_York"),
+        ("setup item", "Choose where findajob looks", "spend ceiling"),
     ),
     Variant(
         "setup-one-more-waiting",
-        _setup_items(sources=True, budget=True, zone=False),
+        _setup_items(sources=True, budget=True),
         _kinds("setup", "empty"),
         (
             "Choose where findajob looks for jobs",
             "It is using its starting list of job sites. One more setup item is waiting.",
         ),
-        ("Set a monthly budget", "Nothing limits spending yet.", "Two more setup items", "New time zone waiting"),
-    ),
-    Variant(
-        "setup-two-more-waiting",
-        _setup_items(sources=True, budget=True, zone=True),
-        _kinds("setup", "empty"),
-        (
-            "Choose where findajob looks for jobs",
-            "It is using its starting list of job sites. Two more setup items are waiting.",
-        ),
-        ("One more setup item", "Set a monthly budget", "New time zone waiting", "Tokyo"),
-        (ZONE, "Tokyo"),
+        ("Set a monthly budget", "Nothing limits spending yet."),
     ),
     # empty states
     Variant(
@@ -947,7 +919,6 @@ def test_no_state_shows_money_versions_codes_or_internal_words(
     assert not _INTERNAL_RE.search(text), (variant.name, _INTERNAL_RE.search(text))
     assert "[SPEC]" not in html, variant.name
     assert SENDER not in html, variant.name
-    assert ZONE not in html and "Tokyo" not in html, variant.name
     for version in SEEDED_VERSIONS:
         assert version not in html, (variant.name, version)
 

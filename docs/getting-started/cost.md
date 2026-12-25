@@ -100,7 +100,7 @@ Free mode runs part of findajob on OpenRouter's free models, which bill $0. It i
 - **Posting tidier.** Free mode skips it: postings show in the plain layout and no call is made, so it costs nothing there.
 - **Quality.** A free model can be weaker than the default for the same step. Compare a few results before you rely on it.
 
-The monthly spend ceiling counts only what OpenRouter bills, so free calls do not move it. While the ceiling is reached, free-mode calls are refused too, because the ceiling check runs before the free-mode check. To go back, click **Switch back to paid models** on `/settings/models/` or in the pause banner. Your own model choices on that page are kept while free mode is on and apply again afterwards.
+The monthly spend ceiling counts only what OpenRouter bills, so free calls do not move it. While the ceiling is reached, free-mode calls are refused too, because the ceiling check runs before the free-mode check. To go back, click **Switch back to paid models** on `/settings/models/` or in the pause banner. During setup, the same button is on the first setup page. While free mode is on, `/settings/models/` names the steps that still use paid models, and the spending cap pages say that their recommended amounts are for paid models. Your own model choices on `/settings/models/` are kept while free mode is on and apply again afterwards.
 
 ---
 

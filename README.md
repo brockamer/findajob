@@ -114,7 +114,7 @@ This gets you from an empty machine to a running findajob. Allow 15 minutes for 
 
 ## What it costs
 
-OpenRouter bills you directly for the AI calls. findajob adds no charge. Google bills Gemini podcast audio separately. Most of the cost comes from the applications that you prepare. The setup interview costs $3 to $6 one time. You can set a monthly spending limit at `/settings/spend-ceiling/`. [`docs/getting-started/cost.md`](docs/getting-started/cost.md) gives estimates by how much you use findajob.
+OpenRouter bills you directly for the AI calls. findajob adds no charge. Google bills Gemini podcast audio separately. Most of the cost comes from the applications that you prepare. The setup interview costs $3 to $6 one time, or nothing in free mode. You can set a monthly spending limit at `/settings/spend-ceiling/`. [`docs/getting-started/cost.md`](docs/getting-started/cost.md) gives estimates by how much you use findajob.
 
 **Free mode** is off by default. When it is on, these steps use OpenRouter's free models: job scoring, the briefing, the fit analysis, the tailored resume and its change review, the recruiter review, the setup interview and the clean-up of your writing samples. Free models stop after a daily limit. Then the work pauses and nothing fails. Free models can keep or learn from what you send them, and findajob tells you this before it turns free mode on. Company research, outreach drafts, the cover letter and interview prep still need credit, so a full application is not free. Turn free mode on or off at `/settings/models/`.
 

@@ -83,6 +83,8 @@ def load_env(path: str | None = None) -> dict[str, str]:
 
     Only the settings in :mod:`findajob.env_settings` are loaded; any other line is
     skipped. ``findajob.env_exec`` names the skipped ones in the start-up log.
+    ``TZ`` is loaded only when it is not set: a time zone picked in Settings is in the
+    environment already, and a ``TZ`` line in the file must not undo it (#1134).
 
     Lives here because path/config resolution is the same domain — both
     derive from BASE and read from disk to populate runtime state.
@@ -97,6 +99,8 @@ def load_env(path: str | None = None) -> dict[str, str]:
     except FileNotFoundError:
         return {}
     env, _skipped = accepted(env)
+    if "TZ" in os.environ:
+        env.pop("TZ", None)
     os.environ.update(env)
     return env
 

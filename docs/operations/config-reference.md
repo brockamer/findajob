@@ -20,7 +20,7 @@ Two kinds of editor, both on the instance's web port. A changed file under `conf
 | `/settings/excluded-employers/` | `excluded_employers.yaml` |
 | `/settings/reject-reasons/` | `reject_reasons.yaml` |
 | `/settings/spend-ceiling/` | `spend_ceiling.txt` |
-| `/settings/timezone/` | `data/timezone` (applies after a restart) |
+| `/settings/timezone/` | `data/timezone` (applies at once) |
 | `/settings/connections/` | `data/connections.csv` upload and removal |
 | `/settings/gemini/` | `GEMINI_API_KEY` in `data/.env` |
 | `/settings/backup/` | the backup download |
@@ -284,7 +284,7 @@ Other config files that no other section of this page covers. All are optional, 
 | `business_sector_employers_reference.md` | nothing at run time; onboarding writes it as a reference of employer categories | `/config/` |
 | `companies_of_interest.txt` | the scorer's `company_tier` stamp (`findajob.tiers.resolve_tier`), one company name per line: an exact line match ignoring case gives `'tier1'`, else `'other'`, and `'unknown'` with no file. Nothing reads `company_tier` today | none; edit on disk |
 | `algora_orgs.txt` | the `algora-bounties` source, one org slug per line; it runs only when ticked at `/settings/active-sources/` | none; edit on disk |
-| `data/timezone` | the container's timezone, read at start | `/settings/timezone/` |
+| `data/timezone` | the container's timezone, read at start and whenever it changes | `/settings/timezone/` |
 
 ---
 
@@ -442,7 +442,7 @@ See `docs/getting-started/api-keys.md` for per-feed sign-up walkthroughs.
 
 API keys and secrets. `data/.env.example` is the template. The block below also lists variables that file does not carry (`FINDAJOB_WATCHTOWER_HTTP_URL` and `FINDAJOB_WATCHTOWER_HTTP_TOKEN`, read by `findajob.web.watchtower`).
 
-findajob loads only the settings it knows from this file: the ones in this section, the per-job `FINDAJOB_<JOB>_SCHEDULE` and `FINDAJOB_<JOB>_ENABLED` overrides, `FINDAJOB_TRIAGE_TIMEOUT`, `FINDAJOB_DETECT_REJECTIONS_TIMEOUT`, `FINDAJOB_INTERNAL_PORT` and `TZ`. The full list is `src/findajob/env_settings.py`. Any other line is skipped, and so is a schedule, on/off switch, timeout, port, time zone or Watchtower address findajob cannot use; the default then applies. The container log says at start-up which settings it skipped and never shows a value. A line whose name does not look like a setting is mentioned without its name, in case it is a pasted key. Put any other variable the container needs, such as `HTTPS_PROXY`, in the `environment:` block of `compose.yaml`.
+findajob loads only the settings it knows from this file: the ones in this section, the per-job `FINDAJOB_<JOB>_SCHEDULE` and `FINDAJOB_<JOB>_ENABLED` overrides, `FINDAJOB_TRIAGE_TIMEOUT`, `FINDAJOB_DETECT_REJECTIONS_TIMEOUT`, `FINDAJOB_INTERNAL_PORT` and `TZ`. The full list is `src/findajob/env_settings.py`. For the web app and the scheduled jobs, a `TZ` line counts only while no time zone is set another way: the one picked in Settings or in setup comes first, then `TZ` from `compose.yaml`. Any other line is skipped, and so is a schedule, on/off switch, timeout, port, time zone or Watchtower address findajob cannot use; the default then applies. The container log says at start-up which settings it skipped and never shows a value. A line whose name does not look like a setting is mentioned without its name, in case it is a pasted key. Put any other variable the container needs, such as `HTTPS_PROXY`, in the `environment:` block of `compose.yaml`.
 
 ```bash
 OPENROUTER_API_KEY=sk-or-...

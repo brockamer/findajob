@@ -32,7 +32,7 @@ If the stack has no sign-in yet, the page first asks you to set the login passwo
 
 **Step 3 — Upload LinkedIn connections.** The terminal step; it writes the `data/.onboarding-complete` sentinel. Upload your `Connections.csv` from a LinkedIn data export — findajob uses it to find people in your network at companies a job was posted by, and drafts outreach. Skippable; the explainer on the page walks through the export procedure. Headers are validated strictly against the canonical LinkedIn shape, so if your export has a `Notes:` preamble at the top, delete those lines before uploading (the error message reminds you). On upload or Skip, you land on Next steps.
 
-Cost runs ~$3-6 per onboarding even with prompt caching enabled (the system prompt is cached server-side at OpenRouter so subsequent turns are billed at ~10% of the system tokens, but voice-samples emission and the cumulative chat history dominate the bill in long interviews).
+With free models on, the interview costs nothing, and the page says so. On paid models, cost runs ~$3-6 per onboarding even with prompt caching enabled (the system prompt is cached server-side at OpenRouter so subsequent turns are billed at ~10% of the system tokens, but voice-samples emission and the cumulative chat history dominate the bill in long interviews).
 
 **Manual:** Skip the interview and edit the config files by hand. See [`config-reference.md`](../operations/config-reference.md) for the file-by-file walkthrough — which fields matter most, which have sensible defaults, and which you can safely leave blank.
 
@@ -46,7 +46,7 @@ Run the health check against your running stack.
 docker compose exec -u 1000 scheduler python3 /app/scripts/notify.py health-check   # your PUID for 1000
 ```
 
-**Expected:** no output and no notification (a healthy stack is silent). When the check finds issues it sends one notification, which lands on your ntfy topic and on `/notifications/`, listing `WARN` / `ERROR` lines that point at what's not wired yet. Each alert is documented in [`../troubleshooting.md`](../troubleshooting.md). A freshly-started container with no triage run yet will report `WARN: pipeline_complete not seen in last 25h` — that's normal; it clears after the first scheduled triage at 00:00 in the stack's configured `TZ` (default `UTC`; set `FINDAJOB_TZ` in the stack `.env`, which compose maps to `TZ`; the timezone you pick at onboarding or at `/settings/timezone/` is saved to `data/timezone` and wins after a restart).
+**Expected:** no output and no notification (a healthy stack is silent). When the check finds issues it sends one notification, which lands on your ntfy topic and on `/notifications/`, listing `WARN` / `ERROR` lines that point at what's not wired yet. Each alert is documented in [`../troubleshooting.md`](../troubleshooting.md). A freshly-started container with no triage run yet will report `WARN: pipeline_complete not seen in last 25h` — that's normal; it clears after the first scheduled triage at 00:00 in the stack's configured `TZ` (default `UTC`; set `FINDAJOB_TZ` in the stack `.env`, which compose maps to `TZ`; the timezone you pick at onboarding or at `/settings/timezone/` is saved to `data/timezone` and wins at once).
 
 ## 4. Gmail job-alert ingestion (optional) → [`gmail.md`](gmail.md)
 

@@ -1,4 +1,4 @@
-"""The setup reminders: three conditions about how this install is set up (#603, #671, #981).
+"""The setup reminders: two conditions about how this install is set up (#603, #671).
 
 The board banners (``routes/board.py``) and the Next steps page (#1404) share these functions, so
 a reminder the user dismissed on one does not come back on the other. Each takes the request's
@@ -8,11 +8,9 @@ cookies as a plain mapping and reads the dismissal cookie the banner sets. A GET
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path
 
 from findajob.config_loader import load_spend_ceiling
 from findajob.fetchers.adapters import registry as _adapter_registry
-from findajob.timeutil import pending_timezone
 
 
 def sources_reminder(cookies: Mapping[str, str]) -> tuple[bool, int]:
@@ -69,13 +67,3 @@ def budget_reminder(cookies: Mapping[str, str], *, ceiling_set: bool | None = No
     if ceiling_set is None:
         ceiling_set = load_spend_ceiling() is not None
     return not ceiling_set
-
-
-def timezone_reminder(cookies: Mapping[str, str], base_root: Path | str) -> str | None:
-    """Return the onboarding-picked zone when it differs from the active TZ —
-    a restart is needed to apply it (#981) — unless the user dismissed the
-    banner. ``None`` hides the banner.
-    """
-    if cookies.get("timezone_banner_dismissed") == "1":
-        return None
-    return pending_timezone(base_root)

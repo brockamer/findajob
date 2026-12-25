@@ -51,22 +51,6 @@ def test_budget_reminder_off_when_a_ceiling_is_set(ceiling_path: Path) -> None:
     assert setup_reminders.budget_reminder({}) is False
 
 
-def test_timezone_reminder_returns_the_pick_when_it_differs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TZ", "America/New_York")
-    (tmp_path / "data").mkdir()
-    (tmp_path / "data" / "timezone").write_text("Asia/Tokyo\n", encoding="utf-8")
-    assert setup_reminders.timezone_reminder({}, tmp_path) == "Asia/Tokyo"
-    assert setup_reminders.timezone_reminder({"timezone_banner_dismissed": "1"}, tmp_path) is None
-
-
-def test_timezone_reminder_none_when_pick_matches_or_is_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TZ", "Asia/Tokyo")
-    assert setup_reminders.timezone_reminder({}, tmp_path) is None  # no pick
-    (tmp_path / "data").mkdir()
-    (tmp_path / "data" / "timezone").write_text("Asia/Tokyo\n", encoding="utf-8")
-    assert setup_reminders.timezone_reminder({}, tmp_path) is None  # pick matches the active zone
-
-
 def _stub_adapter(adapter_name: str, configured: bool) -> type:
     class _Stub:
         name = adapter_name

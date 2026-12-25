@@ -235,11 +235,7 @@ SOURCES_EMPTY_LINE = "Nothing is ticked, so findajob isn't looking for new jobs.
 BUDGET_TITLE = "Set a monthly budget"
 BUDGET_LINE = "Nothing limits spending yet."
 SET_UP = "Set up"
-TIMEZONE_TITLE = "New time zone waiting"
-TIMEZONE_LINE = "Your new time zone starts after the next update."
-TIMEZONE_BUTTON = "Time zone settings"
 ONE_MORE_SETUP = " One more setup item is waiting."
-TWO_MORE_SETUP = " Two more setup items are waiting."
 
 # Where each button goes: the page that already does the job (D4).
 SHOW_URL = "/learned/title-rules/{id}/show"
@@ -252,7 +248,6 @@ UPDATE_NOW_URL = "/update/now"
 SOURCES_URL = "/settings/active-sources/"
 BUDGET_URL = "/settings/spend-ceiling/"
 SPENDING_URL = "/spending/"
-TIMEZONE_URL = "/settings/timezone/"
 ARCHIVE_CLOSED_URL = "/archive-closed/"
 
 # The closed-jobs card (#1485), one job and several.
@@ -1024,7 +1019,6 @@ def money_steps(budget_state: spending.BudgetState, credit: CreditLookup | None)
 def setup_steps(
     *,
     update: update_check.UpdateBanner | None,
-    timezone: str | None,
     budget: bool,
     sources: tuple[bool, int],
     can_update: bool = False,
@@ -1035,9 +1029,9 @@ def setup_steps(
     The update card has "Update now", a form post to ``/update/now``, only when ``can_update`` is true
     (the operator set up the Watchtower trigger).
 
-    "A new version is ready" is its own card. Of the setup items (sources, budget, time zone, in that
-    order) only the first pending one is a card; when others wait, its line says how many, as plain
-    text. The zone name, the version numbers and the sources count are never shown.
+    "A new version is ready" is its own card. Of the setup items (sources, then budget)
+    only the first pending one is a card; when both wait, its line says that one more does, as plain
+    text. The version numbers and the sources count are never shown.
     ``sources_empty`` (a saved list in which no name is a source findajob searches, #1472) gives the
     sources card its own line.
     """
@@ -1067,12 +1061,9 @@ def setup_steps(
         pending.append(_step(SETUP, "sources", SOURCES_TITLE, SOURCES_EMPTY_LINE, Action(SET_UP, SOURCES_URL)))
     if budget:
         pending.append(_step(SETUP, "budget", BUDGET_TITLE, BUDGET_LINE, Action(SET_UP, BUDGET_URL)))
-    if timezone is not None:
-        pending.append(_step(SETUP, "timezone", TIMEZONE_TITLE, TIMEZONE_LINE, Action(TIMEZONE_BUTTON, TIMEZONE_URL)))
     if pending:
-        first, extra = pending[0], len(pending) - 1
-        more = {0: "", 1: ONE_MORE_SETUP}.get(extra, TWO_MORE_SETUP)
-        cards.append(replace(first, line=first.line + more))
+        first = pending[0]
+        cards.append(replace(first, line=first.line + (ONE_MORE_SETUP if len(pending) > 1 else "")))
     return tuple(cards)
 
 
@@ -1234,7 +1225,6 @@ def build(
     now: datetime,
     companies_root: Path,
     update: update_check.UpdateBanner | None,
-    timezone: str | None,
     budget: bool,
     sources: tuple[bool, int],
     when: Callable[[], str | None],
@@ -1254,7 +1244,7 @@ def build(
     """The whole page. The route supplies the clock, the setup facts and the search facts, so this stays pure.
 
     ``kept`` is ``new_matches.kept_briefing_fingerprints(db)``, read once and handed to every rule.
-    ``now`` is naive local time. ``update``, ``timezone``, ``budget`` and ``sources`` are the results of
+    ``now`` is naive local time. ``update``, ``budget`` and ``sources`` are the results of
     ``update_check.update_banner_state`` and ``setup_reminders``. The search facts are callables, called
     only when the page shows an empty state, so a page with steps (and every poll of it) reads none:
     ``when`` gives ``decide.next_search_words``, ``search_enabled`` whether the triage tile is on, and
@@ -1305,7 +1295,6 @@ def build(
         *money_steps(spending.budget_state(spent, ceiling), credit),
         *setup_steps(
             update=update,
-            timezone=timezone,
             budget=budget,
             sources=sources,
             can_update=can_update,

@@ -19,6 +19,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from findajob.llm.model_resolver import free_mode_enabled
 from findajob.onboarding.injector import decide_post_interview_redirect
 from findajob.web import voice_redact_flag
 from findajob.web.routes.settings_spend_ceiling import (
@@ -88,6 +89,7 @@ def get_spend_ceiling_step(
             "recommendations": recommendations,
             "scoring_floor_usd": SCORING_FLOOR_USD,
             "per_prep_usd": PER_PREP_USD,
+            "free_mode_on": free_mode_enabled(Path(request.app.state.base_root) / "config"),
             "voice_redact_failed": voice_redact_flag.level(voice_redact_failed),
         },
     )
@@ -134,6 +136,7 @@ async def post_spend_ceiling_step(
                     "recommendations": {n: _recommended_ceiling(n) for n in _APPLIES_PER_WEEK_OPTIONS},
                     "scoring_floor_usd": SCORING_FLOOR_USD,
                     "per_prep_usd": PER_PREP_USD,
+                    "free_mode_on": free_mode_enabled(Path(request.app.state.base_root) / "config"),
                     "voice_redact_failed": voice_redact_flag.level(voice_redact_failed),
                     "error": f"Invalid ceiling: {ceiling_override!r}. Enter a positive number (e.g. 50).",
                 },

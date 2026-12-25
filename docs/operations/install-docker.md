@@ -62,9 +62,9 @@ Edit `.env` to taste — at minimum set `FINDAJOB_TZ` and `FINDAJOB_MATERIALS_PO
 - `FINDAJOB_TRIAGE_SCHEDULE`, commented out: replaces the triage cron expression. See [Multi-tenant hosts](#multi-tenant-hosts-staggering-scheduled-jobs).
 
 The `TZ` in `compose.yaml` (`UTC` unless you set `FINDAJOB_TZ`) is the default until you finish onboarding; the
-timezone you pick there is saved to `state/data/timezone` and applied on the
-next `docker compose restart` (or automatically on your next `docker compose pull
-&& docker compose up -d`).
+timezone you pick there, or later at `/settings/timezone/`, is saved to `state/data/timezone` and applies at once,
+to the pages and to the schedule. No restart is needed. If a scheduled job is running, the schedule changes when it
+ends.
 
 ## 3. Populate `state/`
 
@@ -231,12 +231,12 @@ The first time you open the web UI, even at the bare URL, you are redirected to 
 
 **RapidAPI key (optional).** A RapidAPI key adds LinkedIn and Indeed search. Without it, Greenhouse, Ashby and Lever feeds and Gmail alerts still work. A Gemini key (optional) enables interview-prep podcasts.
 
-**Run the interview.** Click **Start interview**. It is a 60 to 90 minute chat. findajob asks about your background, target role, exclusions and writing voice. The session is saved on the server: close the tab any time and use **Resume interview** on `/onboarding/`. When the chat has produced your config, a **Finalize** button appears below it. Click it. findajob checks the output, writes the config files and runs the first company discovery. Errors are shown as they are; fix them and send again. The interview costs a few dollars ([cost guide](../getting-started/cost.md)).
+**Run the interview.** Click **Start interview**. It is a 60 to 90 minute chat. findajob asks about your background, target role, exclusions and writing voice. The session is saved on the server: close the tab any time and use **Resume interview** on `/onboarding/`. When the chat has produced your config, a **Finalize** button appears below it. Click it. findajob checks the output, writes the config files and runs the first company discovery. Errors are shown as they are; fix them and send again. The interview costs a few dollars, or nothing with free models on ([cost guide](../getting-started/cost.md)).
 
 **Last pages.** After Finalize:
 
 1. **Feed check** (`/onboarding/feed-check/<session>/`) tests that the job-board feeds from your interview resolve. It never blocks you.
-2. **Timezone.** The timezone you confirm is saved to `state/data/timezone`. It applies to the schedule after the next restart; until then the schedule uses `FINDAJOB_TZ`.
+2. **Timezone.** The timezone you confirm is saved to `state/data/timezone`. It applies at once and replaces `FINDAJOB_TZ`.
 3. **Spend ceiling.** A monthly limit. You can skip it and set it later at `/settings/spend-ceiling/`.
 4. **Feed config.** Shown only when the feed you chose needs a key that is not saved yet. You enter the key and run a live test.
 5. **Gmail** (optional). IMAP and a Google app password, so findajob reads job-alert emails. Later: `/config/gmail/`. The mailbox owner can enter their own password through a single-use setup link ([gmail.md](../getting-started/gmail.md)).

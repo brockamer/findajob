@@ -904,11 +904,10 @@ def test_more_than_three_rules_are_one_summary_card(base: Path, db: sqlite3.Conn
 
 CHANGELOG = "https://example.org/changelog"
 UPDATE = update_check.UpdateBanner(current="1.2.3", latest="1.4.5", substrate="docker", changelog_url=CHANGELOG)
-ZONE = "Etc/GMT+3"
 
 
 def _setup(**over: object) -> tuple[next_steps.Step, ...]:
-    args: dict[str, object] = {"update": None, "timezone": None, "budget": False, "sources": (False, 0)}
+    args: dict[str, object] = {"update": None, "budget": False, "sources": (False, 0)}
     args.update(over)
     return next_steps.setup_steps(**args)  # type: ignore[arg-type]
 
@@ -932,25 +931,16 @@ def test_the_update_card_is_its_own_card_with_two_buttons_and_no_versions() -> N
 
 
 def test_with_everything_pending_the_update_card_then_one_setup_card_for_sources() -> None:
-    cards = _setup(update=UPDATE, timezone=ZONE, budget=True, sources=(True, 4))
+    cards = _setup(update=UPDATE, budget=True, sources=(True, 4))
     assert [c.kind for c in cards] == [next_steps.UPDATE, next_steps.SETUP]
     setup = cards[1]
     assert setup.title == "Choose where findajob looks for jobs"
-    assert setup.line == "It is using its starting list of job sites. Two more setup items are waiting."
+    assert setup.line == "It is using its starting list of job sites. One more setup item is waiting."
     assert setup.actions == (next_steps.Action("Set up", "/settings/active-sources/"),)
     assert setup.key == "sources"
-    # Only one setup card: neither of the others has a card of its own yet.
+    # Only one setup card: the other has no card of its own yet.
     text = " ".join(c.title + c.line for c in cards)
     assert "monthly budget" not in text
-    assert "New time zone waiting" not in text
-
-
-def test_with_budget_and_time_zone_pending_the_budget_card_says_one_more() -> None:
-    (card,) = _setup(timezone=ZONE, budget=True)
-    assert card.title == "Set a monthly budget"
-    assert card.line == "Nothing limits spending yet. One more setup item is waiting."
-    assert card.actions == (next_steps.Action("Set up", "/settings/spend-ceiling/"),)
-    assert "Two more" not in card.line
 
 
 def test_with_sources_and_budget_pending_the_sources_card_says_one_more() -> None:
@@ -958,17 +948,6 @@ def test_with_sources_and_budget_pending_the_sources_card_says_one_more() -> Non
     assert card.title == "Choose where findajob looks for jobs"
     assert card.line.endswith(" One more setup item is waiting.")
     assert "Two more" not in card.line
-
-
-def test_the_time_zone_card_always_has_its_line_and_never_the_zone() -> None:
-    (card,) = _setup(timezone=ZONE)
-    assert card.title == "New time zone waiting"
-    assert card.line == "Your new time zone starts after the next update."
-    assert card.actions == (next_steps.Action("Time zone settings", "/settings/timezone/"),)
-    assert "more setup" not in card.line
-    text = " ".join([card.title, card.line, *(a.label + a.href for a in card.actions)])
-    assert "GMT" not in text
-    assert ZONE not in text
 
 
 def test_the_budget_card_alone_has_no_extra_sentence() -> None:
@@ -1099,7 +1078,6 @@ def _build(base: Path, db: sqlite3.Connection, **over: object) -> next_steps.Hom
         "now": NOW,
         "companies_root": base / "companies",
         "update": None,
-        "timezone": None,
         "budget": False,
         "sources": (False, 0),
         "when": None,
@@ -1315,14 +1293,13 @@ def test_no_empty_state_while_there_is_something_to_do(base: Path, db: sqlite3.C
 
 def test_the_also_cards_come_in_the_rulings_order(base: Path, db: sqlite3.Connection) -> None:
     _proposal(base, 1)
-    home = _build(base, db, update=UPDATE, timezone=ZONE, budget=True, sources=(True, 3))
+    home = _build(base, db, update=UPDATE, budget=True, sources=(True, 3))
     assert [(c.kind, c.key) for c in home.also] == [
         (next_steps.RULE, "1"),
         (next_steps.UPDATE, "update"),
         (next_steps.SETUP, "sources"),
     ]
-    assert home.also[2].line.endswith("Two more setup items are waiting.")
-    assert "One more" not in home.also[2].line
+    assert home.also[2].line.endswith("One more setup item is waiting.")
 
 
 def test_build_agrees_with_the_chips(base: Path, db: sqlite3.Connection) -> None:
@@ -1390,8 +1367,8 @@ def test_the_digest_ignores_the_time_of_day_and_the_empty_text(base: Path, db: s
 
 def test_the_digest_follows_a_cards_line(base: Path, db: sqlite3.Connection) -> None:
     seed_job(base, fingerprint="a", stage="applied")
-    plain = _build(base, db, timezone=ZONE)
-    more = _build(base, db, timezone=ZONE, budget=True)  # the budget card leads, with a "one more" sentence
+    plain = _build(base, db, sources=(True, 3))
+    more = _build(base, db, sources=(True, 3), budget=True)  # the same card, with a "one more" sentence
     assert plain.digest != more.digest
 
 
@@ -1506,7 +1483,7 @@ def test_the_also_order_is_rules_money_update_setup(base: Path, db: sqlite3.Conn
         conn.commit()
     finally:
         conn.close()
-    home = _build(base, db, ceiling=10.0, credit=_credit("amber"), update=UPDATE, timezone=ZONE)
+    home = _build(base, db, ceiling=10.0, credit=_credit("amber"), update=UPDATE, sources=(True, 3))
     assert [s.kind for s in home.also] == [
         next_steps.RULE,
         next_steps.MONEY,

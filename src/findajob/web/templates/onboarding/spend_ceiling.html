@@ -25,10 +25,7 @@
 
   <div class="rounded-lg border border-slate-200 bg-white p-5 space-y-5">
     <h2 class="text-base font-semibold">How many applications do you plan to submit per week?</h2>
-    <p class="text-sm text-slate-600">
-      Formula: ${{ "%.2f" | format(scoring_floor_usd) }} scoring floor +
-      (applications/week × 4.3 weeks × ${{ "%.2f" | format(per_prep_usd) }}/prep).
-    </p>
+    {% include 'settings/_spend_ceiling_basis.html' %}
 
     <form method="post" action="/onboarding/spend-ceiling/{{ session_id }}/" class="space-y-4">
       <input type="hidden" name="action" value="save" />

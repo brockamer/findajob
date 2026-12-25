@@ -28,6 +28,7 @@
      privacy label before anything is written; switching back needs no label. #}
   <div id="models-free-mode" class="mb-6">
     {% if free_mode_on %}
+    {% if still_paid %}<p class="mb-3 text-sm text-slate-700" data-testid="still-paid">{{ still_paid }}</p>{% endif %}
     <form method="post" action="/settings/free-mode/off">
       <input type="hidden" name="next" value="models" />
       <button type="submit"

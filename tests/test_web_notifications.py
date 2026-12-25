@@ -192,8 +192,8 @@ def test_empty_state_with_no_rows(tmp_path: Path) -> None:
     r = c.get("/notifications/")
     assert r.status_code == 200
     assert "No notifications yet" in r.text
-    # Empty state points to /config/ (#440 AC)
-    assert "/config/" in r.text
+    # The empty state points to the guide: /config/ can't set a topic (#1430)
+    assert 'href="/docs/getting-started/notifications"' in r.text
 
 
 def test_nav_includes_bell_icon(client: TestClient) -> None:

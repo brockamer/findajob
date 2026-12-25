@@ -1,13 +1,9 @@
 """GET + POST /settings/timezone/ — change the operator's IANA timezone (#988).
 
-Mirrors the /settings/spend-ceiling/ pattern: GET renders the currently active
-``TZ`` plus any picked-but-pending zone; POST validates an IANA zone and writes
-``data/timezone`` atomically via :func:`findajob.timeutil.write_timezone_file`.
-
-The pick takes effect on the next app restart — identical semantics to the
-onboarding pick and the dashboard restart-to-apply banner (#981). The write
-itself is immediate and atomic; only the running process's ``TZ`` lags until a
-restart re-reads ``data/timezone`` (see ``ops/entrypoint.sh``).
+Mirrors the /settings/spend-ceiling/ pattern: GET renders the zone in use; POST validates an IANA zone,
+writes ``data/timezone`` atomically via :func:`findajob.timeutil.write_timezone_file` and applies it at once
+through ``app.state.live_zone`` (:mod:`findajob.web.live_zone`, #1134). When the schedule could not take the
+zone, the page says only what is true, that the dates use it.
 """
 
 from __future__ import annotations
@@ -16,11 +12,11 @@ from pathlib import Path
 from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Form, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 
 from findajob.timeutil import (
     local_tz,
-    pending_timezone,
     read_timezone_file,
     write_timezone_file,
 )
@@ -36,7 +32,7 @@ def _sorted_zones() -> list[str]:
 
 @router.get("/", response_class=HTMLResponse)
 def get_timezone_editor(request: Request) -> HTMLResponse:
-    """Render the timezone editor: active TZ, picked zone, and the IANA picker."""
+    """Render the timezone editor: the zone in use and the IANA picker."""
     base = Path(request.app.state.base_root)
     picked = read_timezone_file(base)
     templates = request.app.state.templates
@@ -46,7 +42,7 @@ def get_timezone_editor(request: Request) -> HTMLResponse:
         context={
             "active_tz": local_tz(),
             "picked_tz": picked,
-            "pending_tz": pending_timezone(base),
+            "schedule_ok": request.app.state.live_zone.schedule_follows(),
             "zones": _sorted_zones(),
         },
     )
@@ -60,18 +56,18 @@ async def post_timezone_editor(
     """Validate and persist the submitted IANA zone.
 
     Invalid or blank input returns an error partial and writes nothing
-    (:func:`write_timezone_file` raises before touching disk). A valid pick that
-    differs from the running ``TZ`` surfaces the restart-to-apply affordance.
+    (:func:`write_timezone_file` raises before touching disk). A valid pick
+    applies before the answer.
     """
     base = Path(request.app.state.base_root)
     templates = request.app.state.templates
     candidate = timezone.strip()
 
-    def _render_result(outcome: str, message: str, pending: str | None = None) -> HTMLResponse:
+    def _render_result(outcome: str, message: str, schedule_ok: bool = False) -> HTMLResponse:
         return templates.TemplateResponse(
             request=request,
             name="settings/_timezone_save_result.html",
-            context={"outcome": outcome, "message": message, "pending_tz": pending},
+            context={"outcome": outcome, "message": message, "active_tz": local_tz(), "schedule_ok": schedule_ok},
         )
 
     try:
@@ -84,4 +80,6 @@ async def post_timezone_editor(
     except OSError as e:
         return _render_result("error", f"Could not write timezone file: {e}")
 
-    return _render_result("success", candidate, pending=pending_timezone(base))
+    live_zone = request.app.state.live_zone
+    await run_in_threadpool(live_zone.sync)
+    return _render_result("success", candidate, schedule_ok=live_zone.schedule_follows())

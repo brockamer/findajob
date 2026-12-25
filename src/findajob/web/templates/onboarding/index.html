@@ -81,11 +81,21 @@
         Plan for about 60–90 minutes — your progress is saved server-side, so you
         can close the tab and resume any time.
       </p>
-      <p class="text-xs text-slate-600">
+      {% if interview_is_free %}
+      <p class="text-xs text-slate-600" data-testid="interview-cost">
+        Free models are on, so the interview costs nothing. If you reach the
+        free daily limit, the interview pauses and you can go on the next day.
+        After the interview, findajob looks for companies that fit you. That
+        step uses a paid model, so it takes a little from your OpenRouter
+        credit. With no credit, it's skipped.
+      </p>
+      {% else %}
+      <p class="text-xs text-slate-600" data-testid="interview-cost">
         The interview costs about <strong>$3-6</strong> against your own
         OpenRouter credit (with prompt caching). The model itself runs at
         OpenRouter; findajob never bills you.
       </p>
+      {% endif %}
       <form action="/onboarding/interview/start" method="post" hx-boost="false"
             x-data="{ starting: false }" @submit="starting = true">
         <button type="submit"

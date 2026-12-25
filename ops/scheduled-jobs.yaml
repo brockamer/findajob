@@ -24,7 +24,8 @@
 # notify-health keep running. Classify every new job in src/findajob/search_pause.py
 # (PAUSED_JOBS or KEEPS_RUNNING); tests/test_search_pause_inventory.py fails otherwise.
 #
-# All times evaluate against the container's TZ env var (compose `TZ:` slot).
+# All times evaluate in the zone picked in setup or Settings (data/timezone), else the
+# container's TZ env var (compose `TZ:` slot).
 
 jobs:
   triage:

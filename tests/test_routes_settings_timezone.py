@@ -2,15 +2,17 @@
 
 Covers:
 - GET shows the current active TZ and renders the IANA zone picker
-- GET surfaces a picked-but-pending zone when data/timezone differs from TZ
 - POST with a valid zone writes data/timezone (round-trips via read_timezone_file)
 - POST with an invalid zone returns an error and writes nothing (no partial write)
 - POST with a blank zone returns an error
+- a saved zone is in use at once (#1134; the mechanics are in test_live_zone.py)
 - Write goes through timeutil.write_timezone_file's atomic os.replace
 """
 
 from __future__ import annotations
 
+import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -65,16 +67,6 @@ def test_get_renders_zone_picker_options(client: TestClient) -> None:
     assert "Asia/Tokyo" in resp.text
 
 
-def test_get_surfaces_pending_pick(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A picked zone different from the active TZ shows as pending (restart needed)."""
-    monkeypatch.setenv("TZ", "UTC")
-    (tmp_path / "data").mkdir(exist_ok=True)
-    _tz_file(tmp_path).write_text("Asia/Tokyo\n", encoding="utf-8")
-    resp = client.get("/settings/timezone/")
-    assert resp.status_code == 200
-    assert "Asia/Tokyo" in resp.text
-
-
 # ── POST /settings/timezone/ ──────────────────────────────────────────────────
 
 
@@ -85,12 +77,34 @@ def test_post_valid_zone_writes_file(client: TestClient, tmp_path: Path) -> None
     assert read_timezone_file(tmp_path) == "Europe/Berlin"
 
 
-def test_post_valid_zone_reports_restart_to_apply(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Picking a zone different from active TZ surfaces the restart-to-apply affordance."""
+def _text(html: str) -> str:
+    return " ".join(re.sub(r"<[^>]+>", " ", html).split()).replace(" .", ".")
+
+
+def test_a_saved_zone_is_in_use_and_the_page_says_so(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setenv("TZ", "UTC")
+    live = client.app.state.live_zone  # type: ignore[attr-defined]
+    monkeypatch.setattr(live, "_tell_scheduler", lambda zone: None)
+    resp = client.post("/settings/timezone/", data={"timezone": "Europe/Berlin"})
+    assert "Saved. findajob now uses Europe/Berlin." in _text(resp.text)
+    assert os.environ["TZ"] == "Europe/Berlin"
+    assert 'id="timezone-now" hx-swap-oob="true"' in resp.text  # the line at the top of the open page
+    page = client.get("/settings/timezone/").text
+    assert "findajob now uses Europe/Berlin." in _text(page) and "hx-swap-oob" not in page
+    assert "restart" not in (resp.text + page).lower()
+
+
+def test_when_the_schedule_cannot_follow_the_page_speaks_of_dates_only(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tests' parent process is no supercronic, so the real attempt fails here."""
     resp = client.post("/settings/timezone/", data={"timezone": "Asia/Tokyo"})
-    assert resp.status_code == 200
-    assert "restart" in resp.text.lower()
+    assert "Saved. Your dates now use Asia/Tokyo." in _text(resp.text)
+    page = client.get("/settings/timezone/").text
+    assert "Your dates now use Asia/Tokyo." in _text(page)
+    assert "findajob now uses" not in resp.text + page
 
 
 def test_post_invalid_zone_returns_error_no_write(client: TestClient, tmp_path: Path) -> None:

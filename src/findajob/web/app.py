@@ -33,10 +33,12 @@ from findajob.web.helpers import (
     remote_cell_class,
     stage_row_class,
 )
+from findajob.web.live_zone import LiveZone
 from findajob.web.log_redaction import install_access_log_redaction, redact_link_path
 from findajob.web.middleware import (
     CrossSiteRequestMiddleware,
     DisconnectStateMiddleware,
+    LiveZoneMiddleware,
     RestoreGate,
     RestoreGateMiddleware,
     SecurityHeadersMiddleware,
@@ -236,7 +238,11 @@ def create_app(
     from findajob.web.routes import onboarding_interview
 
     app.include_router(onboarding_interview.router)
-    # Restore gate (innermost of the four): while an in-app restore swaps the
+    # A time zone picked later applies without a restart (#1134). Innermost: a request that the
+    # sign-in, the cross-site check or the restore gate refuses never gets here.
+    app.state.live_zone = LiveZone(app.state.base_root)
+    app.add_middleware(LiveZoneMiddleware, zone=app.state.live_zone)
+    # Restore gate (innermost of the four, around the time zone check): while an in-app restore swaps the
     # state directories, every request but /healthz gets 503, and the restore
     # upload's body is bounded before multipart parsing. Inside the auth gate
     # and the cross-site check, so an anonymous or cross-site request is

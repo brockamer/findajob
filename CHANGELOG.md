@@ -36,6 +36,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **With free models on, the setup pages, the cap pages and the Models page tell you what still costs money.** You can also switch back to paid models from the first setup page. (#1430)
+- **You can come back to a setup interview for 7 days.** Before, the link to resume it went away after one day. (#1430)
+- **Connect OpenRouter now works when findajob runs on a plain http address:** the button goes straight to the page where you paste a code. (#1430)
+- **The empty Notifications page says how to get notifications on your phone.** It used to point to a page where you can't set that. (#1430)
+- **If you tell the setup interview you don't want notifications, findajob sends none.** Before, it still set up a topic and sent to it. (#1430)
+- **Setup asks you to choose when your browser and your interview answers give different timezones, and only the last setup page says it is the last.** (#1430)
 - **Drafts are no longer written without research behind them.** When a job's saved research was empty, findajob still wrote the drafts and paid for them. It now stops before it pays for any draft and tells you to do the research again. **Bring back and research** on such a job now does the research first. (#1625)
 - **You can record an interview when your monthly budget is used up.** Interview scheduled used to be refused then. findajob now marks the job as Interviewing and leaves only the interview notes for later. (#1612)
 - **Archiving a job stops research or drafts that were about to start.** A job archived just after you asked for its research or drafts could still be researched or written, and paid for. Now nothing starts. (#1621)
@@ -73,6 +79,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Changed
 
+- **A new time zone counts at once.** When you pick another time zone in Settings, findajob now uses it right away for your dates and for the nightly search. Before, you had to restart findajob. (#1134)
 - **Restore from backup without a username and password is now two steps.** Enter your setup token first, then choose the backup file within 30 minutes. A script that restores this way now makes two requests; see the restore guide. No migration is required.
 - **findajob loads only its own settings from `data/.env`.** Any other line in that file is skipped, and so is a schedule, on/off switch, timeout, port or time zone that findajob cannot use. The container log says at start-up what it skipped. A restore follows the same rule for a `data/.env` inside a backup, and keeps the instance's own addresses, port and `config/paths.env`, and its sign-in when the backup has none.
 
