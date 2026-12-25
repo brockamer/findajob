@@ -193,6 +193,18 @@ def test_a_crontab_that_cannot_be_written_is_not_signalled(
     assert crontab.read_text() == CRONTAB
 
 
+def test_a_shorter_zone_leaves_nothing_of_the_longer_one(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crontab: Path, scheduler: subprocess.Popen[bytes]
+) -> None:
+    _program(tmp_path, monkeypatch, "exit 0\n")
+    crontab.write_text(crontab_with_zone(CRONTAB, "America/Argentina/Buenos_Aires"), encoding="utf-8")
+    zone = LiveZone(base)
+    _pick(base, "Asia/Tokyo")
+    zone.sync()
+    assert scheduler.wait(timeout=10) == 0
+    assert crontab.read_text().rstrip("\n") == crontab_with_zone(CRONTAB, "Asia/Tokyo").rstrip("\n")
+
+
 def test_saving_again_after_a_failure_tries_again(
     base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crontab: Path, scheduler: subprocess.Popen[bytes]
 ) -> None:

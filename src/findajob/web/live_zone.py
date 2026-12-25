@@ -139,11 +139,12 @@ class LiveZone:
                 self._crontab = path.read_text(encoding="utf-8")
             text = crontab_with_zone(self._crontab, zone)
             _check(program, text)
-            # In place: the app user owns the file, not its directory. Cut to length after the write, so
-            # supercronic never meets an empty file while an earlier reload still waits for a job.
+            # In place: the app user owns the file, not its directory. One write, with blank lines
+            # up to the old length, so supercronic never meets an empty file or the end of the old text
+            # while an earlier reload still waits for a job.
+            size = path.stat().st_size
             with path.open("r+b") as file:
-                file.write(text.encode("utf-8"))
-                file.truncate()
+                file.write(text.encode("utf-8").ljust(size, b"\n"))
         except (OSError, UnicodeError) as exc:
             raise _ScheduleError("crontab_not_written") from exc
         try:
