@@ -1,7 +1,8 @@
 """The All jobs list, ``GET /jobs/`` and ``GET /jobs/rows`` (#1403, Task 5).
 
 Every job here is fictional. The page is one plain GET form (search, sort links, a Filters sheet)
-over the list state in the URL; "Show more" is the only HTMX on it. The top bar links to it (#1406).
+over the list state in the URL; "Show more" and the poll of the rows in flight (#1138) are the only HTMX on
+it. The top bar links to it (#1406).
 """
 
 from __future__ import annotations
@@ -1055,7 +1056,7 @@ def _page(client: TestClient, url: str) -> str:
 
 def _rows_text(html: str) -> dict[str, str]:
     """Each row's visible text, keyed by the job named in its title link."""
-    items = re.findall(r'<li class="jrow[^"]*">(.*?)</li>', html, re.S)
+    items = re.findall(r'<li class="jrow[^"]*"[^>]*>(.*?)</li>', html, re.S)
     rows: dict[str, str] = {}
     for item in items:
         link = re.search(r'href="/jobs/([^/]+)/', item)

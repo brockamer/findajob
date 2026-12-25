@@ -558,6 +558,18 @@ def _match_group_sql(kept: frozenset[str]) -> Where:
     )
 
 
+def _row_select(kept: frozenset[str]) -> Where:
+    """``SELECT ... FROM jobs`` with every column :func:`row_view` reads, and its params."""
+    group_sql, group_params = _match_group_sql(kept)
+    return (
+        f"SELECT {_LIST_COLUMNS}, {APPLIED_AT_SQL} AS applied_at, {SET_ASIDE_SQL} AS set_aside, "
+        f"{_BLOCKED_SQL} AS blocked, {OFFER_ACCEPTED_SQL} AS accepted, {group_sql} AS match_group, "
+        "(SELECT pc.closed_at FROM posting_checks pc WHERE pc.job_id = jobs.id) AS posting_closed_at, "
+        "(SELECT pc.posted_again_at FROM posting_checks pc WHERE pc.job_id = jobs.id) AS posting_posted_again_at, "
+        "(jobs.archived_at IS NOT NULL) AS is_archived FROM jobs"
+    ), group_params
+
+
 def list_query(
     db: sqlite3.Connection, state: ListState, kept: frozenset[str], offset: int
 ) -> tuple[list[sqlite3.Row], bool]:
@@ -568,18 +580,19 @@ def list_query(
     """
     view_sql, view_params = _BY_ID[state.view].where(kept)
     extra_sql, extra_params = _state_clauses(state)
-    group_sql, group_params = _match_group_sql(kept)
-    query = (
-        f"SELECT {_LIST_COLUMNS}, {APPLIED_AT_SQL} AS applied_at, {SET_ASIDE_SQL} AS set_aside, "
-        f"{_BLOCKED_SQL} AS blocked, {OFFER_ACCEPTED_SQL} AS accepted, {group_sql} AS match_group, "
-        "(SELECT pc.closed_at FROM posting_checks pc WHERE pc.job_id = jobs.id) AS posting_closed_at, "
-        "(SELECT pc.posted_again_at FROM posting_checks pc WHERE pc.job_id = jobs.id) AS posting_posted_again_at, "
-        "(jobs.archived_at IS NOT NULL) AS is_archived "
-        f"FROM jobs WHERE ({view_sql}){extra_sql} "
-        f"ORDER BY {state.order_by} LIMIT ? OFFSET ?"
-    )
-    rows = db.execute(query, (*group_params, *view_params, *extra_params, PAGE_SIZE + 1, offset)).fetchall()
+    select, select_params = _row_select(kept)
+    query = f"{select} WHERE ({view_sql}){extra_sql} ORDER BY {state.order_by} LIMIT ? OFFSET ?"
+    rows = db.execute(query, (*select_params, *view_params, *extra_params, PAGE_SIZE + 1, offset)).fetchall()
     return rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
+
+
+def rows_by_fingerprint(db: sqlite3.Connection, kept: frozenset[str], fps: Sequence[str]) -> list[sqlite3.Row]:
+    """The same row as :func:`list_query` gives, for these jobs whatever chip they are in now (#1138)."""
+    if not fps:
+        return []
+    select, params = _row_select(kept)
+    marks = ", ".join("?" for _ in fps)
+    return db.execute(f"{select} WHERE jobs.fingerprint IN ({marks})", (*params, *fps)).fetchall()
 
 
 def view_fingerprints(
@@ -673,6 +686,22 @@ _REASON_STAGES = frozenset({"withdrawn_fallback", "withdrawn", "rejected", "not_
 OPEN_APPLICATION = "You have an application open at this company."
 
 
+def live_mark(stage: str, *, archived: bool, drafting: bool, waiting: queue_words.Waiting | None) -> str:
+    """What a row in flight shows now, or "" for a row that does not poll (#1138).
+
+    "research" or "drafts" while findajob works on the job, "line-<n>" with ``n`` jobs before it in the
+    queue. The page sends it back and the server compares, so a row is built again only when it changed.
+    A held job waits for the user, so it is not in flight.
+    """
+    if archived:
+        return ""
+    if stage == "prep_in_progress":
+        return "drafts" if drafting else "research"
+    if waiting is not None and waiting.hold_reason is None:
+        return f"line-{waiting.ahead}"
+    return ""
+
+
 @dataclass(frozen=True)
 class RowView:
     """One list row as the page shows it.
@@ -681,6 +710,7 @@ class RowView:
     compact row shows only that). ``score_for_mark`` is ``None`` when the row shows no match mark.
     ``posting_pill`` is ``posting_state.row_pill``'s words or "".
     ``extras`` are the chosen "Show on each row" pills, in the D5 order.
+    ``live`` is :func:`live_mark`.
     """
 
     fp: str
@@ -697,6 +727,7 @@ class RowView:
     queue_line: str = ""  # where a waiting job stands (#1523); "" when it does not wait
     take_out: str = ""  # the "Take out of the queue" button's words; "" for no button
     posting_pill: str = ""
+    live: str = ""
 
     @property
     def stacked(self) -> bool:
@@ -831,6 +862,7 @@ def row_view(
             today=today,
             tz=tz,
         ),
+        live=live_mark(stage, archived=bool(row["is_archived"]), drafting=drafting, waiting=waiting),
     )
 
 

@@ -1124,7 +1124,7 @@ def test_each_stage_has_a_plain_pill_and_never_its_code(scratch: Path, scratch_c
         )
         if stage == "rejected":
             add_stage(scratch, job, "rejected", at="2026-03-09 09:00:00", old="scored")
-    row_re = re.compile(r'<li class="jrow[^"]*">.*?<a class="jtitle"[^>]*>([^<]*)</a>.*?</li>', re.S)
+    row_re = re.compile(r'<li class="jrow[^"]*"[^>]*>.*?<a class="jtitle"[^>]*>([^<]*)</a>.*?</li>', re.S)
     for suffix in ("", "&rows=compact"):
         # Every extra but "Applied here before", whose sentence names another job's title on purpose.
         html = _get(scratch_client, f"/jobs/?view=all&show=place,pay,people,found,notes{suffix}")

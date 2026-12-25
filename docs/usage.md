@@ -184,6 +184,8 @@ Decide shows new matches one at a time: a card with the job's place, work mode, 
 
 All jobs lists every job in one list. A row for each job shows the title and company, a status pill, and a match mark (a word and three bars, never a number); open a job to see its page. Chips along the top choose a group. A chip whose count is 0 is hidden, except **All** and the chip you're on.
 
+While findajob researches a job, writes its drafts or has it in line, its row updates by itself. A finished job stays in the list you're looking at and shows its new state; the numbers on the chips change the next time you open the page.
+
 A row also shows **Closed** when the posting has gone from its company's job board and you haven't applied; see [whether a posting is still open](#whether-a-posting-is-still-open). It shows **Posted again on** and the date when a job you archived because its posting closed [came back](#when-a-closed-job-is-posted-again).
 
 | Chip | What it holds |

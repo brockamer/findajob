@@ -1,0 +1,8 @@
+{#
+  The answer to the list's poll (#1138): each changed row, which htmx puts in the place of the row with the same
+  id, and an empty item for each job that is gone, which takes its row off the list.
+  Context: rows (RowView), gone (fingerprints), compact, origin_query, archived_view, bulk_actions.
+#}
+{% set oob = true %}
+{% for r in rows %}{% include "all_jobs/_row.html" %}{% endfor %}
+{% for fp in gone %}<li id="jr-{{ fp }}" hx-swap-oob="delete"></li>{% endfor %}
