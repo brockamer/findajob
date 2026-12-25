@@ -751,7 +751,8 @@ def test_restore_of_pre_0021_backup_still_succeeds(fresh_base: Path, monkeypatch
             # 0027 adds dead_boards, 0028 adds title_rule_checks and title_rule_decisions, 0029 adds posting_checks,
             # 0030 adds an index on jobs.archived_at, which must go before the column,
             # 0031 adds prep_queue and its trigger on jobs, 0032 adds two more indexes on the archive columns,
-            # 0034 adds a column to prep_queue).
+            # 0034 adds a column to prep_queue, 0035 adds jobs.other_locations,
+            # 0036 adds jobs.posted_at).
             conn.executescript(
                 "DROP TABLE gmail_credential_links; "
                 "DROP TABLE rapidapi_quota; "
@@ -766,6 +767,7 @@ def test_restore_of_pre_0021_backup_still_succeeds(fresh_base: Path, monkeypatch
                 "DROP INDEX idx_jobs_closed; DROP INDEX idx_jobs_archive_batch; "
                 "ALTER TABLE jobs DROP COLUMN archived_at; ALTER TABLE jobs DROP COLUMN archive_batch; "
                 "ALTER TABLE jobs DROP COLUMN jd_clean_md; ALTER TABLE jobs DROP COLUMN jd_clean_key; "
+                "ALTER TABLE jobs DROP COLUMN other_locations; ALTER TABLE jobs DROP COLUMN posted_at; "
                 "UPDATE _meta SET value = '20' WHERE key = 'schema_version';"
             )
             conn.commit()

@@ -1101,7 +1101,7 @@ def test_researching_lists_running_then_in_line_then_held(base: Path) -> None:
 
 
 def test_the_queue_order_is_not_a_sort_in_the_menu() -> None:
-    assert all_jobs.SORTS.keys() == {"best", "found", "company", "changed", "applied"}
+    assert all_jobs.SORTS.keys() == {"best", "found", "posted", "company", "changed", "applied"}
     assert all_jobs.ListState.parse({"view": "researching"}).queue_order
     assert not all_jobs.ListState.parse({"view": "researching", "sort": "changed"}).queue_order
     assert not all_jobs.ListState.parse({"view": "all"}).queue_order

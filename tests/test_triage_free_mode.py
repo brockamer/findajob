@@ -101,7 +101,7 @@ class _Harness:
     def scorer(self, script):
         """A fake score_job. ``script`` maps a job title's number to an exception or None."""
 
-        def fake(title, company, location, jd, profile, feedback_block=""):
+        def fake(title, company, location, jd, profile, feedback_block="", *, other_locations=""):
             n = int(title.rsplit(" ", 1)[1])
             self.calls.append(f"j{n}")
             action = script.get(n)

@@ -123,11 +123,12 @@ A RapidAPI adapter sends every request through `findajob.fetchers.rapidapi_quota
 ### Hard Rejects are Code
 `scorer_prefilter.py` handles hard rejects deterministically before any LLM call.
 Stage 1: title regex → score 1, no LLM. A rule's own `rule_exceptions` (#1537) cancel that rule only; `context_suppressors` cancel every rule. Location gate (#1217): a US state, country or
-non-US region outside `config/target_locations.txt` → score 2, `location_mismatch`, no LLM.
+non-US region outside `config/target_locations.txt` → score 2, `location_mismatch`, no LLM. With no places listed the gate assumes the US, as the paid searches do, but only while the search country is known to be `us` (#1475).
 Stage 2: in-domain + no JD → score 5/6, no LLM.
 The location gate is a recognizer, not a matcher: it compares states and countries, never
 cities, anything it cannot place passes to the scorer, and a target line it cannot read turns
-it off. Keep it that way — a wrong Stage-1 reject is never seen by the LLM or the operator.
+it off. One exception (#1475): with no places listed, a short list of clear US cities (`_CLEAR_US_CITIES`)
+lets a posting pass; it never rejects one, and it is not used when places are listed. Keep it that way — a wrong Stage-1 reject is never seen by the LLM or the operator.
 Each triage run sends up to 5 Stage-1 title rejects (5 a UTC day on a free scorer) to the scorer through `findajob.title_rule_audit` (#1474); the check never changes a score, a stage or `feedback_log`, and a rule that keeps hiding good matches is shown to the user.
 Never rely on LLM prompt instructions alone for boolean classification tasks.
 

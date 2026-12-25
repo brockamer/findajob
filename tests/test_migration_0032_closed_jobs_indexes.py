@@ -66,12 +66,14 @@ def _jobs_plan(conn: sqlite3.Connection, read: Callable[[], object]) -> list[str
 def test_0032_runs_on_a_database_with_jobs_and_changes_no_row(conn: sqlite3.Connection) -> None:
     _apply_files_through(conn, 31)
     _seed(conn)
-    before = conn.execute("SELECT * FROM jobs ORDER BY id").fetchall()
+    # By name: apply_pending also runs later migrations, and one may add a column (0035, #1637).
+    columns = ", ".join(row[1] for row in conn.execute("PRAGMA table_info(jobs)"))
+    before = conn.execute(f"SELECT {columns} FROM jobs ORDER BY id").fetchall()
     assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'idx_jobs_closed'").fetchone() is None
 
     apply_pending(conn)
 
-    assert conn.execute("SELECT * FROM jobs ORDER BY id").fetchall() == before
+    assert conn.execute(f"SELECT {columns} FROM jobs ORDER BY id").fetchall() == before
     assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 

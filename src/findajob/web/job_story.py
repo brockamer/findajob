@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 
+from findajob import places
 from findajob.classification import is_fetch_placeholder
 from findajob.timeutil import local_zoneinfo, parse_utc, today_local
 from findajob.web import queue_words
@@ -101,8 +102,8 @@ def status_pill(
         return ("Briefing ready", "accent")
     if stage == "prep_in_progress":
         return ("Writing drafts…" if drafting else "Researching…", "accent")
-    if stage == "briefing_ready":
-        return ("Briefing ready", "accent")
+    if stage == "briefing_ready":  # a full Redo writes the drafts here
+        return ("Writing drafts…" if drafting else "Briefing ready", "accent")
     if stage == "materials_drafted":
         return ("Drafts ready", "accent")
     if stage in ("applied", "response_received"):
@@ -298,8 +299,10 @@ def work_mode(remote_status: str | None, location: str | None) -> str:
     return arrangement
 
 
-def where_line(company: str | None, location: str | None, remote_status: str | None) -> str:
-    place = (location or "").strip()
+def where_line(
+    company: str | None, location: str | None, remote_status: str | None, other_locations: str | None = None
+) -> str:
+    place = places.summary(location, other_locations)
     parts = [(company or "").strip(), place, work_mode(remote_status, location)]
     return " · ".join(p for p in parts if p)
 
@@ -330,6 +333,12 @@ def found_ago(created_at: datetime | str | None, *, today: date | None = None, t
     """
     ago = days_ago(created_at, today=today, tz=tz)
     return f"Found {ago}" if ago else ""
+
+
+def posted_on(posted_at: str | None, *, today: date | None = None, tz: str | None = None) -> str:
+    """ "Posted Dec 16", the day in the stack's zone, or "" for a job without a posting date (#1135)."""
+    day = format_day(parse_utc(posted_at), tz=tz, today=today)
+    return f"Posted {day}" if day else ""
 
 
 # The first words of the fixed sentences the pre-filter and the scorer write in place of
@@ -425,14 +434,15 @@ def build_steps(
     tz: str | None = None,
     today: date | None = None,
     current_key: str | None = None,
+    posted_at: str | None = None,
 ) -> list[Step]:
     """The page's steps in story order.
 
     The step whose key is ``current_key`` is the current step; with no such step
     (or no key) the last one is.
 
-    Step keys: ``found``, ``researched``, ``drafts``, ``applied``, ``interviewing``,
-    ``offer``, ``end``. Documents attach to the step whose key they share.
+    Step keys: ``posted`` (only with a ``posted_at``), ``found``, ``researched``, ``drafts``,
+    ``applied``, ``interviewing``, ``offer``, ``end``. Documents attach to the step whose key they share.
     ``created_at`` may be a stored timestamp string or a datetime.
     """
 
@@ -443,7 +453,10 @@ def build_steps(
         text = day(value)
         return f"{base} {text}" if text else base
 
-    steps: list[Step] = [Step("found", titled("Found", _to_datetime(created_at)), why)]
+    steps: list[Step] = []
+    if posted := posted_on(posted_at, tz=tz, today=today):
+        steps.append(Step("posted", posted, ""))
+    steps.append(Step("found", titled("Found", _to_datetime(created_at)), why))
 
     for key in _MILESTONE_KEYS:
         if key not in milestones:

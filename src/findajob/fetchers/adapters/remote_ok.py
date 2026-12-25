@@ -82,6 +82,7 @@ class RemoteOkAdapter:
                     "url": j.get("url", ""),
                     "location": j.get("location", "") or "",
                     "source": self.source_label,
+                    "posted_at": j.get("date"),
                     "description": html.unescape(j.get("description", "") or ""),
                 }
             )

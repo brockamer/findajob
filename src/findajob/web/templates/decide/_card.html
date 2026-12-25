@@ -24,7 +24,7 @@
   <p class="muted">{{ card.company }}</p>
   {% if card.line %}<p class="card-line">{{ card.line }}</p>{% endif %}
   <p class="facts">
-    {%- for fact in (facts.place, facts.work_mode, facts.found, facts.pay, facts.people) if fact %}
+    {%- for fact in (facts.place, facts.work_mode, facts.found, facts.posted, facts.pay, facts.people) if fact %}
     <span class="pill">{{ fact }}</span>
     {%- endfor %}
   </p>

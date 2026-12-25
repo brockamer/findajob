@@ -34,7 +34,7 @@ def score_null_manual_review_rows(
     cutoff = (datetime.now(UTC) - timedelta(days=NULL_SCORE_RETRY_DAYS)).isoformat()
     rows = conn.execute(
         """
-        SELECT id, title, company, location, raw_jd_text FROM jobs
+        SELECT id, title, company, location, other_locations, raw_jd_text FROM jobs
         WHERE stage = 'manual_review'
           AND relevance_score IS NULL
           AND stage_updated > ?
@@ -55,6 +55,7 @@ def score_null_manual_review_rows(
                 row["location"] or "",
                 row["raw_jd_text"] or "",
                 candidate_profile,
+                other_locations=row["other_locations"] or "",
             )
         except FreeModelsPaused as e:
             # Not a failure: the row stays manual_review for the next run (#1355).

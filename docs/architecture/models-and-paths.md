@@ -203,6 +203,22 @@ Some RapidAPI plans bill every request past the monthly quota, so findajob refus
 
 No guard event name contains `error`, and none has a field named `error`, `exception` or `failed`, so the daily health check's error-event alert stays quiet during a pause. Its dead-feed check skips the RapidAPI sources while the window holds a `rapidapi_quota_guard_tripped` event or a `rapidapi_quota_refused` event with a `reopens_on`; a summary from a fault alone does not count, so a guard that cannot count is still flagged.
 
+## Posting dates
+
+`jobs.posted_at` (#1135) is the day a job was posted, as its source says. An adapter passes the source's raw value in a row's `posted_at` and `findajob.posted.stamp` turns it into naive UTC when the search stores a new job. The pages call it "Posted", so an adapter passes a date only when it says when the posting went up. A stored job never gets a date later, and scoring does not read it.
+
+| Source | Field |
+|---|---|
+| Greenhouse | `first_published`; `updated_at` is the last change and is never used |
+| Ashby | `publishedAt` |
+| Remote OK | `date`, the day the job went up on that site; compared with 15 jobs on the companies' own boards, at most 5 days later |
+| Hacker News | `time` of the hiring comment |
+| Lever, Algora | none: they send only the day the posting was created, which can be long before it was published |
+| Jobicy, We Work Remotely | none: `pubDate` is the day the site copied the job, up to months after the company posted it |
+| Remotive, Himalayas | none: the date looks renewed for old jobs |
+| Workday, Gem, LinkedIn, Indeed, Bing | none: no field confirmed to be the posting date |
+| Gmail alerts, jobs added by hand | none |
+
 ## Pipeline plumbing
 
 | Item | Value |
@@ -216,7 +232,7 @@ No guard event name contains `error`, and none has a field named `error`, `excep
 | Master resume | `candidate_context/master_resume.md` |
 | Profile | `candidate_context/profile.md` |
 | DB | `data/pipeline.db` |
-| Pre-filter | `src/findajob/scorer_prefilter.py` — Stage 1 regex hard reject, location gate (`src/findajob/location_gate.py`, #1217), Stage 2 no-JD default (no JD means `classification.jd_is_usable` is false: a posting under `MIN_USABLE_JD_CHARS` (30), a fetch stand-in line such as `[ERROR fetching JD: …]` (`is_fetch_placeholder`, #1517) or a sign-in or error page; no LLM call reads it); a title rule's own `rule_exceptions` cancel that rule only, and `title_rule_narrow.py` works out which to offer (#1537); `title_rule_audit.py` checks a few title-rule rejects with the scorer after each run (#1474) |
+| Pre-filter | `src/findajob/scorer_prefilter.py` — Stage 1 regex hard reject, location gate (`src/findajob/location_gate.py`, #1217; it hides a job only when neither `location` nor any place in `other_locations` passes, #1637), Stage 2 no-JD default (no JD means `classification.jd_is_usable` is false: a posting under `MIN_USABLE_JD_CHARS` (30), a fetch stand-in line such as `[ERROR fetching JD: …]` (`is_fetch_placeholder`, #1517) or a sign-in or error page; no LLM call reads it); a title rule's own `rule_exceptions` cancel that rule only, and `title_rule_narrow.py` works out which to offer (#1537); `title_rule_audit.py` checks a few title-rule rejects with the scorer after each run (#1474) |
 | Learning loop (#1337) | `src/findajob/scoring_loop.py` runs after the scorer, in code: no role file, no model and no LLM call, so it has no cost row. The `job_scorer` prompt carries no rejection history (the hint was dropped in #1391; the #1331 eval keeps its own copy); with `FINDAJOB_LEARNED_ADJUSTMENT=on` the loop can change `relevance_score` (the would-score replaces the score the prompt produced, with an audit row and a floor of 6 for a Tier 1 company); in `shadow` (the default) it only records a would-score. Either way it makes no LLM call and writes no cost row. `off` skips the evidence and puts any lowered score back. |
 | Board writes | Every STATUS / REJECT_REASON transition is a `request_*` gate function in `findajob.actions`. The board handler (`src/findajob/web/routes/board_actions.py`), the materials handler where one exists and the job-page routes (`/jobs/{fp}/…`) call it and only map its result to a response. The rejections review queue calls `handle_not_selected` directly. SQLite is the single source of truth. |
 | Watchdog | `scripts/watchdog.py` every 10 min — returns a prep run that has ended without a result, proven by its free run lock (`data/.prep-runs/`, #1586), and fails the task of an interview-prep run proven the same way; reaps a prep run older than 60 min: stops its process at any stage; a job still at `prep_in_progress` returns to `scored` (Phase A) or `briefing_ready` (Phase B); a live `--phase=all` run in Phase B runs to a 120-minute cap; returns `briefing_ready` jobs past the decision window (`FINDAJOB_BRIEFING_READY_WINDOW_DAYS`, default 14, `0` = off) to `scored` |

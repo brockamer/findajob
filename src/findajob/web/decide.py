@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from findajob import actions
+from findajob import actions, places
 from findajob.classification import MIN_USABLE_JD_CHARS
 from findajob.timeutil import local_zoneinfo, parse_utc, today_local
 from findajob.triage.schedule import next_triage_time
@@ -249,6 +249,7 @@ class CardFacts:
     place: str
     work_mode: str
     found: str
+    posted: str  # "Posted Dec 16"; "" when the source gave no posting date
     pay: str
     people: str  # PEOPLE_YOU_KNOW when the job has known contacts, never a count
     why: str
@@ -346,9 +347,10 @@ def card_facts(db: sqlite3.Connection, row: sqlite3.Row, *, group: str, today: d
     """
     synthetic = bool(row["synthetic"])
     return CardFacts(
-        place=(row["location"] or "").strip(),
+        place=places.summary(row["location"], row["other_locations"]),
         work_mode=job_story.work_mode(row["remote_status"], row["location"]),
         found=job_story.found_ago(row["created_at"], today=today),
+        posted=job_story.posted_on(row["posted_at"], today=today),
         pay=(row["comp_estimate"] or "").strip(),
         people=PEOPLE_YOU_KNOW if (row["known_contacts"] or "").strip() else "",
         why=""

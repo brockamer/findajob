@@ -52,8 +52,10 @@ from datetime import date
 from typing import Literal
 from urllib.parse import parse_qsl, quote, urlencode
 
+from findajob import places
 from findajob.actions import CLOSED_JOBS_SQL, DASHBOARD_SCORE_MIN, OFFER_ACCEPTED_SQL
 from findajob.audit import log_event
+from findajob.background_tasks import running_prep_sql
 from findajob.prep_queue import order_sql, queued_sql
 from findajob.score_basis import is_lowered
 from findajob.web import decide, job_actions, job_story, posting_state, queue_words, view_prefs
@@ -225,6 +227,11 @@ SORTS: dict[str, Sort] = {
             "jobs.relevance_score IS NULL, jobs.relevance_score DESC, datetime(jobs.created_at) DESC, jobs.id DESC",
         ),
         Sort("found", "Newest found first", "datetime(jobs.created_at) DESC, jobs.id DESC"),
+        Sort(
+            "posted",
+            "Newest posted first",
+            "jobs.posted_at IS NULL, jobs.posted_at DESC, datetime(jobs.created_at) DESC, jobs.id DESC",
+        ),
         Sort(
             "company", "Company A to Z", "LOWER(TRIM(jobs.company)) ASC, datetime(jobs.created_at) DESC, jobs.id DESC"
         ),
@@ -489,7 +496,7 @@ def _state_clauses(state: ListState) -> Where:
     out_params: list[object] = list(params)
     if state.q:
         pattern = f"%{_like_escape(state.q)}%"
-        cols = ("title", "company", "location", "user_notes")
+        cols = ("title", "company", "location", "other_locations", "user_notes")
         sql += " AND (" + " OR ".join(f"LOWER(jobs.{c}) LIKE LOWER(?) ESCAPE '\\'" for c in cols) + ")"
         out_params.extend([pattern] * len(cols))
     if state.people:
@@ -523,9 +530,10 @@ JD_LEN_SQL = (
 # ``applied_at``, ``set_aside`` and ``blocked`` are computed per row, ``blocked`` only for a
 # waitlisted one.
 _LIST_COLUMNS = (
-    "jobs.id, jobs.fingerprint, jobs.title, jobs.company, jobs.location, jobs.remote_status, "
+    "jobs.id, jobs.fingerprint, jobs.title, jobs.company, jobs.location, jobs.other_locations, "
+    "jobs.remote_status, "
     "jobs.relevance_score, jobs.llm_relevance_score, jobs.scored_by, "
-    "jobs.stage, jobs.stage_updated, jobs.created_at, jobs.synthetic, jobs.dupe_of, "
+    "jobs.stage, jobs.stage_updated, jobs.created_at, jobs.posted_at, jobs.synthetic, jobs.dupe_of, "
     "jobs.comp_estimate, jobs.known_contacts, jobs.user_notes, jobs.strengths_alignment, jobs.ai_notes, "
     "jobs.score_flag_reason, jobs.reject_reason, jobs.prep_folder_path, jobs.speculative_briefing_folder, "
     f"{JD_LEN_SQL} AS jd_len"
@@ -556,6 +564,18 @@ def _match_group_sql(kept: frozenset[str]) -> Where:
     )
 
 
+def _row_select(kept: frozenset[str]) -> Where:
+    """``SELECT ... FROM jobs`` with every column :func:`row_view` reads, and its params."""
+    group_sql, group_params = _match_group_sql(kept)
+    return (
+        f"SELECT {_LIST_COLUMNS}, {APPLIED_AT_SQL} AS applied_at, {SET_ASIDE_SQL} AS set_aside, "
+        f"{_BLOCKED_SQL} AS blocked, {OFFER_ACCEPTED_SQL} AS accepted, {group_sql} AS match_group, "
+        "(SELECT pc.closed_at FROM posting_checks pc WHERE pc.job_id = jobs.id) AS posting_closed_at, "
+        "(SELECT pc.posted_again_at FROM posting_checks pc WHERE pc.job_id = jobs.id) AS posting_posted_again_at, "
+        f"(jobs.archived_at IS NOT NULL) AS is_archived, {running_prep_sql('jobs.id')} AS prep_running FROM jobs"
+    ), group_params
+
+
 def list_query(
     db: sqlite3.Connection, state: ListState, kept: frozenset[str], offset: int
 ) -> tuple[list[sqlite3.Row], bool]:
@@ -566,18 +586,19 @@ def list_query(
     """
     view_sql, view_params = _BY_ID[state.view].where(kept)
     extra_sql, extra_params = _state_clauses(state)
-    group_sql, group_params = _match_group_sql(kept)
-    query = (
-        f"SELECT {_LIST_COLUMNS}, {APPLIED_AT_SQL} AS applied_at, {SET_ASIDE_SQL} AS set_aside, "
-        f"{_BLOCKED_SQL} AS blocked, {OFFER_ACCEPTED_SQL} AS accepted, {group_sql} AS match_group, "
-        "(SELECT pc.closed_at FROM posting_checks pc WHERE pc.job_id = jobs.id) AS posting_closed_at, "
-        "(SELECT pc.posted_again_at FROM posting_checks pc WHERE pc.job_id = jobs.id) AS posting_posted_again_at, "
-        "(jobs.archived_at IS NOT NULL) AS is_archived "
-        f"FROM jobs WHERE ({view_sql}){extra_sql} "
-        f"ORDER BY {state.order_by} LIMIT ? OFFSET ?"
-    )
-    rows = db.execute(query, (*group_params, *view_params, *extra_params, PAGE_SIZE + 1, offset)).fetchall()
+    select, select_params = _row_select(kept)
+    query = f"{select} WHERE ({view_sql}){extra_sql} ORDER BY {state.order_by} LIMIT ? OFFSET ?"
+    rows = db.execute(query, (*select_params, *view_params, *extra_params, PAGE_SIZE + 1, offset)).fetchall()
     return rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
+
+
+def rows_by_fingerprint(db: sqlite3.Connection, kept: frozenset[str], fps: Sequence[str]) -> list[sqlite3.Row]:
+    """The same row as :func:`list_query` gives, for these jobs whatever chip they are in now (#1138)."""
+    if not fps:
+        return []
+    select, params = _row_select(kept)
+    marks = ", ".join("?" for _ in fps)
+    return db.execute(f"{select} WHERE jobs.fingerprint IN ({marks})", (*params, *fps)).fetchall()
 
 
 def view_fingerprints(
@@ -671,14 +692,35 @@ _REASON_STAGES = frozenset({"withdrawn_fallback", "withdrawn", "rejected", "not_
 OPEN_APPLICATION = "You have an application open at this company."
 
 
+def live_mark(stage: str, *, archived: bool, drafting: bool, waiting: queue_words.Waiting | None) -> str:
+    """What a row in flight shows now, or "" for a row that does not poll (#1138).
+
+    "research" or "drafts" while findajob works on the job, "line-<n>" with ``n`` jobs before it in the
+    queue. The page sends it back and the server compares, so a row is built again only when it changed.
+    A held job waits for the user, so it is not in flight. ``drafting`` can be true at ``briefing_ready`` too: a
+    run that does both parts writes the drafts there.
+    """
+    if archived:
+        return ""
+    if drafting:
+        return "drafts"
+    if stage == "prep_in_progress":
+        return "research"
+    if waiting is not None and waiting.hold_reason is None:
+        return f"line-{waiting.ahead}"
+    return ""
+
+
 @dataclass(frozen=True)
 class RowView:
     """One list row as the page shows it.
 
-    ``story`` is ``"<step> <ago>"`` plus ``" · <detail>"``; ``ago`` is its date part alone (the
+    ``story`` is ``"<step> <ago>"``, then ``" · Posted <day>"`` on a found row whose source gave a date
+    (#1135), then ``" · <detail>"``; ``ago`` is its date part alone (the
     compact row shows only that). ``score_for_mark`` is ``None`` when the row shows no match mark.
     ``posting_pill`` is ``posting_state.row_pill``'s words or "".
     ``extras`` are the chosen "Show on each row" pills, in the D5 order.
+    ``live`` is :func:`live_mark`.
     """
 
     fp: str
@@ -695,6 +737,7 @@ class RowView:
     queue_line: str = ""  # where a waiting job stands (#1523); "" when it does not wait
     take_out: str = ""  # the "Take out of the queue" button's words; "" for no button
     posting_pill: str = ""
+    live: str = ""
 
     @property
     def stacked(self) -> bool:
@@ -747,8 +790,8 @@ def row_view(
 ) -> RowView:
     """Turn one ``list_query`` row into what the page shows (D5).
 
-    ``kept`` is ``new_matches.kept_briefing_fingerprints``; ``drafting`` says a ``prep_in_progress``
-    row has a running ``prep_phase_b`` task (the route looks it up for those rows only);
+    ``kept`` is ``new_matches.kept_briefing_fingerprints``; ``drafting`` says the job's drafts
+    are being written now (the route's ``_drafting``);
     ``show`` names the chosen extras; ``company_history`` is one ``fetch_company_history`` for the
     request and ``applied_days`` is one ``decide.applied_days`` (``db`` is read only for the "Applied here before"
     extra, and not at all when both are passed); ``reasons`` is the current
@@ -787,6 +830,8 @@ def row_view(
         queue_line, take_out = queue_words.row_line(waiting), queue_words.TAKE_OUT
     ago = job_story.days_ago(when, today=today, tz=tz)
     story = f"{step} {ago}" if ago else step
+    if step == "Found" and (posted := job_story.posted_on(row["posted_at"], today=today, tz=tz)):
+        story = f"{story} · {posted}"
     detail = _detail(
         row, stage, kept_briefing=kept_briefing, dupe=dupe, set_aside=bool(row["set_aside"]), reasons=reasons
     )
@@ -829,6 +874,7 @@ def row_view(
             today=today,
             tz=tz,
         ),
+        live=live_mark(stage, archived=bool(row["is_archived"]), drafting=drafting, waiting=waiting),
     )
 
 
@@ -844,7 +890,7 @@ def _extra(
     applied_days: Mapping[str, date] | None = None,
 ) -> str:
     if name == "place":
-        place = (row["location"] or "").strip()
+        place = places.summary(row["location"], row["other_locations"])
         mode = job_story.work_mode(row["remote_status"], row["location"])
         return " · ".join(p for p in (place, mode) if p)
     if name == "pay":

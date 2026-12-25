@@ -22,7 +22,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from findajob import actions, posting_checks, title_rule_audit
+from findajob import actions, places, posted, posting_checks, title_rule_audit
 from findajob.audit import log_event, write_audit
 from findajob.classification import is_aggregator_company, is_ingest_noise_title
 from findajob.cleaning import (
@@ -582,9 +582,9 @@ def main(gmail_since_days: int | None = None):
             """
             INSERT INTO jobs (
                 id, fingerprint, loose_fingerprint, url, title, company,
-                location, source, stage, stage_updated, created_at
+                location, other_locations, source, posted_at, stage, stage_updated, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'discovered', ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'discovered', ?, ?)
         """,
             (
                 job_id,
@@ -594,7 +594,9 @@ def main(gmail_since_days: int | None = None):
                 job["title"],
                 job.get("company", ""),
                 job.get("location", ""),
+                places.pack(job.get("location") or "", job.get("other_locations") or ()),
                 job.get("source", "rss"),
+                posted.stamp(job.get("posted_at")),
                 now,
                 now,
             ),
@@ -678,7 +680,7 @@ def main(gmail_since_days: int | None = None):
     # and score them concurrently. ThreadPoolExecutor is sufficient because each
     # worker spends its time blocked on an OpenRouter HTTP call.
     to_score = conn.execute("""
-        SELECT id, title, company, location, raw_jd_text FROM jobs
+        SELECT id, title, company, location, other_locations, raw_jd_text FROM jobs
         WHERE stage = 'enriched'
           AND (dupe_of = '' OR dupe_of IS NULL)
     """).fetchall()
@@ -716,6 +718,7 @@ def main(gmail_since_days: int | None = None):
                     row["location"] or "",
                     row["raw_jd_text"] or "",
                     candidate_profile,
+                    other_locations=row["other_locations"] or "",
                 ),
             )
 

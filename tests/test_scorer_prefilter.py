@@ -561,8 +561,9 @@ class TestLocationGate:
         assert result is not None
         assert result["score_flag_reason"] == "excluded_employer"
 
-    def test_gate_is_off_without_a_target_file(self):
-        assert prefilter_score("Product Manager", "Acme", True, location="Singapore") == (None, None)
+    def test_without_a_target_file_a_us_posting_falls_through(self):
+        """Another country is not: ``test_default_location_check.py`` (#1475)."""
+        assert prefilter_score("Product Manager", "Acme", True, location="Boulder, CO") == (None, None)
 
     def test_location_defaults_to_empty(self, denver_targets):
         assert prefilter_score("Product Manager", "Acme", True) == (None, None)

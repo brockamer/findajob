@@ -8,6 +8,9 @@
   queue_lines and start_label (#1523: on Researching, what holds the waiting jobs, and the start button's words
   or ""), busy_line (a start that found the database locked, or ""),
   view_total, select_all_label ("" on one page), bulk_seen (digest of the view's jobs when Select all is offered), bulk_words (the all_jobs_bulk words), confirm_over, confirm_pass.
+  live_url: the poll of the rows in flight (#1138). One hidden element asks for all of them every 10 s, only while
+  there is one, the tab is visible and no sheet or menu is open. all_jobs.js adds which rows, and keeps ticks and
+  focus when a row is replaced.
   Search, Filters and Show on each row are plain GET forms; the sort and the chips are links.
 #}
 {% extends "ui/base.html" %}
@@ -105,6 +108,7 @@
   <ul class="jlist">
     {% include "all_jobs/_rows.html" %}
   </ul>
+  <div hidden data-live-poll hx-get="{{ live_url }}" hx-trigger="every 10s [document.visibilityState === 'visible' && !document.querySelector('dialog[open], details.menu[open]') && !!document.querySelector('.jrow[data-live]')]" hx-swap="none"></div>
   {% else %}
   {% if active %}
   <p class="jempty">No jobs match. <a href="{{ clear_all_url }}">Clear filters</a></p>
