@@ -178,6 +178,7 @@ def test_the_current_comment_names_the_company_not_the_stored_one(stack: Stack) 
     """Ruling R5: the operator corrected the comment of a line that is still dead; the move follows it."""
     stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme Bank\n")
     store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)  # stored before the correction
+    stack.log_run(_lever_404("acme"))
     fake = _resolver({"acme": _moved("ashby", "acmebank", "https://jobs.ashbyhq.com/acmebank", "Acme Bank")})
 
     assert stack.run(fake) == [(LEVER_ACME, "https://jobs.ashbyhq.com/acmebank")]

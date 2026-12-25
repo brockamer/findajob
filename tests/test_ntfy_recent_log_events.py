@@ -277,6 +277,16 @@ def test_all_six_rotated_files_are_within_reach(log_path: Path) -> None:
     assert names == ["file6", "file5", "file4", "file3", "file2", "file1"]
 
 
+def test_moving_any_rotated_file_changes_the_rotation_mark(log_path: Path) -> None:
+    """``_rotate`` moves the oldest files first, so a read during those moves must be repeated too."""
+    for number in (1, 2, 3):
+        _write_gz(log_path, [{"ts": _ts(24 * number), "event": f"file{number}"}], number)
+    before = audit._rotation_mark(str(log_path))
+    assert audit._rotation_mark(str(log_path)) == before
+    Path(f"{log_path}.3.gz").replace(f"{log_path}.4.gz")
+    assert audit._rotation_mark(str(log_path)) != before
+
+
 def test_only_the_events_inside_the_window_are_kept(log_path: Path) -> None:
     """The reader drops an older event as it reads its line, so it never holds a whole file."""
     held: list[dict] = []

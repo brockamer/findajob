@@ -157,18 +157,20 @@ def _keep_since(lines: Iterable[str], since: str, events: list[dict]) -> bool:
     return older
 
 
-def _rotation_mark(path: str) -> tuple[bool, tuple[int, int, int] | None]:
-    """What changes whenever :func:`_rotate` runs: ``.1`` appears, then a new ``.1.gz``.
+def _rotation_mark(path: str) -> tuple[object, ...]:
+    """What changes at each step of :func:`_rotate`: whether ``.1`` exists, and which file each ``.N.gz`` is.
 
     The live file's inode cannot serve: ``_rotate`` deletes the old live
     file's last name and the next write can reuse its inode number.
     """
-    try:
-        st = os.stat(f"{path}.1.gz")
-        gz: tuple[int, int, int] | None = (st.st_ino, st.st_size, st.st_mtime_ns)
-    except OSError:
-        gz = None
-    return os.path.exists(f"{path}.1"), gz
+    marks: list[object] = [os.path.exists(f"{path}.1")]
+    for number in range(1, _BACKUP_COUNT + 1):
+        try:
+            st = os.stat(f"{path}.{number}.gz")
+            marks.append((st.st_ino, st.st_size, st.st_mtime_ns))
+        except OSError:
+            marks.append(None)
+    return tuple(marks)
 
 
 def _read_rotated(path: str, number: int, since: str, events: list[dict]) -> bool:
@@ -178,11 +180,13 @@ def _read_rotated(path: str, number: int, since: str, events: list[dict]) -> boo
     damaged (zlib.error) or truncated (EOFError) file keeps what was read before the fault, and never
     hides the other files' events.
     """
-    plain = f"{path}.1"
     try:
-        if number == 1 and os.path.exists(plain):
-            with open(plain, encoding="utf-8", errors="replace") as f:
-                return _keep_since(f, since, events)
+        if number == 1:
+            try:
+                with open(f"{path}.1", encoding="utf-8", errors="replace") as f:
+                    return _keep_since(f, since, events)
+            except FileNotFoundError:
+                pass  # no rotation is running, or it has just finished: ``.1.gz`` is complete
         with gzip.open(f"{path}.{number}.gz", "rt", encoding="utf-8", errors="replace") as f:
             return _keep_since(f, since, events)
     except (OSError, EOFError, zlib.error):
