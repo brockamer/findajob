@@ -90,7 +90,7 @@
       +   '$' + cost.toFixed(2) + ' spent'
       + '</span>';
     if (data.finalize_ready) {
-      html += '<span class="text-green-700 font-medium">All blocks captured — ready to finalize.</span>';
+      html += '<span class="text-green-700 font-medium">Everything is captured. Finalize is below the last message.</span>';
     }
     return html;
   }
@@ -194,23 +194,53 @@
   }
 
   function atEnd() {
-    return pageEnd() - window.scrollY < 40;
+    return pageEnd() - window.scrollY < 16;
   }
 
   function toEnd() {
     window.scrollTo(0, pageEnd());
     following = true;
+    notice('');
   }
 
   function keepEnd() {
     if (following) toEnd();
   }
 
+  function toTopOf(selector) {
+    var el = document.querySelector(selector);
+    if (!el) return;
+    window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 16);
+    following = atEnd();
+    notice('');
+  }
+
   // The start of the newest message, so that a long reply is read from its top.
   function toNewest() {
-    var last = document.querySelector('#messages > :last-child');
-    if (last) window.scrollTo(0, last.getBoundingClientRect().top + window.scrollY - 16);
-    following = atEnd();
+    toTopOf('#messages > :last-child');
+  }
+
+  function toProblem() {
+    toTopOf('#error-slot > *');
+  }
+
+  // One line in the reply form, for a reader who has scrolled up. An empty text takes it away.
+  function notice(text, go) {
+    var el = document.getElementById('reply-notice');
+    if (!el) return;
+    el.textContent = text;
+    el.hidden = !text;
+    el.onclick = go || null;
+  }
+
+  function showReply(wasFollowing) {
+    if (wasFollowing) toNewest();
+    else notice('A new reply is below. Show it.', toNewest);
+  }
+
+  function showProblem() {
+    if (following) toProblem();
+    else notice('Your message was not answered. Show why.', toProblem);
   }
 
   function setUpPage(form) {
@@ -220,6 +250,7 @@
 
     window.addEventListener('scroll', function () {
       following = atEnd();
+      if (following) notice('');
     }, { passive: true });
 
     // A phone's keyboard covers the bottom of the window without changing its height.
@@ -235,13 +266,23 @@
       measure();
     }
     // The form grew (the field was dragged taller, or a line wrapped): the last message stays in sight.
-    if (window.ResizeObserver) new ResizeObserver(keepEnd).observe(form);
+    // Page Down and the Tab key leave the part behind the form out of their reckoning.
+    if (window.ResizeObserver) {
+      new ResizeObserver(function () {
+        root.style.scrollPaddingBottom = form.offsetHeight + 'px';
+        keepEnd();
+      }).observe(form);
+    }
 
     function setHeight(px) {
       var most = parseFloat(getComputedStyle(field).maxHeight) || px;
       field.style.height = Math.round(Math.max(48, Math.min(most, px))) + 'px';
+      grip.setAttribute('aria-valuemax', Math.round(most));
+      grip.setAttribute('aria-valuenow', field.offsetHeight);
     }
     if (grip) {
+      grip.setAttribute('aria-valuemin', 48);
+      grip.setAttribute('aria-valuenow', field.offsetHeight);
       grip.addEventListener('pointerdown', function (e) {
         var startY = e.clientY;
         var startHeight = field.offsetHeight;
@@ -266,8 +307,9 @@
 
     // Open at the newest message, or at a problem the page has to show, which stands below it.
     // Once more after load, when the styles have settled.
-    var problem = document.querySelector('#error-slot > *');
-    var open = problem ? toEnd : toNewest;
+    // An empty chat is followed from the start, for the first greeting.
+    var open = document.querySelector('#error-slot > *') ? toProblem
+      : document.querySelector('#messages > *') ? toNewest : keepEnd;
     if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
     open();
     window.addEventListener('load', function () { requestAnimationFrame(open); });
@@ -359,7 +401,7 @@
           var text = (err && err.message) || 'Request failed.';
           replaceHtml(errorSlotEl, err && err.freeMode ? renderFreeModeNotice(text) : renderErrorBanner(text));
           setFormDisabled(form, false);
-          keepEnd();
+          showProblem();
         });
     });
   }
@@ -378,7 +420,7 @@
             clearEl(ctx.streamProgressEl);
             replaceHtml(ctx.errorSlotEl, renderErrorBanner('Stream ended without a final response. Please retry.'));
             setFormDisabled(ctx.form, false);
-            keepEnd();
+            showProblem();
           }
           return;
         }
@@ -423,12 +465,12 @@
     if (ctx.thinkingEl) ctx.thinkingEl.style.display = 'none';
     ctx.textarea.value = '';
     setFormDisabled(ctx.form, false);
-    if (wasFollowing) toNewest();
+    showReply(wasFollowing);
   }
 
   function handleError(data, ctx) {
     showError(data, ctx);
-    keepEnd();  // the banner stands below the last message
+    showProblem();
   }
 
   function showError(data, ctx) {
@@ -499,6 +541,7 @@
     clearEl(errorSlotEl);
     if (thinkingEl) thinkingEl.style.display = 'flex';
     if (form) setFormDisabled(form, true);
+    toEnd();
 
     var fd = new FormData();
     fd.append('session_id', sessionId);
@@ -530,7 +573,7 @@
         // re-fires through this same function.
         replaceHtml(errorSlotEl, renderKickoffRetry((err && err.message) || 'Kickoff failed.', !!(err && err.freeMode)));
         if (form) setFormDisabled(form, false);
-        keepEnd();
+        showProblem();
       });
   }
 

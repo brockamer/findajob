@@ -573,3 +573,18 @@ def test_the_page_scrolls_and_the_reply_field_stays_in_the_window(client_with_ke
         assert part in form
     order = ["MARK_REPLY", 'id="turn-thinking"', 'id="error-slot"', 'id="finalize-block"', 'id="reply-field"']
     assert [body.index(part) for part in order] == sorted(body.index(part) for part in order)
+
+
+def test_links_to_and_from_the_chat_are_full_loads(
+    client_with_key: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The chat's script starts once per load, so a boosted "Resume interview" gave a page whose Send button lost
+    the message (#1120)."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-render-test")
+    sid = _create_session_with_history(base_root, [{"role": "assistant", "content": "hi"}])
+    for page, link in (
+        (client_with_key.get("/onboarding/"), f'href="/onboarding/interview/{sid}"'),
+        (client_with_key.get(f"/onboarding/interview/{sid}"), 'href="/onboarding/"'),
+    ):
+        tag = page.text[page.text.rindex("<a", 0, page.text.index(link)) :]
+        assert 'hx-boost="false"' in tag[: tag.index(">")]
