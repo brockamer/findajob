@@ -3,12 +3,14 @@
 #
 #   action_required.sh PREV CURRENT < labelled.tsv
 #
-# stdin: every merged PR labelled migration-required, one "<number><TAB><title>" per line.
-# stdout: "- #<number> <title>" for each PR whose commit is in PREV..CURRENT, in stdin order.
+# stdin: every merged PR labelled migration-required, one "<merge commit><TAB><number><TAB><title>"
+# per line, with the full commit id.
+# stdout: "- #<number> <title>" for each PR whose merge commit is in PREV..CURRENT, in stdin order.
 # An empty PREV means a first release: the whole history of CURRENT counts.
 #
-# The commits decide, never a date. A tag on a maintenance branch can be newer than PRs that
-# merged to main and that this release is the first to ship.
+# The commits decide. A date does not: a tag on a maintenance branch can be newer than PRs that
+# merged to main and that this release is the first to ship. A commit subject does not either: some
+# end with the issue's number instead of the PR's.
 # tests/test_release_action_list.py runs this script.
 set -euo pipefail
 
@@ -17,13 +19,10 @@ if [ "$#" -ne 2 ] || [ -z "$2" ]; then
   exit 2
 fi
 
-range="${1:+$1..}$2"
-# A squash commit ends with "(#N)"; a merge commit starts with "Merge pull request #N".
-subjects=$(git log --format=%s "$range" --)
-in_range=$(sed -nE 's/^.*\(#([0-9]+)\)$/\1/p; s/^Merge pull request #([0-9]+) .*$/\1/p' <<<"$subjects")
+in_range=$(git rev-list "${1:+$1..}$2" --)
 
-while IFS=$'\t' read -r number title; do
-  if [ -n "$number" ] && grep -qx -- "$number" <<<"$in_range"; then
+while IFS=$'\t' read -r commit number title; do
+  if grep -qxF -- "$commit" <<<"$in_range"; then
     printf -- '- #%s %s\n' "$number" "$title"
   fi
 done

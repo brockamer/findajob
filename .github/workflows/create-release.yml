@@ -45,10 +45,10 @@ jobs:
           fi
 
           # Surface migration-required PRs at the top, if any. The script keeps the
-          # PRs whose commit is in PREV..CURRENT. A failed query stops the release
+          # PRs whose merge commit is in PREV..CURRENT. A failed query stops the release
           # here, because a page without this list looks like "no action needed".
-          gh pr list --state merged --label migration-required --limit 1000 --json number,title \
-            --jq '.[] | "\(.number)\t\(.title)"' > /tmp/migration-prs.tsv
+          gh pr list --state merged --label migration-required --limit 1000 --json number,title,mergeCommit \
+            --jq '.[] | "\(.mergeCommit.oid // "unknown")\t\(.number)\t\(.title)"' > /tmp/migration-prs.tsv
           MIG_PRS=$(bash .github/scripts/action_required.sh "$PREV" "$CURRENT" < /tmp/migration-prs.tsv)
           if [ -n "$MIG_PRS" ]; then
             NOTES=$(printf "### ⚠️ Action required before upgrade\n\nThe following changes need a manual step (DB migration, config change, or similar). Read each linked PR before running \`docker compose pull\`.\n\n%s\n\n---\n\n%s\n" "$MIG_PRS" "$NOTES")

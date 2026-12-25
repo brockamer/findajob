@@ -61,10 +61,14 @@ Before tagging, confirm:
    entry for every PR merged since the last tag. Enumerate with:
 
    ```bash
-   gh pr list --state merged \
-     --search "merged:>$(git log -1 --format=%cI <last-tag>)" \
-     --json number,title
+   git fetch origin --tags
+   git log --format='%h %s' <last-tag>..origin/main
    ```
+
+   Do not list them by merge date: after a maintenance release, the last tag is
+   newer than PRs that only `main` has. A few titles end with the issue number
+   instead of the PR number; `gh pr list --state merged --search <commit>` finds
+   the PR.
 
    Cross-reference against `[Unreleased]`. Any PR without a CHANGELOG entry
    should either get one or be deliberately omitted as internal-only.
