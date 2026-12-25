@@ -3,6 +3,7 @@
 An adapter puts the source's raw posting date in a row's ``posted_at``, and only a date that says
 when the posting went up. The date of its last change, of the day it was created, or of the day another
 site copied it is left out: the pages call it "Posted", and an old job must not look new.
+Remote OK's copies are a few days late at most, so its date is kept (docs/architecture/models-and-paths.md).
 """
 
 from __future__ import annotations

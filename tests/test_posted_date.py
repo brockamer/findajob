@@ -1,7 +1,8 @@
 """When a job was posted (#1135): the date each source gives, what is stored, and what the pages say.
 
 The mistake to avoid is an old job that looks fresh, or the reverse. So only a date that says when the
-posting went up is read, never the date of its last change or of the day a draft was created.
+posting went up is read, never the date of its last change, of the day it was created or of the day
+another site copied it months later.
 """
 
 from __future__ import annotations
