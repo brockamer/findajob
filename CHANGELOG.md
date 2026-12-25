@@ -38,7 +38,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Changed
 
-- **Jobs findajob is working on update by themselves on All jobs.** When research or drafts are ready, the job's row says so within a few seconds. Before, you had to reload the page. (#1138)
+- **Jobs findajob is working on update by themselves on All jobs.** When research or drafts are ready, the job's row says so within about 10 seconds. Before, you had to reload the page. (#1138)
 - **Jobs in another country no longer cost money when you list no places.** With an empty places list, findajob's paid searches already covered only the United States, but it also paid to judge jobs from other countries. Now it puts jobs that are clearly in another country under **Weak matches** for free. The check stays off when your search country isn't the United States. If you want jobs from every country, set `FINDAJOB_LOCATION_GATE=off`. (#1475)
 
 ### Fixed

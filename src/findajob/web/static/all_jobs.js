@@ -73,13 +73,17 @@
     if (tick && next) next.checked = tick.checked;
     var active = document.activeElement;
     if (active && row.contains(active)) {
-      focusOn = active.matches('.jtick') ? '.jtick' : active.matches('button') ? 'button' : '.jtitle';
+      focusOn = {
+        id: row.id,
+        place: active.matches('.jtick') ? '.jtick' : active.matches('button') ? 'button' : '.jtitle'
+      };
     }
   });
   document.addEventListener('htmx:oobAfterSwap', function (event) {
+    // htmx fires this on every row swapped so far, not only on the newest one.
     var row = event.target;
-    if (!focusOn || !row.matches || !row.matches('.jrow')) return;
-    var place = row.querySelector(focusOn) || row.querySelector('.jtitle');
+    if (!focusOn || row.id !== focusOn.id) return;
+    var place = row.querySelector(focusOn.place) || row.querySelector('.jtitle');
     focusOn = null;
     if (place) place.focus({ preventScroll: true });
   });
@@ -144,7 +148,10 @@
       if (allMode()) tickAll(true);
       update();
     });
-    document.addEventListener('htmx:oobAfterSwap', update);
+    // After every poll: a row that was only taken off the list fires no swap event.
+    document.addEventListener('htmx:afterRequest', function (event) {
+      if (event.target.matches && event.target.matches('[data-live-poll]')) update();
+    });
 
     form.addEventListener('submit', function (event) {
       var submitter = event.submitter;

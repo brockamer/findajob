@@ -55,6 +55,7 @@ from urllib.parse import parse_qsl, quote, urlencode
 from findajob import places
 from findajob.actions import CLOSED_JOBS_SQL, DASHBOARD_SCORE_MIN, OFFER_ACCEPTED_SQL
 from findajob.audit import log_event
+from findajob.background_tasks import running_prep_sql
 from findajob.prep_queue import order_sql, queued_sql
 from findajob.score_basis import is_lowered
 from findajob.web import decide, job_actions, job_story, posting_state, queue_words, view_prefs
@@ -566,7 +567,7 @@ def _row_select(kept: frozenset[str]) -> Where:
         f"{_BLOCKED_SQL} AS blocked, {OFFER_ACCEPTED_SQL} AS accepted, {group_sql} AS match_group, "
         "(SELECT pc.closed_at FROM posting_checks pc WHERE pc.job_id = jobs.id) AS posting_closed_at, "
         "(SELECT pc.posted_again_at FROM posting_checks pc WHERE pc.job_id = jobs.id) AS posting_posted_again_at, "
-        "(jobs.archived_at IS NOT NULL) AS is_archived FROM jobs"
+        f"(jobs.archived_at IS NOT NULL) AS is_archived, {running_prep_sql('jobs.id')} AS prep_running FROM jobs"
     ), group_params
 
 
@@ -686,17 +687,22 @@ _REASON_STAGES = frozenset({"withdrawn_fallback", "withdrawn", "rejected", "not_
 OPEN_APPLICATION = "You have an application open at this company."
 
 
-def live_mark(stage: str, *, archived: bool, drafting: bool, waiting: queue_words.Waiting | None) -> str:
+def live_mark(
+    stage: str, *, archived: bool, drafting: bool, prep_running: bool, waiting: queue_words.Waiting | None
+) -> str:
     """What a row in flight shows now, or "" for a row that does not poll (#1138).
 
     "research" or "drafts" while findajob works on the job, "line-<n>" with ``n`` jobs before it in the
     queue. The page sends it back and the server compares, so a row is built again only when it changed.
-    A held job waits for the user, so it is not in flight.
+    A held job waits for the user, so it is not in flight. ``prep_running`` (a running prep task) counts at
+    any stage: a run that does both parts writes the drafts while the row is at ``briefing_ready``.
     """
     if archived:
         return ""
     if stage == "prep_in_progress":
         return "drafts" if drafting else "research"
+    if prep_running:
+        return "drafts"
     if waiting is not None and waiting.hold_reason is None:
         return f"line-{waiting.ahead}"
     return ""
@@ -862,7 +868,13 @@ def row_view(
             today=today,
             tz=tz,
         ),
-        live=live_mark(stage, archived=bool(row["is_archived"]), drafting=drafting, waiting=waiting),
+        live=live_mark(
+            stage,
+            archived=bool(row["is_archived"]),
+            drafting=drafting,
+            prep_running=bool(row["prep_running"]),
+            waiting=waiting,
+        ),
     )
 
 

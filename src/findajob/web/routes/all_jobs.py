@@ -32,7 +32,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from findajob import actions, config_loader, prep_queue, prep_queue_worker
-from findajob.background_tasks import find_active_for_subject
+from findajob.background_tasks import find_active_for_subject, running_prep_sql
 from findajob.config_loader import ConfigError, load_reject_reasons
 from findajob.timeutil import parse_utc
 from findajob.web import all_jobs, all_jobs_bulk, decide, job_actions, job_story, queue_words
@@ -357,10 +357,12 @@ def jobs_live_rows(request: Request, db: sqlite3.Connection = Depends(get_db)) -
             stage or "",
             archived=archived_at is not None,
             drafting=_drafting(db, job_id, stage),
+            prep_running=bool(running),
             waiting=waiting.get(job_id),
         )
-        for job_id, fp, stage, archived_at in db.execute(
-            f"SELECT id, fingerprint, stage, archived_at FROM jobs WHERE fingerprint IN ({marks})",  # noqa: S608
+        for job_id, fp, stage, archived_at, running in db.execute(
+            f"SELECT id, fingerprint, stage, archived_at, {running_prep_sql('jobs.id')} "  # noqa: S608
+            f"FROM jobs WHERE fingerprint IN ({marks})",
             tuple(shown),
         ).fetchall()
     }
