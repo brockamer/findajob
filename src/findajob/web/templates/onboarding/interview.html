@@ -20,8 +20,7 @@
 
   <div class="flex items-baseline justify-between">
     <h1 class="text-2xl font-semibold">Onboarding interview</h1>
-    {# A full load, here and on "Resume interview": this page's script runs once per load. #}
-    <a href="/onboarding/" hx-boost="false" class="text-sm text-slate-600 underline">Back to onboarding</a>
+    <a href="/onboarding/" class="text-sm text-slate-600 underline">Back to onboarding</a>
   </div>
 
   <p class="text-sm text-slate-600">
@@ -117,11 +116,13 @@
       <span class="h-1 w-12 rounded bg-slate-300"></span>
     </div>
     {# For a reader who has scrolled up: the page does not move them, so this line says what arrived. #}
-    <button type="button" id="reply-notice" hidden aria-live="polite"
-            class="w-full rounded border border-blue-200 bg-blue-50 px-3 py-1 text-left text-sm text-blue-900 underline"></button>
+    <div role="status">
+      <button type="button" id="reply-notice" hidden
+              class="w-full rounded border border-blue-200 bg-blue-50 px-3 py-1 text-left text-sm text-blue-900 underline"></button>
+    </div>
     <input type="hidden" name="session_id" value="{{ session_id }}">
     <textarea id="reply-field" name="message" rows="3" required
-              class="w-full border rounded p-2 font-sans text-base sm:text-sm resize-none max-h-[max(3rem,calc(var(--visible,100dvh)*0.4-2rem))] disabled:bg-slate-50 disabled:text-slate-500"
+              class="w-full border rounded p-2 font-sans text-base resize-none max-h-[max(3rem,calc(var(--visible,100dvh)*0.4-2rem))] disabled:bg-slate-50 disabled:text-slate-500"
               placeholder="Type your reply… (drag the bar above to make this box taller, useful for pasting your resume)"></textarea>
     <div class="flex items-start justify-between gap-3">
       <div id="progress-row" class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">

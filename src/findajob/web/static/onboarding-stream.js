@@ -207,6 +207,7 @@
     if (following) toEnd();
   }
 
+  // The start of a message, so that a long reply is read from its top.
   function toTopOf(selector) {
     var el = document.querySelector(selector);
     if (!el) return;
@@ -215,32 +216,38 @@
     notice('');
   }
 
-  // The start of the newest message, so that a long reply is read from its top.
-  function toNewest() {
-    toTopOf('#messages > :last-child');
-  }
+  // One line in the reply form, for a reader who has scrolled up: what arrived, and where it is.
+  // An empty text takes it away.
+  var noticeTarget = '';
 
-  function toProblem() {
-    toTopOf('#error-slot > *');
-  }
-
-  // One line in the reply form, for a reader who has scrolled up. An empty text takes it away.
-  function notice(text, go) {
+  function notice(text, target) {
     var el = document.getElementById('reply-notice');
     if (!el) return;
+    noticeTarget = text ? target : '';
     el.textContent = text;
     el.hidden = !text;
-    el.onclick = go || null;
   }
 
+  function noticeClicked() {
+    var el = document.querySelector(noticeTarget);
+    if (!el) return;
+    toTopOf(noticeTarget);  // takes the notice away, and the focus with it
+    el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+  }
+
+  var REPLY = '#messages > :last-child';
+  var PROBLEM = '#error-slot > *';
+
   function showReply(wasFollowing) {
-    if (wasFollowing) toNewest();
-    else notice('A new reply is below. Show it.', toNewest);
+    if (wasFollowing) toTopOf(REPLY);
+    else notice('A new reply is below. Show it.', REPLY);
   }
 
   function showProblem() {
-    if (following) toProblem();
-    else notice('Your message was not answered. Show why.', toProblem);
+    if (!document.querySelector(PROBLEM)) return;
+    if (following) toTopOf(PROBLEM);
+    else notice('There is a problem below. Show it.', PROBLEM);
   }
 
   function setUpPage(form) {
@@ -248,10 +255,24 @@
     var grip = document.getElementById('reply-grip');
     var root = document.documentElement;
 
+    // Every link and form here is a full load. This script starts once per load, so a page that
+    // htmx puts back (the Back button) would be without it. This runs before htmx reads the page.
+    document.body.setAttribute('hx-boost', 'false');
+
     window.addEventListener('scroll', function () {
       following = atEnd();
-      if (following) notice('');
+      var target = noticeTarget && document.querySelector(noticeTarget);
+      if (target && target.getBoundingClientRect().top < form.getBoundingClientRect().top - 24) notice('');
     }, { passive: true });
+    document.getElementById('reply-notice').addEventListener('click', noticeClicked);
+    // The Tab key can reach a link or a button that stands behind the form.
+    document.addEventListener('focusin', function (e) {
+      if (form.contains(e.target)) return;
+      requestAnimationFrame(function () {
+        var hidden = e.target.getBoundingClientRect().bottom + 8 - form.getBoundingClientRect().top;
+        if (hidden > 0 && e.target.offsetHeight < 200) window.scrollBy(0, hidden);
+      });
+    });
 
     // A phone's keyboard covers the bottom of the window without changing its height.
     var visual = window.visualViewport;
@@ -266,13 +287,7 @@
       measure();
     }
     // The form grew (the field was dragged taller, or a line wrapped): the last message stays in sight.
-    // Page Down and the Tab key leave the part behind the form out of their reckoning.
-    if (window.ResizeObserver) {
-      new ResizeObserver(function () {
-        root.style.scrollPaddingBottom = form.offsetHeight + 'px';
-        keepEnd();
-      }).observe(form);
-    }
+    if (window.ResizeObserver) new ResizeObserver(keepEnd).observe(form);
 
     function setHeight(px) {
       var most = parseFloat(getComputedStyle(field).maxHeight) || px;
@@ -308,8 +323,8 @@
     // Open at the newest message, or at a problem the page has to show, which stands below it.
     // Once more after load, when the styles have settled.
     // An empty chat is followed from the start, for the first greeting.
-    var open = document.querySelector('#error-slot > *') ? toProblem
-      : document.querySelector('#messages > *') ? toNewest : keepEnd;
+    var open = document.querySelector(PROBLEM) ? function () { toTopOf(PROBLEM); }
+      : document.querySelector(REPLY) ? function () { toTopOf(REPLY); } : keepEnd;
     if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
     open();
     window.addEventListener('load', function () { requestAnimationFrame(open); });
