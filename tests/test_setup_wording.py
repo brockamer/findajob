@@ -18,6 +18,7 @@ from findajob import audit
 from findajob.llm import free_mode, model_resolver
 from findajob.llm.model_resolver import FREE_MODE_REQUIRED_ROLES
 from findajob.notifications import ntfy
+from findajob.onboarding.injector import NO_NTFY_TOPIC, _parse_ntfy_topic_body
 from findajob.web.app import create_app
 from findajob.web.routes import settings_models
 from findajob.web.routes.settings_models import Row, _still_paid_sentence
@@ -123,23 +124,54 @@ def test_the_page_says_so_after_a_refused_key_too(client: TestClient, base: Path
     assert _part(resp.text, "free-mode-on") == f"Free models are on. {OFF_BUTTON}"
 
 
-@pytest.mark.parametrize(("days_ago", "offered"), [(0, True), (2, True), (6, True), (8, False)])
+@pytest.mark.parametrize(
+    ("ago", "offered"),
+    [
+        (timedelta(minutes=5), True),
+        (timedelta(hours=30), True),
+        (timedelta(days=7, minutes=-10), True),
+        (timedelta(days=7, minutes=10), False),
+    ],
+)
 def test_an_interview_stopped_by_the_daily_limit_can_be_resumed_the_next_day(
-    client: TestClient, base: Path, days_ago: int, offered: bool
+    client: TestClient, base: Path, ago: timedelta, offered: bool
 ) -> None:
-    last = (datetime.now(UTC) - timedelta(days=days_ago, minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _session(base, SID, ago)
+    page = client.get("/onboarding/").text
+    assert ('id="resume-banner"' in page) is offered
+    if ago == timedelta(days=7, minutes=-10):
+        assert "6 days ago" in page
+
+
+def _session(base: Path, sid: str, ago: timedelta, *, finished: bool = False, blocks: str = "{}") -> None:
+    at = (datetime.now(UTC) - ago).strftime("%Y-%m-%dT%H:%M:%SZ")
     conn = sqlite3.connect(base / "pipeline.db")
     conn.execute(
-        "INSERT INTO onboarding_sessions (id, history_json, captured_blocks_json, started_at, last_turn_at)"
-        " VALUES (?, ?, '{}', ?, ?)",
-        (SID, '[{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]', last, last),
+        "INSERT INTO onboarding_sessions (id, history_json, captured_blocks_json, started_at, last_turn_at,"
+        " completed_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (sid, '[{"role": "user", "content": "hi"}]', blocks, at, at, at if finished else None),
     )
     conn.commit()
     conn.close()
-    page = client.get("/onboarding/").text
-    assert ('id="resume-banner"' in page) is offered
-    if days_ago == 6:
-        assert "6 days ago" in page
+
+
+@pytest.mark.parametrize(("finished_ago", "offered"), [(timedelta(days=1), False), (timedelta(days=5), True)])
+def test_an_old_interview_is_not_offered_after_a_newer_setup(
+    client: TestClient, base: Path, finished_ago: timedelta, offered: bool
+) -> None:
+    _session(base, "left", timedelta(days=3))
+    _session(base, "done", finished_ago, finished=True)
+    assert ("/onboarding/interview/left" in client.get("/onboarding/").text) is offered
+
+
+@pytest.mark.parametrize(("ago", "reused"), [(timedelta(hours=47), True), (timedelta(hours=49), False)])
+def test_start_goes_on_with_yesterdays_interview(
+    client: TestClient, base: Path, ago: timedelta, reused: bool
+) -> None:
+    _session(base, SID, ago)
+    resp = client.post("/onboarding/interview/start")
+    assert resp.status_code == 303
+    assert (resp.headers["location"] == f"/onboarding/interview/{SID}") is reused
 
 
 # ── Connect OpenRouter ───────────────────────────────────────────────────────
@@ -213,6 +245,7 @@ def test_the_models_page_names_the_steps_that_still_cost_money() -> None:
         _row("job_scorer", "Job scorer", paid=False),
         _row("company_researcher", "Company researcher"),
         _row("posting_formatter", "Posting tidier"),  # skipped in free mode, not paid for
+        _row("network_analyst", "Network analyst"),  # a role file that nothing calls
         _row("podcast_tts", "Podcast voices", model_unavailable="unavailable"),
         _row("cover_letter_writer", "Cover letter writer"),
     ]
@@ -221,6 +254,32 @@ def test_the_models_page_names_the_steps_that_still_cost_money() -> None:
         "They don't run when your OpenRouter account has no credit."
     )
     assert _still_paid_sentence(rows[:1]) is None
+
+
+def test_the_shipped_steps_are_named_as_the_docs_list_them() -> None:
+    """With the shipped role files and free list: every paid step findajob starts, and no other."""
+    config = ROLE_PROMPT.parent.parent
+    free = model_resolver.load_free_models(config_dir=config)
+    rows = [
+        _row(role, model_resolver.role_info(role, config_dir=config).label, paid=role not in free)
+        for role in model_resolver.choosable_roles(config_dir=config)
+    ]
+    said = _still_paid_sentence(rows) or ""
+    named = said.split("paid models: ")[1].split(". They")[0].split(", ")
+    assert sorted(named) == sorted(
+        [
+            "Company researcher",
+            "Outreach drafter",
+            "Cover letter writer",
+            "Interview prep",
+            "Study guide",
+            "Flashcards",
+            "Podcast script",
+            "Company discovery",
+            "Candidate-led briefing",
+            "Speculative roles",
+        ]
+    )
 
 
 def test_the_models_page_shows_the_sentence_only_in_free_mode(
@@ -256,8 +315,9 @@ def test_only_the_connections_page_calls_itself_the_last_step(client: TestClient
 
 def test_the_timezone_page_carries_the_interviews_zone(client: TestClient, base: Path) -> None:
     url = f"/onboarding/timezone/{SID}/"
-    assert 'data-interview-zone="' not in client.get(url).text  # no zone from an interview: nothing to compare
-    (base / "data" / "timezone").write_text("Asia/Tokyo\n")
+    (base / "data" / "timezone").write_text("Europe/Berlin\n")  # what this page saved, not what the interview said
+    assert 'data-interview-zone="' not in client.get(url).text  # no such interview: nothing to compare
+    _session(base, SID, timedelta(minutes=5), blocks='{"timezone.txt": "Asia/Tokyo"}')
     page = client.get(url).text
     assert 'data-interview-zone="Asia/Tokyo"' in page
     assert (
@@ -265,7 +325,7 @@ def test_the_timezone_page_carries_the_interviews_zone(client: TestClient, base:
         in _words(page)
     )  # the script fills in the browser's zone
     assert re.search(r'id="tz-differs" class="hidden"', page)
-    assert "differs.dataset.interviewZone !== zone" in page
+    assert "said !== zone" in page
 
 
 # ── someone who doesn't want notifications ───────────────────────────────────
@@ -274,13 +334,40 @@ def test_the_timezone_page_carries_the_interviews_zone(client: TestClient, base:
 def test_the_name_the_interviewer_writes_for_no_notifications_sends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     rule = ROLE_PROMPT.read_text(encoding="utf-8").split("**If the user doesn't want notifications**", 1)[1]
     names = re.findall(r"with exactly `([^`]+)`", rule)
-    assert len(names) == 1
+    assert names == [NO_NTFY_TOPIC]
     monkeypatch.setattr(ntfy, "load_env", lambda: {"NTFY_TOPIC": names[0]})
     ntfy._runtime.cache_clear()
     try:
         assert ntfy._runtime()["ntfy_topic"] == ""
     finally:
         ntfy._runtime.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("written", "topic"),
+    [
+        ("none", NO_NTFY_TOPIC),
+        ("Disabled\n", NO_NTFY_TOPIC),
+        (f"`{NO_NTFY_TOPIC}`", NO_NTFY_TOPIC),
+        ("NTFY_TOPIC=off", NO_NTFY_TOPIC),
+        ("findajob-jane-202604", "findajob-jane-202604"),
+        ("no-spam-please-4821", "no-spam-please-4821"),
+    ],
+)
+def test_a_no_in_other_words_is_not_taken_as_a_topic(written: str, topic: str) -> None:
+    assert _parse_ntfy_topic_body(written) == topic
+
+
+def test_the_empty_notifications_page_points_to_a_guide_that_exists(client: TestClient, base: Path) -> None:
+    from findajob.onboarding import mark_complete
+
+    mark_complete(base)
+    page = client.get("/notifications/").text
+    assert "To get them on your phone too, findajob needs a notification topic." in _words(page)
+    assert "NTFY_TOPIC" not in page
+    link = "/docs/getting-started/notifications"
+    assert f'href="{link}"' in page
+    assert client.get(link).status_code == 200
 
 
 def test_no_page_shows_the_stand_in_name(client: TestClient) -> None:

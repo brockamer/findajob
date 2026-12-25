@@ -282,7 +282,8 @@ def start_interview(request: Request) -> RedirectResponse:
         # Check the key first so a 503 never leaves an empty session row behind.
         if not _resolved_chat_key():
             raise _unavailable_503()
-        active = find_active(conn)
+        # Two days: an interview that free mode's daily limit stopped yesterday goes on, not over (#1430).
+        active = find_active(conn, max_age_hours=48)
         # Step 1 no longer creates a row (keys live in data/.env), so a fresh
         # instance has none: create the interview session here.
         session_id = active.id if active is not None else create_session(conn)

@@ -12,12 +12,16 @@ LLM value.
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from findajob.db import connect
+from findajob.onboarding.session_store import get_session
 from findajob.timeutil import (
     is_valid_timezone,
     local_tz,
@@ -40,6 +44,21 @@ def _next_url(session_id: str, voice_redact_failed: int) -> str:
     return f"/onboarding/spend-ceiling/{session_id}/{redact}"
 
 
+def _interview_zone(request: Request, session_id: str) -> str | None:
+    """The zone this interview wrote, or None when that isn't known (#1430).
+
+    Read from the session, not from ``data/timezone``: this page's own save changes that file.
+    """
+    try:
+        with closing(connect(request.app.state.db_path, ro=True, timeout=5)) as conn:
+            conn.row_factory = sqlite3.Row
+            session = get_session(conn, session_id)
+    except (sqlite3.Error, ValueError):
+        return None
+    zone = session.captured_blocks.get("timezone.txt", "").strip() if session is not None else ""
+    return zone if is_valid_timezone(zone) else None
+
+
 @router.get("/{session_id}/", response_class=HTMLResponse)
 def get_timezone_step(
     session_id: str,
@@ -48,8 +67,7 @@ def get_timezone_step(
 ) -> HTMLResponse:
     """Render the timezone confirmation step with the LLM pick as the default."""
     base = Path(request.app.state.base_root)
-    interview_tz = read_timezone_file(base)
-    default_tz = interview_tz or local_tz()
+    default_tz = read_timezone_file(base) or local_tz()
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
@@ -57,7 +75,7 @@ def get_timezone_step(
         context={
             "session_id": session_id,
             "default_tz": default_tz,
-            "interview_tz": interview_tz,
+            "interview_tz": _interview_zone(request, session_id),
             "zones": _sorted_zones(),
             "voice_redact_failed": voice_redact_flag.level(voice_redact_failed),
         },

@@ -231,7 +231,7 @@ The first time you open the web UI, even at the bare URL, you are redirected to 
 
 **RapidAPI key (optional).** A RapidAPI key adds LinkedIn and Indeed search. Without it, Greenhouse, Ashby and Lever feeds and Gmail alerts still work. A Gemini key (optional) enables interview-prep podcasts.
 
-**Run the interview.** Click **Start interview**. It is a 60 to 90 minute chat. findajob asks about your background, target role, exclusions and writing voice. The session is saved on the server: close the tab any time and use **Resume interview** on `/onboarding/`. When the chat has produced your config, a **Finalize** button appears below it. Click it. findajob checks the output, writes the config files and runs the first company discovery. Errors are shown as they are; fix them and send again. The interview costs a few dollars ([cost guide](../getting-started/cost.md)).
+**Run the interview.** Click **Start interview**. It is a 60 to 90 minute chat. findajob asks about your background, target role, exclusions and writing voice. The session is saved on the server: close the tab any time and use **Resume interview** on `/onboarding/`. When the chat has produced your config, a **Finalize** button appears below it. Click it. findajob checks the output, writes the config files and runs the first company discovery. Errors are shown as they are; fix them and send again. The interview costs a few dollars, or nothing with free models on ([cost guide](../getting-started/cost.md)).
 
 **Last pages.** After Finalize:
 

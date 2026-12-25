@@ -105,7 +105,7 @@ def _active_session_for_index(request: Request) -> Session | None:
     except sqlite3.Error:
         return None
     try:
-        active = find_active(conn, max_age_hours=RESUME_WINDOW_HOURS)
+        active = find_active(conn, max_age_hours=RESUME_WINDOW_HOURS, unless_finished_since=True)
         # A session row the user created by clicking Start
         # (/onboarding/interview/start) but never chatted in satisfies
         # find_active's filter (no completed_at, recent last_turn_at) but has

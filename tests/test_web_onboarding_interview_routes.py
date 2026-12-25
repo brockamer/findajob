@@ -959,9 +959,18 @@ def test_resume_index_excludes_completed_sessions(client_with_key: TestClient, b
 
 
 def test_resume_index_excludes_stale_sessions(client_with_key: TestClient, base_root: Path) -> None:
-    """A session whose last activity was > 24h ago should NOT surface."""
+    """A session whose last activity was more than 7 days ago should NOT surface."""
+    from findajob.onboarding.session_store import append_turn
+
     sid = _create_session_directly(base_root)
-    _age_session_last_turn(base_root, sid, "-25 hours")
+    conn = sqlite3.connect(base_root / "data" / "pipeline.db")
+    try:
+        append_turn(conn, sid, "user", "kickoff")
+    finally:
+        conn.close()
+    _age_session_last_turn(base_root, sid, "-6 days")
+    assert 'id="resume-banner"' in client_with_key.get("/onboarding/").text
+    _age_session_last_turn(base_root, sid, "-8 days")
 
     resp = client_with_key.get("/onboarding/")
     assert resp.status_code == 200

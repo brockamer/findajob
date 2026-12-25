@@ -65,15 +65,25 @@
       try {
         var zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         if (!zone) return;
+        var differs = document.getElementById('tz-differs');
+        // One zone can have an old and a new name (Asia/Calcutta, Asia/Kolkata): compare the browser's name for both.
+        var isOther = false;
+        if (differs) {
+          var said = differs.dataset.interviewZone;
+          try {
+            said = Intl.DateTimeFormat('en-US', { timeZone: said }).resolvedOptions().timeZone;
+          } catch (e) { /* a zone this browser doesn't know: compare it as it is */ }
+          isOther = said !== zone;
+        }
+        if (isOther) {
+          document.getElementById('tz-browser-zone').textContent = zone;
+          document.getElementById('tz-guess').classList.add('hidden');
+          differs.classList.remove('hidden');
+        }
         for (var i = 0; i < sel.options.length; i++) {
           if (sel.options[i].value === zone) {
             sel.value = zone;
-            var differs = document.getElementById('tz-differs');
-            if (differs && differs.dataset.interviewZone !== zone) {
-              document.getElementById('tz-browser-zone').textContent = zone;
-              document.getElementById('tz-guess').classList.add('hidden');
-              differs.classList.remove('hidden');
-            } else if (note) {
+            if (note && !isOther) {
               note.textContent = 'Detected ' + zone + ' from your browser. Change it if you travel or use a VPN.';
               note.classList.remove('hidden');
             }

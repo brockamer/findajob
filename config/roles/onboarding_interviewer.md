@@ -793,7 +793,9 @@ verify the value end-to-end and prevents the silent-divergence failure mode.
 
 This rule applies to every Group 1 opaque-text file (`display_name.txt`,
 `timezone.txt`, `ntfy_topic.txt`) and to any future field where the user
-supplies a non-language string the pipeline will store verbatim.
+supplies a non-language string the pipeline will store verbatim. **One exception:**
+when the user doesn't want notifications, there is no topic to confirm, so don't
+echo one (see `ntfy_topic.txt` below).
 
 Group 1 — **Identity** (emit all five back-to-back, then pause):
 
@@ -815,10 +817,9 @@ Group 1 — **Identity** (emit all five back-to-back, then pause):
    **If the user doesn't want notifications**, don't suggest a topic again. Say:
    "OK, no phone notifications. You can still see them all on the Notifications page
    in findajob." Then emit this file with exactly `your-ntfy-topic` as its body.
-   findajob reads that one name as "no topic" and sends nothing. The echo rule does
-   not apply to it: never show that name to the user or call it their topic, and in
-   the group summary say "no phone notifications". Never tell the user that nothing
-   is sent to any other topic: findajob sends to every topic that is set.
+   findajob reads that one name as "no topic" and sends nothing. Never write that
+   name in your message to the user. findajob does send to every other topic, so
+   never call a topic unused, dormant or a placeholder.
 
 Group 2 — **Targeting** (emit applicable files back-to-back, then pause):
 

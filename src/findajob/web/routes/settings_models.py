@@ -42,10 +42,10 @@ from typing import Any
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, Response
 
-from findajob import posting_tidy
 from findajob.audit import log_event
 from findajob.cost_rollups import UseEstimate, role_use_estimate, role_use_estimates
 from findajob.db import connect
+from findajob.llm.free_mode import KIND_ROLES
 from findajob.llm.model_resolver import (
     GROUPS,
     RoleInfo,
@@ -234,9 +234,11 @@ def _total_sentence(rows: list[Row]) -> str:
 def _still_paid_sentence(rows: list[Row]) -> str | None:
     """While free mode is on: which steps on the page still cost money, by their names there (#1430).
 
-    The posting tidier is left out: free mode skips it (``posting_tidy.available``) instead of paying.
+    Only steps that findajob starts (``free_mode.KIND_ROLES``) and the podcast voices: a role file that
+    nothing calls costs nothing, and free mode skips the posting tidier (``posting_tidy.available``).
     """
-    steps = [r.label for r in rows if r.paid and not r.model_unavailable and r.role != posting_tidy.ROLE]
+    started = frozenset().union(*KIND_ROLES.values()) | {TTS_KEY}
+    steps = [r.label for r in rows if r.paid and not r.model_unavailable and r.role in started]
     return MSG_STILL_PAID.format(steps=", ".join(steps)) if steps else None
 
 

@@ -37,8 +37,9 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 ### Fixed
 
 - **With free models on, the setup pages, the cap pages and the Models page tell you what still costs money.** You can also switch back to paid models from the first setup page. (#1430)
-- **You can come back to a setup interview for 7 days.** The link to resume it went away after one day. (#1430)
-- **Connect OpenRouter works on a plain http address.** There, the button now goes straight to the page where you paste a code. (#1430)
+- **You can come back to a setup interview for 7 days.** Before, the link to resume it went away after one day. (#1430)
+- **Connect OpenRouter now works when findajob runs on a plain http address:** the button goes straight to the page where you paste a code. (#1430)
+- **The empty Notifications page says how to get notifications on your phone.** It used to point to a page where you can't set that. (#1430)
 - **If you tell the setup interview you don't want notifications, findajob sends none.** Before, it still set up a topic and sent to it. (#1430)
 - **Setup asks you to choose when your browser and your interview answers give different timezones, and only the last setup page says it is the last.** (#1430)
 - **Drafts are no longer written without research behind them.** When a job's saved research was empty, findajob still wrote the drafts and paid for them. It now stops before it pays for any draft and tells you to do the research again. **Bring back and research** on such a job now does the research first. (#1625)

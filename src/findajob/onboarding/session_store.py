@@ -210,7 +210,9 @@ def add_turn_cost(db: sqlite3.Connection, session_id: str, usage: dict) -> None:
     db.commit()
 
 
-def find_active(db: sqlite3.Connection, *, max_age_hours: int = 24) -> Session | None:
+def find_active(
+    db: sqlite3.Connection, *, max_age_hours: int = 24, unless_finished_since: bool = False
+) -> Session | None:
     """Return the most recently active un-completed session, or ``None``.
 
     Used by the ``/onboarding/`` index handler (#336 Task 8) to surface a
@@ -220,17 +222,22 @@ def find_active(db: sqlite3.Connection, *, max_age_hours: int = 24) -> Session |
     - ``completed_at IS NULL`` — finalized sessions don't need resuming
     - ``last_turn_at >= now - max_age_hours`` — stale sessions are dropped
       so a user who walked away days ago doesn't see an outdated affordance
+    - with ``unless_finished_since``: no session was completed after its last
+      turn, so an abandoned interview isn't offered over a newer setup (#1430)
 
     Sessions with ``error_state`` set are still returned: the user can
     retry from the chat page. Empty-history sessions are also returned —
     they may have a /start error worth seeing.
     """
-    cutoff = "datetime('now', ?)"
+    # ``datetime()`` on both sides: the stored ISO text ("…T…Z") sorts after SQLite's own format on the same day.
+    finished = """AND NOT EXISTS (SELECT 1 FROM onboarding_sessions AS done
+                                  WHERE datetime(done.completed_at) > datetime(onboarding_sessions.last_turn_at))"""
     row = db.execute(
         f"""SELECT {_SESSION_COLUMNS}
             FROM onboarding_sessions
             WHERE completed_at IS NULL
-              AND last_turn_at >= {cutoff}
+              AND datetime(last_turn_at) >= datetime('now', ?)
+              {finished if unless_finished_since else ""}
             ORDER BY last_turn_at DESC
             LIMIT 1""",
         (f"-{max_age_hours} hours",),
