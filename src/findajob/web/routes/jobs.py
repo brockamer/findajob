@@ -599,7 +599,7 @@ def job_page(
         "fp": fingerprint,
         "title": shown_title,
         "where": job_story.where_line(row["company"], row["location"], row["remote_status"], row["other_locations"]),
-        "other_places": "; ".join(places.unpack(row["other_locations"])),
+        "other_places": places.others_text(row["location"], row["other_locations"]),
         "status": (pill_label, pill_tone),
         "score": row["relevance_score"],
         "lowered": lowered,

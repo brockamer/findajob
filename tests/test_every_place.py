@@ -176,6 +176,15 @@ def test_a_new_job_is_stored_with_its_other_places_and_the_same_fingerprint(sear
     assert args[2] == "London, UK" and kw == {"other_locations": "New York, NY\nParis, France"}
 
 
+def test_a_broken_character_in_a_place_does_not_stop_the_search(search, monkeypatch) -> None:
+    job = {**_listed("brand_new"), "other_locations": ["Paris \ud83d", "\ud83d", "New York, NY"]}
+    _run(search, monkeypatch, [job])
+    conn = sqlite3.connect(search.db)
+    found = conn.execute("SELECT other_locations FROM jobs WHERE title = 'Planner brand new'").fetchall()
+    conn.close()
+    assert found == [("Paris\nNew York, NY",)]
+
+
 def test_the_migration_leaves_every_stored_value_alone(tmp_path: Path) -> None:
     conn = sqlite3.connect(tmp_path / "old.db")
     _apply_files_through(conn, 34)
@@ -205,6 +214,8 @@ def test_no_code_that_recognises_a_job_reads_the_other_places() -> None:
         assert "other_locations" not in (SRC / path).read_text(), path
     for name in ("_existing_job", "_buffer_duplicate", "_resolve_degenerate_linkedin_title"):
         assert "other_locations" not in _function("triage/orchestrator.py", name), name
+    backfill = Path(__file__).parent.parent / "scripts" / "backfill_linkedin_titles.py"
+    assert "other_locations" not in backfill.read_text()
 
 
 # ── what is stored ─────────────────────────────────────────────────────────────
@@ -218,10 +229,30 @@ def test_pack_drops_blanks_repeats_and_the_first_place() -> None:
 
 
 def test_pack_caps_how_many_and_how_long() -> None:
-    packed = places.pack("London", [f"{i} " + "x" * 500 for i in range(200)])
+    packed = places.pack("London", [f"{i} " + "x" * 500 for i in range(300)])
     kept = places.unpack(packed)
-    assert len(kept) == places.MAX_OTHER_PLACES
-    assert max(len(p) for p in kept) == places.MAX_PLACE_LENGTH
+    assert len(kept) == places.MAX_OTHER_PLACES == 200
+    assert max(len(p) for p in kept) == places.MAX_PLACE_LENGTH == 200
+    assert places.is_cut(packed)
+
+
+def test_a_full_list_that_fits_is_not_cut() -> None:
+    names = [f"Town {i}" for i in range(places.MAX_OTHER_PLACES)]
+    exact = places.pack("London", names)
+    assert places.unpack(exact) == tuple(names) and not places.is_cut(exact)
+    assert places.summary("London", exact) == "London and 200 more places"
+    # A repeat or a blank after the last kept place leaves nothing out.
+    assert not places.is_cut(places.pack("London", [*names, "Town 1", "", "London"]))
+    longer = places.pack("London", [*names, "One more town"])
+    assert places.is_cut(longer)
+    assert places.summary("London", longer) == "London and more than 200 more places"
+    assert places.others_text("London", longer).endswith("Town 199; and more")
+
+
+def test_a_place_that_became_the_first_is_not_shown_twice() -> None:
+    """Adding a stored job again by hand rewrites ``location`` only."""
+    assert places.summary("New York, NY", "New York, NY\nParis, France") == "New York, NY and 1 more place"
+    assert places.others_text("New York, NY", "New York, NY\nParis, France") == "Paris, France"
 
 
 def test_summary_words() -> None:
@@ -325,6 +356,12 @@ def test_an_odd_answer_gives_no_other_place_and_loses_no_job(feeds, odd) -> None
     assert _both(_workday(feeds, {"location": "London, UK", "additionalLocations": odd})) == ("London, UK", None)
 
 
+@pytest.mark.parametrize("odd", ["Paris", 5, [None, "Paris"], [None, {"city": "London"}]])
+def test_an_odd_gem_answer_loses_no_job(feeds, odd) -> None:
+    has_london = isinstance(odd, list) and isinstance(odd[-1], dict)
+    assert _both(_gem(feeds, odd)) == ("London" if has_london else "", None)
+
+
 # ── the location check ─────────────────────────────────────────────────────────
 
 
@@ -353,6 +390,28 @@ def test_a_job_is_hidden_only_when_no_place_passes(new_york, others: str, hidden
     if result is not None:
         assert (result["relevance_score"], result["scored_by"]) == (2, "prefilter_location")
     assert passes_after_title("Acme", "London, UK", others) is not hidden
+
+
+STATES_AWAY = [f"Town {i}, AL" for i in range(300)]
+
+
+@pytest.mark.parametrize("at", [34, 199, 200, 299], ids=lambda n: f"number {n + 1}")
+def test_a_long_list_never_hides_a_fitting_place(new_york, at: int) -> None:
+    listed = [*STATES_AWAY[:at], "New York, NY", *STATES_AWAY[at:299]]
+    stored = places.pack("London, UK", listed) or ""
+    assert prefilter_score("Planner", "Acme", True, location="London, UK", other_locations=stored) == (None, None)
+
+
+def test_a_fitting_place_in_a_name_that_was_cut_does_not_hide_the_job(new_york) -> None:
+    stored = places.pack("London, UK", ["; ".join(["Paris, France"] * 20) + "; New York, NY"]) or ""
+    assert "New York" not in stored
+    assert prefilter_score("Planner", "Acme", True, location="London, UK", other_locations=stored) == (None, None)
+
+
+def test_forty_places_of_which_none_fits_still_hide_the_job(new_york) -> None:
+    stored = places.pack("London, UK", STATES_AWAY[:40]) or ""
+    result, _ = prefilter_score("Planner", "Acme", True, location="London, UK", other_locations=stored)
+    assert result is not None and result["scored_by"] == "prefilter_location"
 
 
 def test_another_place_never_hides_a_job_whose_first_place_passes(new_york) -> None:
@@ -447,9 +506,8 @@ def test_the_title_rule_check_picks_a_job_by_every_place(new_york, tmp_path) -> 
     conn.close()
 
 
-def test_the_title_rule_check_passes_the_places_to_the_model_and_the_restore() -> None:
+def test_the_title_rule_check_passes_the_places_to_the_model() -> None:
     assert "other_locations=cand.other_locations" in _function("title_rule_audit.py", "run_audit")
-    assert "other_locations=others" in (SRC / "title_rule_audit.py").read_text()
 
 
 # ── the pages ──────────────────────────────────────────────────────────────────

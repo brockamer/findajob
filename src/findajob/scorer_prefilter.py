@@ -101,9 +101,14 @@ def _in_domain_match(title: str) -> bool:
 
 
 def _outside_place(location: str, other_locations: str, targets: LocationTargets) -> str | None:
-    """The first place's reason to hide the job, or None when any of its places passes (#1637)."""
+    """The first place's reason to hide the job, or None when any of its places passes (#1637).
+
+    A list that was cut when it was stored passes: a fitting place may be in the missing part.
+    """
     outside = location_mismatch(location, targets)
-    if outside is None or any(location_mismatch(place, targets) is None for place in places.unpack(other_locations)):
+    if outside is None or places.is_cut(other_locations):
+        return None
+    if any(location_mismatch(place, targets) is None for place in places.unpack(other_locations)):
         return None
     return outside
 

@@ -263,7 +263,7 @@ def _score_with_llm(
         "\nTARGET LOCATIONS (config/target_locations.txt):\n" + "".join(f"- {t}\n" for t in targets) if targets else ""
     )
     cached_prefix = f"CANDIDATE PROFILE:\n{candidate_profile}\n{target_block}{feedback_block}\n\n---\n\n"
-    others = "; ".join(places.unpack(other_locations))
+    others = places.others_text(location, other_locations)
     others_line = f"Other locations for this job: {others}\n" if others else ""
     job_tail = (
         f"Evaluate this job posting for the candidate described above.\n"

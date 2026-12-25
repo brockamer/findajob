@@ -201,7 +201,7 @@ def test_null_retry_stops_on_first_pause_and_leaves_the_rest(db):
         _insert_job(db, f"fp{i}", "manual_review", relevance_score=None)
     calls = []
 
-    def fake_score(title, company, location, jd, profile, feedback_block=""):
+    def fake_score(title, company, location, jd, profile, feedback_block="", *, other_locations=""):
         calls.append(1)
         if len(calls) == 2:
             raise _paused("daily_cap")
@@ -232,7 +232,7 @@ def test_null_retry_busy_skips_one_row_only(db):
         _insert_job(db, f"fp{i}", "manual_review", relevance_score=None)
     calls = []
 
-    def fake_score(title, company, location, jd, profile, feedback_block=""):
+    def fake_score(title, company, location, jd, profile, feedback_block="", *, other_locations=""):
         calls.append(1)
         if len(calls) == 1:
             raise _paused("busy")
