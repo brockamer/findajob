@@ -17,7 +17,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Final
 
 _STORE_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -28,6 +28,10 @@ RESOLVABLE_KINDS: Final = frozenset({"greenhouse", "lever", "ashby"})
 #: Resolve outcomes the operator is told about. ``unreachable`` is retried, and alerted once only
 #: under R4: when the board has been dead 7 days or more (from ``first_dead_at``).
 ALERTABLE_OUTCOMES: Final = ("none_found", "unverified", "ambiguous", "unsupported")
+
+#: How long a dead result stays fresh enough to tell the user about (#1535). A search runs once a day;
+#: two days allow for one that got no verdict, such as a 429.
+CONFIRMED_WITHIN: Final = timedelta(days=2)
 
 _COLUMNS = (
     "address",
@@ -65,6 +69,19 @@ def store_now(now: datetime | None = None) -> str:
     if moment.tzinfo is not None:
         moment = moment.astimezone(UTC)
     return moment.strftime(_STORE_FORMAT)
+
+
+def recently_confirmed(row: DeadBoard, now: datetime | None = None) -> bool:
+    """True when a search found the board dead within ``CONFIRMED_WITHIN`` (#1535).
+
+    A row stays until its board answers, so it can be old: its source is no longer searched, or no
+    run got a verdict. A ``last_dead_at`` that is not a store string reads as not confirmed.
+    """
+    try:
+        last = datetime.strptime(row.last_dead_at, _STORE_FORMAT).replace(tzinfo=UTC)
+    except (TypeError, ValueError):
+        return False
+    return (now or datetime.now(UTC)) - last <= CONFIRMED_WITHIN
 
 
 def _from_row(row: tuple[object, ...]) -> DeadBoard:
@@ -107,13 +124,17 @@ def prune(conn: sqlite3.Connection, *, answered: set[str], listed: set[str]) -> 
     conn.commit()
 
 
-def pick_to_resolve(conn: sqlite3.Connection, limit: int = 5) -> list[DeadBoard]:
-    """Up to ``limit`` unrepaired rows of a resolvable kind: never-tried first, then the oldest try."""
+def pick_to_resolve(conn: sqlite3.Connection, confirmed_at: str, limit: int = 5) -> list[DeadBoard]:
+    """Up to ``limit`` unrepaired rows of a resolvable kind: never-tried first, then the oldest try.
+
+    Only rows whose ``last_dead_at`` is ``confirmed_at``, the time this run gave ``record_dead``: a
+    row that this run did not find dead is never looked up on old evidence (#1535).
+    """
     marks = ", ".join("?" for _ in RESOLVABLE_KINDS)
     rows = conn.execute(
-        f"{_SELECT} WHERE kind IN ({marks}) AND repaired_to IS NULL "
+        f"{_SELECT} WHERE kind IN ({marks}) AND repaired_to IS NULL AND last_dead_at = ? "
         "ORDER BY last_resolve_at IS NOT NULL, last_resolve_at, first_dead_at, address LIMIT ?",
-        (*sorted(RESOLVABLE_KINDS), limit),
+        (*sorted(RESOLVABLE_KINDS), confirmed_at, limit),
     ).fetchall()
     return [_from_row(tuple(r)) for r in rows]
 

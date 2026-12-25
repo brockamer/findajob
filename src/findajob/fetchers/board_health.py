@@ -17,7 +17,6 @@ part of a line (the text before ``#``) is matched, as in ``feed_probe``.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -283,19 +282,7 @@ def run_outcomes(events: list[dict]) -> tuple[set[BoardRef], set[BoardRef]]:
 def events_since(since: str, path: str | None = None) -> list[dict]:
     """Events in ``path`` (default ``audit.LOG_PATH``, read at call time) with ``ts >= since``.
 
-    A missing file gives ``[]``; a line that is not valid JSON, or not an
-    object, is skipped.
+    ``audit.read_events`` reads them, so a log rotation during a run does not lose the run's outcomes
+    (#1545). A missing file gives ``[]``; a line that is not valid JSON, or not an object, is skipped.
     """
-    events: list[dict] = []
-    try:
-        with open(path or audit.LOG_PATH, errors="replace") as f:
-            for line in f:
-                try:
-                    e = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(e, dict) and isinstance(e.get("ts"), str) and e["ts"] >= since:
-                    events.append(e)
-    except FileNotFoundError:
-        pass
-    return events
+    return audit.read_events(since, path)

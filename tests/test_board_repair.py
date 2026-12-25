@@ -178,6 +178,7 @@ def test_the_current_comment_names_the_company_not_the_stored_one(stack: Stack) 
     """Ruling R5: the operator corrected the comment of a line that is still dead; the move follows it."""
     stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme Bank\n")
     store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)  # stored before the correction
+    stack.log_run(_lever_404("acme"))
     fake = _resolver({"acme": _moved("ashby", "acmebank", "https://jobs.ashbyhq.com/acmebank", "Acme Bank")})
 
     assert stack.run(fake) == [(LEVER_ACME, "https://jobs.ashbyhq.com/acmebank")]
@@ -348,6 +349,99 @@ def test_cap_of_five_with_six_dead_boards(stack: Stack) -> None:
     assert sixth is not None
     assert sixth.last_resolve_at is None
     assert sixth.resolve_outcome is None
+
+
+def test_a_row_whose_source_was_removed_is_not_resolved(stack: Stack) -> None:
+    """#1535: the run never asked the board, so there is no new evidence. The row and the line stay."""
+    feed = b"https://jobs.lever.co/acme  # Acme\n"
+    stack.feed.write_bytes(feed)
+    store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)
+    before = stack.row(LEVER_ACME)
+    stack.log_run({"event": "greenhouse_fetch", "slug": "widgetco", "count": 3})
+    fake = _resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})
+
+    assert stack.run(fake) == []
+
+    assert fake.calls == []
+    assert stack.row(LEVER_ACME) == before
+    assert stack.feed.read_bytes() == feed
+
+
+def test_a_run_without_a_verdict_does_not_resolve_an_old_row(stack: Stack) -> None:
+    """A 429 says nothing about the board, so it is no confirmation (#1535)."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)
+    stack.log_run({"event": "lever_fetch_skip", "slug": "acme", "status": 429})
+    fake = _resolver()
+
+    assert stack.run(fake) == []
+
+    assert fake.calls == []
+
+
+def test_old_rows_do_not_take_the_places_of_a_board_found_dead_now(stack: Stack) -> None:
+    slugs = [f"old{i}" for i in range(6)] + ["acme"]
+    stack.feed.write_bytes("".join(f"https://jobs.lever.co/{s}  # Acme\n" for s in slugs).encode())
+    for s in slugs[:6]:
+        store.record_dead(stack.conn, f"https://jobs.lever.co/{s}", "lever", "Acme", T0)
+    store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)
+    store.touch_resolved(stack.conn, LEVER_ACME, T0)  # tried before, so an untried row would go first
+    stack.log_run(_lever_404("acme"))
+    fake = _resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})
+
+    assert stack.run(fake) == [(LEVER_ACME, ASHBY_ACME)]
+
+    assert fake.calls == [("Acme", "lever", "acme")]
+
+
+@pytest.mark.parametrize("answers", [False, True], ids=["dead before the rotation", "answered before the rotation"])
+def test_a_log_rotation_during_the_run_keeps_its_outcomes(stack: Stack, answers: bool) -> None:
+    """#1545: the run's first events are in ``.1.gz`` by the time the repair reads the log."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    answer = {"event": "lever_fetch", "slug": "acme", "count": 3}
+    if answers:  # the answer rotated away and a later try got a 404: an answer anywhere in the run wins
+        stack.log_run(answer)
+        audit._rotate(str(stack.log))
+        stack.log_run(_lever_404("acme"))
+    else:
+        stack.log_run(_lever_404("acme"))
+        audit._rotate(str(stack.log))
+        stack.log_run({"event": "jobs_fetched", "count": 0})
+    fake = _resolver()
+
+    assert stack.run(fake) == []
+
+    assert fake.calls == ([] if answers else [("Acme", "lever", "acme")])
+    assert (stack.row(LEVER_ACME) is None) is answers
+
+
+@pytest.mark.parametrize("rotated", [False, True], ids=["one log file", "new log file mid-search"])
+@pytest.mark.parametrize(
+    ("found_gone", "switched"),
+    [("in this run", True), ("before this run", False), ("never", False)],
+)
+def test_a_line_is_switched_only_when_this_run_found_its_board_gone(
+    stack: Stack, found_gone: str, switched: bool, rotated: bool
+) -> None:
+    """#1535, #1545: a new address is on offer every time, and an old row waits; only the run's own result counts."""
+    before = b"https://jobs.lever.co/acme  # Acme\n"
+    stack.feed.write_bytes(before)
+    store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)
+    if found_gone != "never":
+        ts = _AFTER_START if found_gone == "in this run" else _BEFORE_START
+        stack.log_run({**_lever_404("acme"), "ts": ts})
+    if rotated:
+        stack.log_run({"event": "greenhouse_fetch", "slug": "widgetco", "count": 3})
+        audit._rotate(str(stack.log))
+    stack.log_run({"event": "jobs_fetched", "count": 0})
+    fake = _resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})
+
+    assert stack.run(fake) == ([(LEVER_ACME, ASHBY_ACME)] if switched else [])
+
+    after = f"{ASHBY_ACME}  # Acme\n".encode()
+    assert stack.feed.read_bytes() == (after if switched else before)
+    assert fake.calls == ([("Acme", "lever", "acme")] if switched else [])
+    assert stack.row(LEVER_ACME) is not None  # not pruned: the filter, not a missing row, kept the line
 
 
 def test_workday_and_gem_are_never_resolved(stack: Stack) -> None:

@@ -129,7 +129,8 @@ def _quota_paused_sources(events: list[dict]) -> frozenset[str]:
 
 
 def _unreachable_long_enough(row: dead_boards_store.DeadBoard, now: datetime) -> bool:
-    if row.resolve_outcome != "unreachable":
+    """R4, and only on fresh evidence (#1535): otherwise the WARN waits for a search that confirms it."""
+    if row.resolve_outcome != "unreachable" or not dead_boards_store.recently_confirmed(row, now):
         return False
     try:
         first = datetime.strptime(row.first_dead_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
@@ -146,7 +147,8 @@ def _dead_board_lines(
     A NOTE for every repaired row, listed or not. A WARN for each listed row findajob could not
     repair and has not yet reported: one whose lookup ended in an alertable outcome, or a board dead
     for ``UNREACHABLE_ALERT_AFTER`` or more (counted from ``first_dead_at``) whose latest lookup is
-    still unreachable (R4). NOTEs come first, then WARNs, each in address order (#1473).
+    still unreachable (R4), when a search confirmed it within ``CONFIRMED_WITHIN`` (#1535). NOTEs come
+    first, then WARNs, each in address order (#1473).
     """
     moment = now or datetime.now(UTC)
     notes: list[str] = []

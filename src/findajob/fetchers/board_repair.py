@@ -7,8 +7,9 @@
    line, and no row for a board that answered or an address that is no longer a board's first
    line (a repaired row waits for the health check). The company a resolve checks and a move
    records is the line's stated company now, never the one stored with the row.
-3. It resolves at most ``MAX_RESOLVES_PER_RUN`` Greenhouse, Lever or Ashby rows with
-   ``board_resolver.resolve``. No write transaction is open during those network calls.
+3. It resolves at most ``MAX_RESOLVES_PER_RUN`` Greenhouse, Lever or Ashby rows that this run found
+   dead, with ``board_resolver.resolve``. An older row waits until a run finds its board dead again
+   (#1535). No write transaction is open during those network calls.
 4. For a ``repaired`` outcome it rewrites exactly one line under the ``feed_urls.txt`` sidecar
    lock: it re-reads the file, replaces the line (keeping its own line ending and the file mode),
    writes a temp file and ``os.replace``s it. The lock is never held across a network call.
@@ -328,7 +329,7 @@ def _repair(
         # Rows exist only for a board's first line: a row whose address is no longer one goes.
         first_addresses = {line.address for line in first.values()}
         store.prune(conn, answered=answered_addresses, listed=first_addresses)
-        picked = store.pick_to_resolve(conn, MAX_RESOLVES_PER_RUN)
+        picked = store.pick_to_resolve(conn, now, MAX_RESOLVES_PER_RUN)
     except Exception as exc:  # noqa: BLE001
         _db_failed(conn, "update", exc)
         return []
