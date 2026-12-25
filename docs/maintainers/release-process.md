@@ -65,6 +65,7 @@ Before tagging, confirm:
    git log --format='%h %s' <last-tag>..origin/main
    ```
 
+   For a maintenance release, use the release branch instead of `origin/main`.
    Do not list them by merge date: after a maintenance release, the last tag is
    newer than PRs that only `main` has. A few titles end with the issue number
    instead of the PR number; `gh pr list --state merged --search <commit>` finds
