@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from findajob.prep.docx_postprocess import _linkify_contact_info
@@ -86,3 +88,11 @@ def test_other_text_stays_as_it_is(text: str) -> None:
 )
 def test_a_link_broken_by_an_older_version_gets_no_worse(broken: str) -> None:
     assert _linkify_contact_info(broken) == broken
+
+
+@pytest.mark.parametrize("unit", ["a", "a.", "a-", "www.", "[", "[a](", "<a", "a@"])
+def test_long_text_with_no_break_is_read_quickly(unit: str) -> None:
+    text = (unit * 20_000)[:20_000]
+    start = time.process_time()
+    assert _linkify_contact_info(text) == text
+    assert time.process_time() - start < 5  # about 0.1 s; trying again at every letter takes far longer

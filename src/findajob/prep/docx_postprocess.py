@@ -125,7 +125,7 @@ _CONTACT_RE = re.compile(
     )
   | https?://[^\s<>()\[\]|]+                                                 # another web address
   | (?P<email>
-        [a-z0-9][a-z0-9._%+-]*@[a-z0-9.-]+\.[a-z]{2,}(?![\w-]|\.\w)
+        (?<![a-z0-9])[a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9.-]+\.[a-z]{2,}(?![\w-]|\.\w)
     )
     """,
     re.IGNORECASE | re.VERBOSE,
