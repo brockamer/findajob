@@ -374,7 +374,10 @@ def job_page(
     stage = row["stage"] or ""
     synthetic = bool(row["synthetic"])
     dupe = bool(row["dupe_of"])
-    drafting = stage == "prep_in_progress" and find_active_for_subject(db, row["id"], "prep_phase_b") is not None
+    if stage == "briefing_ready":  # a full Redo writes the drafts here (#1138)
+        drafting = actions.prep_is_running(db, row["id"], stage)
+    else:
+        drafting = stage == "prep_in_progress" and find_active_for_subject(db, row["id"], "prep_phase_b") is not None
     set_aside = job_actions.set_aside_by_findajob(db, row["id"], stage, dupe)
     queue_entry = next((e for e in queue if e.job_id == row["id"]), None)
     if stage == "prep_in_progress" or row["archived_at"] is not None:

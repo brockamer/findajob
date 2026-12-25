@@ -687,23 +687,20 @@ _REASON_STAGES = frozenset({"withdrawn_fallback", "withdrawn", "rejected", "not_
 OPEN_APPLICATION = "You have an application open at this company."
 
 
-def live_mark(
-    stage: str, *, archived: bool, drafting: bool, prep_running: bool, waiting: queue_words.Waiting | None
-) -> str:
+def live_mark(stage: str, *, archived: bool, drafting: bool, waiting: queue_words.Waiting | None) -> str:
     """What a row in flight shows now, or "" for a row that does not poll (#1138).
 
     "research" or "drafts" while findajob works on the job, "line-<n>" with ``n`` jobs before it in the
     queue. The page sends it back and the server compares, so a row is built again only when it changed.
-    A held job waits for the user, so it is not in flight. ``prep_running`` (a running prep task) counts at
-    ``briefing_ready`` too: a run that does both parts writes the drafts there, while the row still says
-    "Briefing ready".
+    A held job waits for the user, so it is not in flight. ``drafting`` can be true at ``briefing_ready`` too: a
+    run that does both parts writes the drafts there.
     """
     if archived:
         return ""
-    if stage == "prep_in_progress":
-        return "drafts" if drafting else "research"
-    if prep_running and stage == "briefing_ready":
+    if drafting:
         return "drafts"
+    if stage == "prep_in_progress":
+        return "research"
     if waiting is not None and waiting.hold_reason is None:
         return f"line-{waiting.ahead}"
     return ""
@@ -787,8 +784,8 @@ def row_view(
 ) -> RowView:
     """Turn one ``list_query`` row into what the page shows (D5).
 
-    ``kept`` is ``new_matches.kept_briefing_fingerprints``; ``drafting`` says a ``prep_in_progress``
-    row has a running ``prep_phase_b`` task (the route looks it up for those rows only);
+    ``kept`` is ``new_matches.kept_briefing_fingerprints``; ``drafting`` says the job's drafts
+    are being written now (the route's ``_drafting``);
     ``show`` names the chosen extras; ``company_history`` is one ``fetch_company_history`` for the
     request and ``applied_days`` is one ``decide.applied_days`` (``db`` is read only for the "Applied here before"
     extra, and not at all when both are passed); ``reasons`` is the current
@@ -869,13 +866,7 @@ def row_view(
             today=today,
             tz=tz,
         ),
-        live=live_mark(
-            stage,
-            archived=bool(row["is_archived"]),
-            drafting=drafting,
-            prep_running=bool(row["prep_running"]),
-            waiting=waiting,
-        ),
+        live=live_mark(stage, archived=bool(row["is_archived"]), drafting=drafting, waiting=waiting),
     )
 
 

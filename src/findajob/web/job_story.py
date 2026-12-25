@@ -102,8 +102,8 @@ def status_pill(
         return ("Briefing ready", "accent")
     if stage == "prep_in_progress":
         return ("Writing drafts…" if drafting else "Researching…", "accent")
-    if stage == "briefing_ready":
-        return ("Briefing ready", "accent")
+    if stage == "briefing_ready":  # a full Redo writes the drafts here
+        return ("Writing drafts…" if drafting else "Briefing ready", "accent")
     if stage == "materials_drafted":
         return ("Drafts ready", "accent")
     if stage in ("applied", "response_received"):

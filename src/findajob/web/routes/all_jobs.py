@@ -138,7 +138,7 @@ def _row_views(
             show=show,
             company_history=history,
             applied_days=applied_days,
-            drafting=_drafting(db, row["id"], row["stage"]),
+            drafting=_drafting(db, row["id"], row["stage"], bool(row["prep_running"])),
             reasons=reasons,
             waiting=waiting.get(row["id"]),
         )
@@ -146,8 +146,13 @@ def _row_views(
     ]
 
 
-def _drafting(db: sqlite3.Connection, job_id: str, stage: str) -> bool:
-    """True while the drafts of a running job are being written; the other rows ask nothing."""
+def _drafting(db: sqlite3.Connection, job_id: str, stage: str, prep_running: bool) -> bool:
+    """True while the drafts of a job are being written. Only a ``prep_in_progress`` row asks the database.
+
+    A full Redo writes them at ``briefing_ready``, where a running prep task (``prep_running``) says so.
+    """
+    if stage == "briefing_ready":
+        return prep_running
     return stage == "prep_in_progress" and find_active_for_subject(db, job_id, "prep_phase_b") is not None
 
 
@@ -356,8 +361,7 @@ def jobs_live_rows(request: Request, db: sqlite3.Connection = Depends(get_db)) -
         fp: all_jobs.live_mark(
             stage or "",
             archived=archived_at is not None,
-            drafting=_drafting(db, job_id, stage),
-            prep_running=bool(running),
+            drafting=_drafting(db, job_id, stage, bool(running)),
             waiting=waiting.get(job_id),
         )
         for job_id, fp, stage, archived_at, running in db.execute(

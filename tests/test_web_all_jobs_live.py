@@ -80,30 +80,25 @@ def _items(html: str) -> dict[str, str]:
 
 
 @pytest.mark.parametrize(
-    ("stage", "archived", "drafting", "running", "waiting", "mark"),
+    ("stage", "archived", "drafting", "waiting", "mark"),
     [
-        ("prep_in_progress", False, False, True, None, "research"),
-        ("prep_in_progress", False, False, False, None, "research"),  # claimed, its task not written yet
-        ("prep_in_progress", False, True, True, None, "drafts"),
-        ("prep_in_progress", False, False, True, Waiting(None, 2), "research"),  # started after the queue was read
-        ("prep_in_progress", True, False, True, None, ""),
-        ("briefing_ready", False, False, True, None, "drafts"),  # the second half of a full Redo
-        ("materials_drafted", False, False, True, None, ""),  # the drafts are there; the task closes a moment later
-        ("scored", False, False, False, Waiting(None, 0), "line-0"),
-        ("briefing_ready", False, False, False, Waiting(None, 3), "line-3"),
-        ("scored", False, False, False, Waiting("budget", 0), ""),
-        ("scored", True, False, False, Waiting(None, 0), ""),
-        ("scored", False, False, False, None, ""),
-        ("briefing_ready", False, False, False, None, ""),
-        ("materials_drafted", False, False, False, None, ""),
-        ("interview", False, False, False, None, ""),
+        ("prep_in_progress", False, False, None, "research"),
+        ("prep_in_progress", False, True, None, "drafts"),
+        ("prep_in_progress", False, False, Waiting(None, 2), "research"),  # it started after the queue was read
+        ("prep_in_progress", True, True, None, ""),
+        ("briefing_ready", False, True, None, "drafts"),  # the second half of a full Redo
+        ("scored", False, False, Waiting(None, 0), "line-0"),
+        ("briefing_ready", False, False, Waiting(None, 3), "line-3"),
+        ("scored", False, False, Waiting("budget", 0), ""),
+        ("scored", True, False, Waiting(None, 0), ""),
+        ("scored", False, False, None, ""),
+        ("briefing_ready", False, False, None, ""),
+        ("materials_drafted", False, False, None, ""),
+        ("interview", False, False, None, ""),
     ],
 )
-def test_the_mark_of_each_state(
-    stage: str, archived: bool, drafting: bool, running: bool, waiting: Waiting | None, mark: str
-) -> None:
-    got = all_jobs.live_mark(stage, archived=archived, drafting=drafting, prep_running=running, waiting=waiting)
-    assert got == mark
+def test_the_mark_of_each_state(stage: str, archived: bool, drafting: bool, waiting: Waiting | None, mark: str) -> None:
+    assert all_jobs.live_mark(stage, archived=archived, drafting=drafting, waiting=waiting) == mark
 
 
 @pytest.mark.parametrize("url", ["/jobs/?view=all", "/jobs/?view=all&rows=compact"], ids=("full", "compact"))
@@ -188,11 +183,15 @@ def test_a_run_that_does_both_parts_keeps_polling_until_the_drafts_are_there(bas
     """A full Redo is one task: its row is at ``briefing_ready`` while the drafts are written."""
     _run(base, "redo")
     _sql(base, "UPDATE jobs SET stage = 'briefing_ready' WHERE fingerprint = 'redo'")
-    assert _marks(_poll(client, "redo~research").text) == {"redo": "drafts"}
+    polled = _poll(client, "redo~research").text
+    assert _marks(polled) == {"redo": "drafts"}
+    assert "Writing drafts…" in polled and "Briefing ready" not in polled
     assert _marks(client.get("/jobs/?view=all").text) == {"redo": "drafts"}
+    job_page = client.get("/jobs/redo/").text
+    assert ">Writing drafts…</span>" in job_page and ">Briefing ready</span>" not in job_page
     assert _poll(client, "redo~drafts").status_code == 204
 
-    _sql(base, "UPDATE background_tasks SET status = 'succeeded' WHERE job_id = 'id-redo'")
+    # The drafts are there; the task closes a moment later, and the row does not wait for that.
     _sql(base, "UPDATE jobs SET stage = 'materials_drafted' WHERE fingerprint = 'redo'")
     item = _items(_poll(client, "redo~drafts").text)["redo"]
     assert "data-live" not in item and "Drafts written" in item
