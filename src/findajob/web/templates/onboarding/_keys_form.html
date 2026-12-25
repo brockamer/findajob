@@ -17,6 +17,17 @@ Two render branches:
 <section class="bg-white border-2 border-blue-300 rounded p-4 space-y-3">
   <h2 class="font-semibold text-blue-900">Step 1 — API keys</h2>
 
+  {% if free_mode_on %}
+  {# #1430: the way back out of free mode, on the page it was turned on from. Turning it off needs no label. #}
+  <form method="post" action="/settings/free-mode/off" data-testid="free-mode-on"
+        class="flex flex-wrap items-center gap-3 text-sm text-slate-700">
+    <input type="hidden" name="next" value="onboarding" />
+    <span>Free models are on.</span>
+    <button type="submit"
+            class="rounded border border-slate-300 bg-white px-3 py-1 text-sm hover:bg-slate-50">Switch back to paid models</button>
+  </form>
+  {% endif %}
+
   {% if connect_message %}
   {# Outcome of a Connect OpenRouter sign-in. Fixed sentences chosen by routes/onboarding.py;
      success reaches here only with a saved key (summary branch), a refusal in either branch. #}

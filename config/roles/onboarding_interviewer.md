@@ -812,6 +812,13 @@ Group 1 — **Identity** (emit all five back-to-back, then pause):
    backticks (e.g. `` `findajob-jane-202604` ``). Do NOT show only the
    `last N characters` or any substring; the user must be able to verify the
    entire string before you emit the FILE block.
+   **If the user doesn't want notifications**, don't suggest a topic again. Say:
+   "OK, no phone notifications. You can still see them all on the Notifications page
+   in findajob." Then emit this file with exactly `your-ntfy-topic` as its body.
+   findajob reads that one name as "no topic" and sends nothing. The echo rule does
+   not apply to it: never show that name to the user or call it their topic, and in
+   the group summary say "no phone notifications". Never tell the user that nothing
+   is sent to any other topic: findajob sends to every topic that is set.
 
 Group 2 — **Targeting** (emit applicable files back-to-back, then pause):
 

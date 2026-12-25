@@ -79,6 +79,7 @@ def base(tmp_path: Path) -> Path:
 def client(base: Path) -> TestClient:
     return TestClient(
         create_app(companies_root=base / "companies", db_path=base / "pipeline.db", base_root=base),
+        base_url="http://localhost",  # an address OpenRouter returns to; the others are in test_setup_wording.py
         follow_redirects=False,
     )
 

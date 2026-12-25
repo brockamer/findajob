@@ -27,9 +27,8 @@
       <h2 class="text-base font-semibold">Recommended ceiling</h2>
       <p class="text-sm text-slate-600">
         Estimate based on how many applications you plan to submit per week.
-        Formula: ${{ "%.2f" | format(scoring_floor_usd) }} scoring floor +
-        (applications/week × 4.3 weeks × ${{ "%.2f" | format(per_prep_usd) }}/prep).
       </p>
+      {% include 'settings/_spend_ceiling_basis.html' %}
 
       <form
         hx-post="/settings/spend-ceiling/"

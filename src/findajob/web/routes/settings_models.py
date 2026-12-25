@@ -42,6 +42,7 @@ from typing import Any
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, Response
 
+from findajob import posting_tidy
 from findajob.audit import log_event
 from findajob.cost_rollups import UseEstimate, role_use_estimate, role_use_estimates
 from findajob.db import connect
@@ -96,6 +97,10 @@ MSG_LIST_UNAVAILABLE = (
     "You can still go back to the default."
 )
 MSG_FREE = "Free models may keep or learn from what you send them, and they stop after a daily limit."
+MSG_STILL_PAID = (
+    "Free models are on. These steps still use paid models: {steps}. "
+    "They don't run when your OpenRouter account has no credit."
+)
 MSG_NO_SEARCH = "This model can't search the web, so company research will be weaker."
 MSG_CUT_OFF = "This model may cut off long answers for this step."
 MSG_UNREADABLE = "Your saved choices couldn't be read, so findajob is using the defaults. Save a choice to fix this."
@@ -226,6 +231,15 @@ def _total_sentence(rows: list[Row]) -> str:
     return "Your models cost about " + " and ".join(parts) + "."
 
 
+def _still_paid_sentence(rows: list[Row]) -> str | None:
+    """While free mode is on: which steps on the page still cost money, by their names there (#1430).
+
+    The posting tidier is left out: free mode skips it (``posting_tidy.available``) instead of paying.
+    """
+    steps = [r.label for r in rows if r.paid and not r.model_unavailable and r.role != posting_tidy.ROLE]
+    return MSG_STILL_PAID.format(steps=", ".join(steps)) if steps else None
+
+
 def _warnings(
     info: RoleInfo, api_id: str, default_id: str | None, models: ModelList | None, max_tokens: int
 ) -> list[str]:
@@ -266,6 +280,7 @@ class Row:
     fixed_tag: str = ""
     fixed_note: str = ""
     model_unavailable: str = ""  # replaces the Model line when a fixed model's entry is unusable
+    paid: bool = True  # the model in use costs money; False for a ``:free`` id
     free_mode: bool = False  # free mode covers this role: the model shown is its vetted free id (#1355)
 
 
@@ -293,6 +308,7 @@ def _build_row(
     estimate = _estimate(conn, info, resolved.log_id, resolved.api_id, models)
     is_override = resolved.source == "override"
     free_mode = resolved.source == "free_mode"
+    parsed = parse_model_id(resolved.api_id)
     max_tokens = role_max_tokens(role, config_dir=config_dir) or DEFAULT_MAX_TOKENS
     warnings = _warnings(info, resolved.api_id, default_id, models, max_tokens) if is_override or free_mode else []
     return Row(
@@ -304,6 +320,7 @@ def _build_row(
         model_name=friendly_name(resolved.api_id, models),
         is_override=is_override,
         free_mode=free_mode,
+        paid=parsed is None or not parsed.free,
         cost_text=_cost_text(estimate, models, _unit(info.group)),
         warnings=warnings,
         message=message,
@@ -425,6 +442,7 @@ def get_models(request: Request) -> HTMLResponse:
             "unreadable": overrides_unreadable(config_dir=config_dir),
             "unreadable_message": MSG_UNREADABLE,
             "free_mode_on": free_mode_enabled(config_dir),
+            "still_paid": _still_paid_sentence(rows) if free_mode_enabled(config_dir) else None,
         },
     )
 

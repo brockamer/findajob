@@ -609,6 +609,14 @@ def inject(
     except Exception:  # noqa: BLE001 — warnings must never fail onboarding
         pass
 
+    # This process may hold the old notification topic; a new or a declined one applies now (#1430).
+    try:
+        from findajob.notifications import ntfy  # noqa: PLC0415
+
+        ntfy._runtime.cache_clear()
+    except Exception:  # noqa: BLE001 — a stale topic must never fail onboarding
+        pass
+
     # Config-drift detection — record all levers that just landed.
     try:
         from findajob.db import connect as _db_connect  # noqa: PLC0415

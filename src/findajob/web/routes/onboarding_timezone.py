@@ -48,7 +48,8 @@ def get_timezone_step(
 ) -> HTMLResponse:
     """Render the timezone confirmation step with the LLM pick as the default."""
     base = Path(request.app.state.base_root)
-    default_tz = read_timezone_file(base) or local_tz()
+    interview_tz = read_timezone_file(base)
+    default_tz = interview_tz or local_tz()
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
@@ -56,6 +57,7 @@ def get_timezone_step(
         context={
             "session_id": session_id,
             "default_tz": default_tz,
+            "interview_tz": interview_tz,
             "zones": _sorted_zones(),
             "voice_redact_failed": voice_redact_flag.level(voice_redact_failed),
         },

@@ -79,6 +79,7 @@ __all__ = [
     "clear_pause",
     "click_costs_money",
     "credit_used_up",
+    "launch_is_free",
     "launch_refusal",
     "message_for",
     "next_utc_midnight",
@@ -431,6 +432,18 @@ def click_costs_money(kind: str, *, podcast: bool) -> bool:
         return not KIND_ROLES[kind] - {"podcast_scriptwriter"} <= set(free_roles)
     except Exception:  # noqa: BLE001 - "cannot tell" must read as paid
         return True
+
+
+def launch_is_free(kind: str, *, config_dir: Path | None = None) -> bool:
+    """True only when free mode is on and every role of ``kind`` resolves to a free model (#1430).
+
+    For text that says a launch costs nothing, so "cannot tell" is False. Never raises.
+    """
+    cfg = config_dir if config_dir is not None else default_config_dir()
+    try:
+        return free_mode_enabled(cfg) and set(_split_roles(kind, cfg)[0]) == KIND_ROLES[kind]
+    except Exception:  # noqa: BLE001 - "cannot tell" must read as paid
+        return False
 
 
 def launch_refusal(
