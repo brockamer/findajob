@@ -154,7 +154,7 @@ def test_the_null_score_retry_still_takes_the_oldest_rows_first(
     )
     tried: list[str] = []
 
-    def fake_score(title: str, *_args: object) -> None:
+    def fake_score(title: str, *_args: object, **_kwargs: object) -> None:
         tried.append(title)
         raise RuntimeError("stop before any write")
 

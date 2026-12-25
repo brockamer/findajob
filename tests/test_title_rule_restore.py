@@ -10,7 +10,15 @@ from pathlib import Path
 
 import pytest
 
-from findajob import config_loader, filter_proposals, paths, scorer_prefilter, title_rule_audit, user_rules
+from findajob import (
+    config_loader,
+    filter_proposals,
+    location_gate,
+    paths,
+    scorer_prefilter,
+    title_rule_audit,
+    user_rules,
+)
 from tests.job_page_seed import make_base
 from tests.title_rule_seed import seed_check, seed_decision
 
@@ -139,6 +147,22 @@ def test_restore_writes_the_stored_answer_and_counts_it(conn, base):
         tuple(r) for r in conn.execute("SELECT field_changed, old_value, new_value, changed_by FROM audit_log")
     ] == [("relevance_score", "1", "8", "title_rule_restore")]
     assert conn.execute("SELECT COUNT(*) FROM feedback_log").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(("others", "back"), [("New York, NY", 1), ("Paris, France", 0), (None, 0)])
+def test_restore_looks_at_every_place(conn, base, monkeypatch, others, back):
+    """#1637: a job whose first place is outside the list comes back when another place fits."""
+    listed = base / "config" / "target_locations.txt"
+    listed.write_text("New York, NY\n")
+    monkeypatch.setattr(location_gate, "_TARGET_LOCATIONS_PATH", listed)
+    monkeypatch.delenv("FINDAJOB_LOCATION_GATE", raising=False)
+    write_rules(base, RULES)
+    seed_reject(conn, "j1")
+    conn.execute("UPDATE jobs SET location = 'London, UK', other_locations = ?", (others,))
+    conn.commit()
+    seed_check(conn, "j1", MINE, 8, NOW - timedelta(days=1), result=GOOD)
+    result = user_rules.request_remove_title_rule(conn, user_rules.rule_id(*MINE))
+    assert result == user_rules.TitleRuleRemoval("done", back)
 
 
 def test_restore_skips_a_job_the_user_acted_on(conn, base):

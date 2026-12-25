@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 
+from findajob import places
 from findajob.classification import is_fetch_placeholder
 from findajob.timeutil import local_zoneinfo, parse_utc, today_local
 from findajob.web import queue_words
@@ -298,8 +299,10 @@ def work_mode(remote_status: str | None, location: str | None) -> str:
     return arrangement
 
 
-def where_line(company: str | None, location: str | None, remote_status: str | None) -> str:
-    place = (location or "").strip()
+def where_line(
+    company: str | None, location: str | None, remote_status: str | None, other_locations: str | None = None
+) -> str:
+    place = places.summary(location, other_locations)
     parts = [(company or "").strip(), place, work_mode(remote_status, location)]
     return " · ".join(p for p in parts if p)
 

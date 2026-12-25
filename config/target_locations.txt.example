@@ -17,9 +17,10 @@
 #     scoring gate off; the location_gate_off event in logs/pipeline.jsonl
 #     names it.
 #
-# No file: the feeds search the whole United States and scoring has no gate.
-# To turn the scoring gate off and keep the file, set FINDAJOB_LOCATION_GATE=off
-# in data/.env.
+# No places listed (no file, or only comments): the feeds search the whole United
+# States, and a posting in another country scores 2. When search.country in
+# config/search_settings.yaml is not "us", or cannot be read, scoring has no gate then.
+# To turn the scoring gate off, set FINDAJOB_LOCATION_GATE=off in data/.env.
 
 Remote
 United States

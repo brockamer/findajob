@@ -13,6 +13,7 @@ from findajob.db.migrate import apply_pending
 from tests.fixtures._historical_schema_shapes import _apply_files_through
 
 _NEW_COLS = ("jd_clean_md", "jd_clean_key")
+_LATER_COLS = ("other_locations",)  # added by 0035
 
 
 def _info(conn: sqlite3.Connection) -> dict[str, tuple]:
@@ -48,7 +49,7 @@ def test_existing_row_survives_with_both_columns_null(tmp_path: Path) -> None:
         info = _info(conn)
         for col in _NEW_COLS:
             assert col in info
-        assert [c for c in info if c not in _NEW_COLS] == before_cols
+        assert [c for c in info if c not in _NEW_COLS + _LATER_COLS] == before_cols
         assert conn.execute(f"SELECT {', '.join(before_cols)} FROM jobs").fetchall() == before
         assert conn.execute("SELECT jd_clean_md, jd_clean_key FROM jobs WHERE id='j1'").fetchone() == (None, None)
     finally:

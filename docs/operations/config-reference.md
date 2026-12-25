@@ -186,8 +186,8 @@ Accepted forms: `Remote`, `City, ST`, `City, Country` (country name in full),
 
 The file has two uses:
 
-1. **Fetching.** The RapidAPI feeds search these places. With no file, they search
-   the whole United States. The Indeed and Bing searches also send a country code;
+1. **Fetching.** The RapidAPI feeds search these places. With no places
+   listed, they search the whole United States. The Indeed and Bing searches also send a country code;
    see [`search_settings.yaml`](#configsearch_settingsyaml).
 2. **Scoring (#1217).** The prefilter's location gate (`findajob.location_gate`)
    scores a posting 2, without an LLM call, when its location names a US state, a
@@ -195,8 +195,8 @@ The file has two uses:
    The board shows Flag reason `location_mismatch`. The scorer prompt also gets the
    list, and the scorer caps an out-of-area role at 3.
 
-The gate compares US states and countries, never cities, and every doubtful reading
-passes to the scorer. Because of this:
+The gate compares US states and countries, never cities (one exception, with no places
+listed, is below), and every doubtful reading passes to the scorer. Because of this:
 
 - A posting in a listed state but another city passes the gate. The scorer decides.
 - A posting the gate cannot place passes: a city name alone (`Dublin`), `See posting`,
@@ -205,7 +205,11 @@ passes to the scorer. Because of this:
   US (`Americas`, `North America`) passes when the list includes the US.
 - A two-letter code is a US state only after a comma (`Austin, TX`) and only when the
   list includes the US. `LA` alone, `SF / LA` and `IN-OFFICE` name no state.
-- A posting with several locations passes if any of them is covered.
+- A posting with several locations passes if any of them is covered. That includes the
+  other places an Ashby, Lever, Workday or Gem board lists for the job (`jobs.other_locations`,
+  #1637): the gate reads each place on its own and scores the job 2 only when none passes.
+  findajob stores up to 200 other places for a job; a job whose list was longer
+  passes, and so does one with a place name over 200 characters. The scorer prompt names them too.
 - A remote posting passes if it is in a listed country. `Remote - India` against a
   US list scores 2.
 - **A commute area that crosses a state line needs one line per state.** A metro on
@@ -217,7 +221,28 @@ passes to the scorer. Because of this:
   cannot know the whole area, so it does not guess. Triage logs one
   `location_gate_off` event in `logs/pipeline.jsonl` that names the line.
 
-The gate is off when the file is absent, or when `FINDAJOB_LOCATION_GATE=off` is
+**With no places listed** (no file, an empty one, or only comments) the gate uses the
+United States, the same default as the searches (#1475). The list itself stays empty, so
+the scorer prompt names no target location. A posting that names a foreign place
+still passes to the scorer when it may be in the US too:
+
+- it names a US city from a short built-in list: `San Francisco, London, UK`;
+- it offers another place the gate does not know, set apart by `/`, `;`, `|`, `&`, `+`, a
+  bullet, a line break, "or" or "and": `Vancouver, Canada / Springfield`;
+- another name follows a complete city and country: `London, United Kingdom, Springfield`.
+
+A city that is not on the list and comes before the foreign place, with only a comma,
+a dash, a colon or a bracket between them, is not noticed: `Springfield, London, UK` counts as the United Kingdom.
+The list leaves out most names shared with places abroad, such as Portland. It never rejects a
+posting, and it is not used when places are listed.
+
+With no places listed, the gate stays off when the search country is not surely `us`:
+`search.country` in [`search_settings.yaml`](#configsearch_settingsyaml) names another
+country or is not a country code, the file cannot be read, its `search` part is not in the
+expected form, or it names no country and has a key findajob does not know. The page for
+this file at `/config/` says whether the gate runs.
+
+The gate is always off when `FINDAJOB_LOCATION_GATE=off` is
 set in `data/.env`. With the switch off, the scorer still gets the list and still
 caps an out-of-area role at 3. Jobs scored before a change keep their scores until
 they are re-scored (`scripts/rescore_all.py` applies the gate); new jobs get it from
@@ -255,7 +280,7 @@ Rules:
 - **A change applies from the next run.** `findajob` reads the file again when it changes, with no restart. Jobs already on your board keep the comparison they were stored with, so a job you already have may be ingested once more if it is posted again under a different link. Added entries change the comparison only for titles, companies or places that contain them.
 - **A list with entries, none of them valid, keeps the default.** `experience_levels: [Senior-Level]` does not widen the search to every level; only an empty list `[]` does.
 - **An unreadable file turns the file off.** If the YAML cannot be parsed, or the top level is not a mapping, findajob uses the built-in defaults and logs `search_settings_unreadable` once. Jobs ingested while the file is broken are compared with the built-in lists only. A single bad entry is skipped on its own and logs `search_settings_entry_skipped`, as does a key the file does not know. See [troubleshooting](../troubleshooting.md).
-- **Scope.** The Indeed and Bing searches take their country from `search.country`; the places they search still come from `target_locations.txt`. The location gate (`findajob.location_gate`) does not read this file. Changes to the file appear in the change history on `/config/`.
+- **Scope.** The Indeed and Bing searches take their country from `search.country`; the places they search still come from `target_locations.txt`. The location gate (`findajob.location_gate`) reads only `search.country`, and only when no places are listed (#1475). Changes to the file appear in the change history on `/config/`.
 
 ---
 
@@ -461,7 +486,7 @@ NTFY_TOPIC=your-topic-name
 # FINDAJOB_WATCHTOWER_HTTP_URL=http://watchtower:8080  # Watchtower HTTP API base URL (optional; enables the "Update now" button on the Next steps update card #1017)
 # FINDAJOB_WATCHTOWER_HTTP_TOKEN=...                   # Watchtower HTTP API token (optional; required with FINDAJOB_WATCHTOWER_HTTP_URL; no spaces: an unusable token logs watchtower_token_unusable)
 # FINDAJOB_BRIEFING_READY_WINDOW_DAYS=14               # days a briefing waits for Write my application / Pass before the job returns to scored (default 14; 0 = never) #1222
-# FINDAJOB_LOCATION_GATE=off                           # turns the scoring location gate off and keeps config/target_locations.txt (default on when the file exists) #1217
+# FINDAJOB_LOCATION_GATE=off                           # turns the scoring location gate off and keeps config/target_locations.txt (default on; with no places listed it uses the United States) #1217 #1475
 # FINDAJOB_LEARNED_ADJUSTMENT=on                       # shadow (default): the learning trial records what it would score and changes nothing; on: it lowers scores; off: it stops and puts lowered scores back (any other value counts as off and logs learned_adjustment_invalid; restart after a change) #1337 #1391
 # FINDAJOB_CLASSIC_PAGES=1                            # temporary rollback switch: the old home, board and materials pages render at their own addresses instead of redirecting to the new pages (default off; #1407 removes it) #1406
 ```

@@ -27,6 +27,7 @@
 <header class="job-head">
   <h1>{{ title }}</h1>
   <p class="muted">{{ where }}</p>
+  {% if other_places %}<p class="muted">Also open in: {{ other_places }}</p>{% endif %}
   <p class="job-meta">
     {{ pill(status[0], status[1]) }}
     {% if score is not none %}{{ match_mark(score) }}{% endif %}

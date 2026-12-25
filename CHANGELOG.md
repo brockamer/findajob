@@ -18,6 +18,8 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **Migration 0032 adds two indexes to the `jobs` table.** It applies itself when the container starts. Like 0030, it can make the first start after the upgrade take longer with a large database, because creating the indexes reads the jobs table twice. (#1485)
 - **Migration 0033 adds two columns to the `posting_checks` table.** It applies itself when the container starts and rewrites no row, so there is no operator step. (#1485)
 - **Migration 0034 adds a column to the `prep_queue` table.** It applies itself when the container starts and rewrites no row, so there is no operator step. The column remembers that a queued Redo was for the research only. If you go back to an older version that has the queue but not this column, that version does not know it: when a waiting **Redo the research…** starts there, it deletes the job's folder, with your research and any drafts in it. Take the job out of the queue before you go back. (#1584)
+- **Migration 0035 adds a column to the `jobs` table.** It applies itself when the container starts and rewrites no row, so there is no operator step. (#1637)
+- **With no places listed, jobs in another country are no longer judged by the model.** There is no step to take. To keep the old behaviour, set `FINDAJOB_LOCATION_GATE=off` in `data/.env`. (#1475)
 
 ### Added
 
@@ -33,6 +35,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **Pause your search.** Under Setup → Settings → Pause search you can stop findajob's scheduled work when you want a break or have found a job. While it is paused, findajob doesn't look for new jobs or new companies and doesn't send reminders or summaries, so it spends nothing on its own. It still checks your email for rejections, and you can still research a job or prepare for an interview. Next steps shows a banner with a Resume search button, and Search now says the search is paused instead of running. A restore from backup brings back the pause setting of the backup, and Next steps tells you when that changes it. No migration is required. (#1467)
 - **Resuming a paused search can skip the job-alert emails from the pause.** When Gmail is set up, Resume search shows a box, ticked by default, to skip the job-alert emails that came in while the search was paused, so the next search starts fresh from now. Untick it to have findajob read them. No migration is required. (#1469)
 - **Dark mode.** Next steps, All jobs, the job page and the documents you open from it, Decide, Learned (with its score check, rules and rejection emails), Spending and About now turn dark when your device is set to dark, and back when it is not. There is nothing to switch on. The setup pages stay light for now (#1568). No migration is required. (#1408)
+
+### Changed
+
+- **Jobs in another country no longer cost money when you list no places.** With an empty places list, findajob's paid searches already covered only the United States, but it also paid to judge jobs from other countries. Now it puts jobs that are clearly in another country under **Weak matches** for free. The check stays off when your search country isn't the United States. If you want jobs from every country, set `FINDAJOB_LOCATION_GATE=off`. (#1475)
 
 ### Fixed
 
@@ -58,6 +64,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **The pre-release container check looks at a page that exists.** `scripts/test_container_integration.sh` still looked for "In flight" at `/materials/`, which has redirected to All jobs since 0.43.0. It now checks All jobs for a 200 and its heading, and a test fails if the two stop matching the app. That check now also fails on a reply cut short. The script's check that the app's processes hold the API key now runs as the app's user, because Docker's default settings do not let the container's root read their environment. When it fails, it names each process it could not read. Release tooling only; no migration is required. (#1583)
 - **Redo my drafts no longer deletes drafts it can't replace.** When the saved job description was missing, too short or an error line, Redo deleted your drafts first and then stopped because it had nothing to write from. It now tells you so when you click it, and your drafts stay as they are. No migration is required. (#1523)
 - **Research on a cold-outreach job finishes when its briefing gives no recommendation.** Before, the research failed at every try, and each try paid for the fit check again. Now it finishes, and the end of the briefing says that there is no recommendation, so you can read the fit analysis and decide. No migration is required. (#1582)
+- **findajob now keeps every place a job is open in.** Ashby, Lever, Workday and Gem boards can list several places for one job. findajob kept only the first, so a job also open where you can work could land under **Weak matches**. New jobs now show all their places on the job's page, and findajob sets a new job aside for its location only when none of its places fits your list. Jobs you already have stay as they are. (#1637)
 
 ## [0.48.6] — 2026-12-23
 

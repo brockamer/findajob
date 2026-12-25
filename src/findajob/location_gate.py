@@ -7,8 +7,8 @@ place outside ``config/target_locations.txt`` is scored 2 with
 
 The gate is a recognizer, not a matcher. It compares only what it can name with
 confidence: a US state, a country, or a region such as ``EMEA``. City names are
-never compared, so a posting in a target state but another city passes to the
-scorer, whose role prompt caps it. A location the gate cannot classify
+never compared with the targets, so a posting in a target state but another
+city passes to the scorer, whose role prompt caps it. A location the gate cannot classify
 (``Dublin`` alone, ``See posting``, blank) passes too, because a Stage-1 reject
 is never seen by the LLM or the operator. Every doubtful reading resolves to a
 pass:
@@ -37,10 +37,18 @@ Rules, in order — the first that holds lets the posting through:
 So ``Remote - India`` is a mismatch for a US target list, and a bare ``Remote``
 passes. A metro area that spans a state line needs one target line per state.
 
-The gate is off when the file is absent, when ``FINDAJOB_LOCATION_GATE=off``,
-when no line names a state or country (``Remote`` alone), or when any line is
-not a form the gate can read (a city alone, a region, a province) — then it
-logs ``location_gate_off`` once. The RapidAPI fetchers also read the file
+With no target lines (no file, an empty one, or only comments) the gate uses
+:data:`DEFAULT_TARGETS`, the place the paid searches use then too (#1475). It
+does so only while the search country is known to be the US
+(:func:`_default_targets`), and :func:`target_lines` stays empty, so the scorer
+prompt never carries a place the user did not list. A posting that may also be in
+the US then passes, and only for that a few US city names are read
+(:func:`_may_also_be_in_the_us`).
+
+The gate is off when ``FINDAJOB_LOCATION_GATE=off``, when the list is empty and
+the search country is another one or cannot be told, when no line names a state
+or country (``Remote`` alone), or when any line is not a form the gate can read
+(a city alone, a region, a province) — then it logs ``location_gate_off`` once. The RapidAPI fetchers also read the file
 (``fetchers/adapters/_locations.py``), so the switch lets an operator turn the
 gate off without changing what they fetch.
 """
@@ -49,14 +57,20 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from findajob import search_settings
 from findajob.audit import log_event
 from findajob.paths import BASE
 
 _TARGET_LOCATIONS_PATH = Path(BASE) / "config" / "target_locations.txt"
 
+# What the paid searches and this gate use when no places are listed. The one copy of it.
+DEFAULT_TARGETS: tuple[str, ...] = ("United States",)
+_DEFAULT_COUNTRY_CODE = "us"  # the ``search.country`` that DEFAULT_TARGETS stands for
+
+SWITCH = "FINDAJOB_LOCATION_GATE"
 _OFF_VALUES = frozenset({"off", "0", "false", "no"})
 
 _US = "united states"
@@ -238,6 +252,63 @@ _WORK_MODE_RE = re.compile(
     r"|in|the|from|only|based|within|national|nationwide)\b",
     re.IGNORECASE,
 )
+# What separates two places a posting offers: "Vancouver, Canada / Seattle". A country with "and" in its
+# name is split too; its second half is then a place the gate does not know, so the posting passes.
+_ALTERNATIVE_RE = re.compile(r"\s+(?:or|and)\s+|[;/|·•\n&+]", re.IGNORECASE)
+# City names that in a posting almost always mean the US city, so not Portland, San Jose, Birmingham,
+# Cambridge, Vancouver, Phoenix, San Antonio or "Bay Area" (China has one). The only cities this gate
+# knows. They are read only while no places are listed, and only to let a posting pass: "San Francisco,
+# London, UK" has the form of "Bengaluru, Karnataka, India" (#1475).
+_CLEAR_US_CITIES: tuple[str, ...] = (
+    "Albuquerque",
+    "Atlanta",
+    "Austin",
+    "Baltimore",
+    "Boston",
+    "Brooklyn",
+    "Chicago",
+    "Cincinnati",
+    "Cleveland",
+    "Dallas",
+    "Denver",
+    "Detroit",
+    "Fort Worth",
+    "Honolulu",
+    "Houston",
+    "Indianapolis",
+    "Jacksonville",
+    "Kansas City",
+    "Las Vegas",
+    "Los Angeles",
+    "Manhattan",
+    "Miami",
+    "Milwaukee",
+    "Minneapolis",
+    "Mountain View",
+    "Nashville",
+    "New Orleans",
+    "New York City",
+    "Oklahoma City",
+    "Omaha",
+    "Orlando",
+    "Palo Alto",
+    "Philadelphia",
+    "Pittsburgh",
+    "Raleigh",
+    "Sacramento",
+    "Salt Lake City",
+    "San Diego",
+    "San Francisco",
+    "Seattle",
+    "Silicon Valley",
+    "Sunnyvale",
+    "Tampa",
+    "Tucson",
+)
+_CLEAR_US_CITY_RE = re.compile(
+    rf"(?<!\w)(?:{'|'.join(map(re.escape, _CLEAR_US_CITIES))}|(?:st\.?|saint)\s*louis|n\.?y\.?c|s\.?f)(?!\w)",
+    re.IGNORECASE,
+)
 _WORLD_WORD_RE = re.compile(r"\b(?:anywhere|worldwide|global)\b", re.IGNORECASE)
 
 
@@ -249,6 +320,8 @@ class LocationTargets:
     countries: frozenset[str]
     us_wide: bool
     lines: tuple[str, ...]
+    assumed: bool = False
+    """No places are listed: these are :data:`DEFAULT_TARGETS`."""
 
 
 @dataclass(frozen=True)
@@ -392,16 +465,55 @@ def target_lines(path: Path | None = None) -> list[str]:
 _warned: set[str] = set()
 
 
-def load_targets(path: Path | None = None) -> LocationTargets | None:
-    """The gate for this instance, or None when it is off."""
-    if os.environ.get("FINDAJOB_LOCATION_GATE", "").strip().lower() in _OFF_VALUES:
+def _default_targets() -> LocationTargets | None:
+    """The gate when no places are listed: the US, or None unless the searches surely run in the US.
+
+    A settings file that cannot be read, or that names its country wrongly, makes the searches fall back
+    to the US. The gate must not follow them there: it would hide the jobs of a user in another country.
+    """
+    settings = search_settings.load()
+    if settings.country != _DEFAULT_COUNTRY_CODE or not settings.country_known:
         return None
-    targets, unreadable = _read_targets(target_lines(path))
+    targets = parse_targets(list(DEFAULT_TARGETS))
+    return None if targets is None else replace(targets, assumed=True)
+
+
+def load_targets(path: Path | None = None, *, switch: str | None = None) -> LocationTargets | None:
+    """The gate for this instance, or None when it is off.
+
+    ``switch`` is the value of :data:`SWITCH` for a caller that read it from the settings file itself.
+    """
+    if (os.environ.get(SWITCH, "") if switch is None else switch).strip().lower() in _OFF_VALUES:
+        return None
+    lines = target_lines(path)
+    if not lines:
+        return _default_targets()
+    targets, unreadable = _read_targets(lines)
     key = "\n".join(unreadable)
     if unreadable and key not in _warned:
         _warned.add(key)
         log_event("location_gate_off", reason="unreadable_lines", lines=unreadable)
     return targets
+
+
+def _may_also_be_in_the_us(location: str) -> bool:
+    """True when a posting that names a foreign place may offer a US one too.
+
+    It names a clear US city; or one of the places it offers has no known place in it ("Springfield" in
+    "Vancouver, Canada / Springfield"); or a name follows a complete "city, country" ("London, United
+    Kingdom, Springfield").
+    """
+    if _CLEAR_US_CITY_RE.search(location or ""):
+        return True
+    for alternative in _ALTERNATIVE_RE.split(location or ""):
+        known = [
+            _classify(seg, posting=True, codes_are_states=True) is not None
+            for seg in _segments(alternative)
+            if _squash(_WORLD_WORD_RE.sub(" ", _WORK_MODE_RE.sub(" ", seg.text)))
+        ]
+        if known and (True not in known or (not known[0] and not known[-1])):
+            return True
+    return False
 
 
 def location_mismatch(location: str, targets: LocationTargets) -> str | None:
@@ -431,6 +543,8 @@ def location_mismatch(location: str, targets: LocationTargets) -> str | None:
         return None
     if not states and not countries and not targets.countries <= {_US}:
         return None
+    if targets.assumed and _may_also_be_in_the_us(location):
+        return None  # The user listed no places, so only a posting clearly in another country is rejected.
 
     def _inside(p: _Place) -> bool:
         return bool(
