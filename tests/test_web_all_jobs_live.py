@@ -88,6 +88,7 @@ def _items(html: str) -> dict[str, str]:
         ("prep_in_progress", False, False, True, Waiting(None, 2), "research"),  # started after the queue was read
         ("prep_in_progress", True, False, True, None, ""),
         ("briefing_ready", False, False, True, None, "drafts"),  # the second half of a full Redo
+        ("materials_drafted", False, False, True, None, ""),  # the drafts are there; the task closes a moment later
         ("scored", False, False, False, Waiting(None, 0), "line-0"),
         ("briefing_ready", False, False, False, Waiting(None, 3), "line-3"),
         ("scored", False, False, False, Waiting("budget", 0), ""),

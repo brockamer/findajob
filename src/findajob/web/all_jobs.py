@@ -695,13 +695,14 @@ def live_mark(
     "research" or "drafts" while findajob works on the job, "line-<n>" with ``n`` jobs before it in the
     queue. The page sends it back and the server compares, so a row is built again only when it changed.
     A held job waits for the user, so it is not in flight. ``prep_running`` (a running prep task) counts at
-    any stage: a run that does both parts writes the drafts while the row is at ``briefing_ready``.
+    ``briefing_ready`` too: a run that does both parts writes the drafts there, while the row still says
+    "Briefing ready".
     """
     if archived:
         return ""
     if stage == "prep_in_progress":
         return "drafts" if drafting else "research"
-    if prep_running:
+    if prep_running and stage == "briefing_ready":
         return "drafts"
     if waiting is not None and waiting.hold_reason is None:
         return f"line-{waiting.ahead}"
