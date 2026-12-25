@@ -13,6 +13,7 @@ from findajob.web.app import create_app
 from findajob.web.filters import registry as filter_registry
 from findajob.web.filters.url import parse_filter_params
 from findajob.web.routes import board
+from tests.conftest import init_test_db
 from tests.job_page_seed import make_base, make_folder, seed_job
 
 
@@ -284,3 +285,40 @@ def test_a_queued_job_is_in_neither_decide_group(base: Path) -> None:
         assert [i.fingerprint for i in new_matches.load_queue(conn)] == ["free"]
     finally:
         conn.close()
+
+
+# ── the rule the Dashboard, decide mode and All jobs share: you already applied to this job (#1427) ──
+
+
+@pytest.mark.parametrize("closed_stage", ["applied", "interview", "offer", "not_selected"])
+def test_which_matches_an_earlier_application_hides(tmp_path: Path, closed_stage: str) -> None:
+    """Case and spaces at the ends do not matter. A blank company equals a blank one, as it always has, and a
+    job at another stage hides nothing. A ``NOT IN`` rewrite would hide every match once one key is NULL."""
+    path = tmp_path / "pipeline.db"
+    init_test_db(path)
+    c = sqlite3.connect(path)
+    try:
+        # The table refuses a NULL company or title today. The rule must hold without that help.
+        c.execute("CREATE TEMP TABLE jobs AS SELECT * FROM main.jobs")
+        c.executemany(
+            "INSERT INTO temp.jobs (id, title, company, stage) VALUES (?, ?, ?, ?)",
+            [
+                ("past-1", "Dock Lead", "Harbor Goods", closed_stage),
+                ("past-2", "Dock Clerk", "", closed_stage),
+                ("past-3", "Dock Lead", None, closed_stage),
+                ("past-4", None, "Lakeside Supply", closed_stage),
+                ("past-5", "Dock Porter", "Harbor Goods", "withdrawn"),
+                ("hidden-same", "Dock Lead", "Harbor Goods", "scored"),
+                ("hidden-case-and-spaces", " dock LEAD ", "HARBOR goods  ", "scored"),
+                ("hidden-blank-company", "Dock Clerk", "  ", "scored"),
+                ("other-title", "Dock Clerk", "Harbor Goods", "scored"),
+                ("other-company", "Dock Lead", "Lakeside Supply", "scored"),
+                ("null-company", "Dock Lead", None, "scored"),
+                ("null-title", None, "Lakeside Supply", "scored"),
+                ("withdrawn-only", "Dock Porter", "Harbor Goods", "scored"),
+            ],
+        )
+        shown = {r[0] for r in c.execute(f"SELECT id FROM jobs WHERE {new_matches.DASHBOARD_BASE_WHERE}")}
+    finally:
+        c.close()
+    assert shown == {"other-title", "other-company", "null-company", "null-title", "withdrawn-only"}
