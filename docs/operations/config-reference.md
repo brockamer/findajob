@@ -227,9 +227,9 @@ still passes to the scorer when it may be in the US too:
   bullet, a line break, "or" or "and": `Vancouver, Canada / Springfield`;
 - another name follows a complete city and country: `London, United Kingdom, Springfield`.
 
-A city that is not on the list and comes before the foreign place, with only a comma or a
-dash between them, is not noticed: `Springfield, London, UK` counts as the United Kingdom.
-The list leaves out names shared with places abroad, such as Portland. It never rejects a
+A city that is not on the list and comes before the foreign place, with only a comma,
+a dash, a colon or a bracket between them, is not noticed: `Springfield, London, UK` counts as the United Kingdom.
+The list leaves out most names shared with places abroad, such as Portland. It never rejects a
 posting, and it is not used when places are listed.
 
 With no places listed, the gate stays off when the search country is not surely `us`:
