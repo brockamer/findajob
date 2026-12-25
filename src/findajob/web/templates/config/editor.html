@@ -19,6 +19,8 @@
     </p>
   {% endif %}
 
+  {% if places_note is not none %}<p id="places-note" class="text-sm text-gray-600 mb-4">{{ places_note }}</p>{% endif %}
+
   <form
     hx-post="/config/files/{{ relpath }}"
     hx-target="#save-result"

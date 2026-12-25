@@ -31,13 +31,14 @@ Usage:
 
 from __future__ import annotations
 
+from findajob import places
 from findajob.config_loader import (
     NarrowedRules,
     load_excluded_employers,
     load_in_domain_rules,
     load_title_rules,
 )
-from findajob.location_gate import load_targets, location_mismatch
+from findajob.location_gate import LocationTargets, load_targets, location_mismatch
 from findajob.tiers import resolve_tier
 
 # The note a Stage-1 title-rule hit writes; the title rule audit (#1474) recognises it by this prefix.
@@ -99,7 +100,20 @@ def _in_domain_match(title: str) -> bool:
     return bool(in_domain_re.search(title))
 
 
-def passes_after_title(company: str, location: str) -> bool:
+def _outside_place(location: str, other_locations: str, targets: LocationTargets) -> str | None:
+    """The first place's reason to hide the job, or None when any of its places passes (#1637).
+
+    A list that was cut when it was stored passes: a fitting place may be in the missing part.
+    """
+    outside = location_mismatch(location, targets)
+    if outside is None or places.is_cut(other_locations):
+        return None
+    if any(location_mismatch(place, targets) is None for place in places.unpack(other_locations)):
+        return None
+    return outside
+
+
+def passes_after_title(company: str, location: str, other_locations: str = "") -> bool:
     """True when neither the excluded-employer branch nor the location gate would decide the job.
 
     Mirrors the order and conditions in :func:`prefilter_score` after the title rule (#1474).
@@ -107,11 +121,11 @@ def passes_after_title(company: str, location: str) -> bool:
     if _excluded_employer_match(company):
         return False
     targets = load_targets() if location else None
-    return not (targets is not None and location_mismatch(location, targets) is not None)
+    return targets is None or _outside_place(location, other_locations, targets) is None
 
 
 def prefilter_score(
-    title: str, company: str, jd_usable: bool, *, location: str = ""
+    title: str, company: str, jd_usable: bool, *, location: str = "", other_locations: str = ""
 ) -> tuple[dict[str, object] | None, str | None]:
     """
     Returns (result_dict, reason_str) if a deterministic decision can be made,
@@ -119,6 +133,7 @@ def prefilter_score(
 
     `company` drives the excluded-employer branch and the company tier.
     `location` drives the location gate; the default "" never trips it.
+    `other_locations` (as stored) can only let a job pass the gate, never hide one.
     """
     t = (title or "").strip()
 
@@ -159,16 +174,19 @@ def prefilter_score(
 
     # ── Location gate: place outside target_locations.txt → score 2 ───────────
     targets = load_targets() if location else None
-    if targets is not None and (outside := location_mismatch(location, targets)) is not None:
-        reason = (
-            f'Pre-filter location mismatch: "{location}" names {outside}, '
-            f"outside the target locations ({'; '.join(targets.lines)})"
-        )
+    if targets is not None and (outside := _outside_place(location, other_locations, targets)) is not None:
+        if targets.assumed:
+            against = "outside the United States, which findajob uses because no places are listed"
+            why = f"This job is {against}."
+        else:
+            against = f"outside the target locations ({'; '.join(targets.lines)})"
+            why = "Location mismatch — the posting is outside the candidate's target locations."
+        reason = f'Pre-filter location mismatch: "{location}" names {outside}, {against}'
         return {
             "score_status": "scored",
             "relevance_score": 2,
             "interview_likelihood": 1,
-            "strengths_alignment": "Location mismatch — the posting is outside the candidate's target locations.",
+            "strengths_alignment": why,
             "industry_sector": None,
             "comp_estimate": None,
             "ai_notes": reason,

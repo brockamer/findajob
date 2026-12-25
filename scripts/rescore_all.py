@@ -78,7 +78,7 @@ def main():
         params = []
 
     query = f"""
-        SELECT id, title, company, location, raw_jd_text, stage, score_status, relevance_score
+        SELECT id, title, company, location, other_locations, raw_jd_text, stage, score_status, relevance_score
         FROM jobs
         WHERE raw_jd_text IS NOT NULL AND raw_jd_text != ''
           {stage_filter}
@@ -139,7 +139,9 @@ def main():
         print(f"[{i}/{total}] {title} @ {company}", flush=True)
 
         try:
-            scored, latency_ms, completion = score_job(title, company, location, jd_text, candidate_profile)
+            scored, latency_ms, completion = score_job(
+                title, company, location, jd_text, candidate_profile, other_locations=row["other_locations"] or ""
+            )
         except FreeModelsPaused as e:
             # Not a failure (#1355): the job keeps its stage and score. A busy
             # model skips this job; any other pause ends the run with exit code 0.

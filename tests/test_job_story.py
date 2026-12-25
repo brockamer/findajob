@@ -78,6 +78,7 @@ def test_pill_is_plain_for_every_stage(stage, kwargs):
         ("scored", {"has_briefing": True}, ("Briefing ready", "accent")),
         ("prep_in_progress", {}, ("Researching…", "accent")),
         ("prep_in_progress", {"drafting": True}, ("Writing drafts…", "accent")),
+        ("briefing_ready", {"drafting": True}, ("Writing drafts…", "accent")),  # a full Redo
         ("briefing_ready", {}, ("Briefing ready", "accent")),
         ("materials_drafted", {}, ("Drafts ready", "accent")),
         ("applied", {}, ("Applied", "good")),

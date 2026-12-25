@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from findajob.location_gate import DEFAULT_TARGETS, target_lines
 from findajob.paths import BASE
-
-_DEFAULT: list[str] = ["United States"]
 
 
 def _path() -> Path:
@@ -14,14 +13,5 @@ def _path() -> Path:
 
 
 def read_target_locations(path: Path | None = None) -> list[str]:
-    """Return per-tenant target locations; fallback to ['United States'] if absent/empty."""
-    target = path or _path()
-    if not target.exists():
-        return list(_DEFAULT)
-    locs: list[str] = []
-    for raw in target.read_text().splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        locs.append(line)
-    return locs if locs else list(_DEFAULT)
+    """Return per-tenant target locations; ``location_gate.DEFAULT_TARGETS`` if absent/empty."""
+    return target_lines(path or _path()) or list(DEFAULT_TARGETS)

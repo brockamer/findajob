@@ -28,6 +28,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from findajob import (
     actions,
     config_loader,
+    places,
     posting_checks,
     posting_tidy,
     prep_queue,
@@ -90,7 +91,7 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 _COLUMNS = (
-    "id, fingerprint, title, company, location, remote_status, url, source, raw_jd_text, "
+    "id, fingerprint, title, company, location, other_locations, remote_status, url, source, raw_jd_text, "
     "relevance_score, llm_relevance_score, scored_by, strengths_alignment, ai_notes, comp_estimate, "
     "known_contacts, stage, "
     "stage_updated, created_at, synthetic, dupe_of, reject_reason, user_notes, "
@@ -373,7 +374,10 @@ def job_page(
     stage = row["stage"] or ""
     synthetic = bool(row["synthetic"])
     dupe = bool(row["dupe_of"])
-    drafting = stage == "prep_in_progress" and find_active_for_subject(db, row["id"], "prep_phase_b") is not None
+    if stage == "briefing_ready":  # a full Redo writes the drafts here (#1138)
+        drafting = actions.prep_is_running(db, row["id"], stage)
+    else:
+        drafting = stage == "prep_in_progress" and find_active_for_subject(db, row["id"], "prep_phase_b") is not None
     set_aside = job_actions.set_aside_by_findajob(db, row["id"], stage, dupe)
     queue_entry = next((e for e in queue if e.job_id == row["id"]), None)
     if stage == "prep_in_progress" or row["archived_at"] is not None:
@@ -597,7 +601,8 @@ def job_page(
     context: dict[str, Any] = {
         "fp": fingerprint,
         "title": shown_title,
-        "where": job_story.where_line(row["company"], row["location"], row["remote_status"]),
+        "where": job_story.where_line(row["company"], row["location"], row["remote_status"], row["other_locations"]),
+        "other_places": places.others_text(row["location"], row["other_locations"]),
         "status": (pill_label, pill_tone),
         "score": row["relevance_score"],
         "lowered": lowered,

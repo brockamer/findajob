@@ -307,7 +307,7 @@ VARIANTS: list[tuple[str, Callable[[Path], None], str]] = [
     ("response-received", _response_received, "Applied"),
     ("weak-match-scored", _weak_match, "New"),
     ("outreach-briefing-ready", _outreach_briefing_ready, "Briefing ready"),
-    ("writing-at-briefing-ready", _writing_while_briefing_ready, "Briefing ready"),
+    ("writing-at-briefing-ready", _writing_while_briefing_ready, "Writing drafts…"),
     ("rejected-with-the-old-label", _rejected_with_the_old_label, "You passed"),
     ("not-selected-after-a-reattribution", _not_selected_after_a_board_reattribution, "They passed"),
     # Jobs that wait to be prepped, and one that cannot be (#1523).

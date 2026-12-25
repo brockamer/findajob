@@ -3,8 +3,9 @@
 The URL is the whole state (:class:`findajob.web.all_jobs.ListState`): the chip, the search, the
 sort, the filters and the row choices. The search box, the Filters sheet and the Show-on-each-row
 sheet are plain GET forms and the sort and the chips are links, so no filter input carries an
-``hx-*`` attribute (#1218). "Show more" is the page's only HTMX: it fetches ``/jobs/rows`` with the
-next offset and swaps itself for the rows. The offset lives on that route only, never in a page URL.
+``hx-*`` attribute (#1218). "Show more" fetches ``/jobs/rows`` with the next offset and swaps itself for
+the rows. The offset lives on that route only, never in a page URL. The only other HTMX is one hidden
+poller for all the rows in flight, ``GET /jobs/live-rows`` (#1138).
 
 ``GET`` writes nothing. The three unsafe routes are ``POST /jobs/view-prefs``, which saves or resets the
 row choices (``show``, ``rows``) of one chip in ``view_prefs`` and never touches a job, ``POST
@@ -31,7 +32,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from findajob import actions, config_loader, prep_queue, prep_queue_worker
-from findajob.background_tasks import find_active_for_subject
+from findajob.background_tasks import find_active_for_subject, running_prep_sql
 from findajob.config_loader import ConfigError, load_reject_reasons
 from findajob.timeutil import parse_utc
 from findajob.web import all_jobs, all_jobs_bulk, decide, job_actions, job_story, queue_words
@@ -47,6 +48,8 @@ logger = logging.getLogger(__name__)
 # "Show more" asks for the next page; the first page is ``offset=0``. Five thousand rows is the cap.
 MAX_OFFSET = 5000
 _MULTI = ("match", "remote", "show", "skip")
+# One poll names at most this many rows in flight (#1138); ``static/all_jobs.js`` sends the nearest ones.
+MAX_LIVE_ROWS = 50
 _OFFSET_RE = re.compile(r"^\d{1,4}$")
 # The bulk form carries the list's own fields plus one ``fp`` per ticked row. "Show more" can load
 # MAX_OFFSET + PAGE_SIZE = 5,050 rows, so this admits a full page of ticks and leaves 100 for the rest.
@@ -108,6 +111,17 @@ def _page_rows(
 ) -> tuple[list[RowView], bool]:
     """One page of rows as the page shows them, and whether another follows."""
     rows, has_more = all_jobs.list_query(db, state, kept, offset)
+    return _row_views(db, state, kept, rows, queued), has_more
+
+
+def _row_views(
+    db: sqlite3.Connection,
+    state: ListState,
+    kept: frozenset[str],
+    rows: list[sqlite3.Row],
+    queued: list[prep_queue.QueueEntry],
+) -> list[RowView]:
+    """These rows as the page shows them, with the state's row choices."""
     show = state.show or ()
     # One history read for the request, only when the "Applied here before" extra is chosen.
     history = fetch_company_history(db) if "history" in show else None
@@ -115,7 +129,7 @@ def _page_rows(
     reasons = _reasons()
     today = job_story.today_local()
     waiting = queue_words.waiting_rows(queued)
-    views = [
+    return [
         all_jobs.row_view(
             row,
             db=db,
@@ -124,14 +138,36 @@ def _page_rows(
             show=show,
             company_history=history,
             applied_days=applied_days,
-            drafting=row["stage"] == "prep_in_progress"
-            and find_active_for_subject(db, row["id"], "prep_phase_b") is not None,
+            drafting=_drafting(db, row["id"], row["stage"], bool(row["prep_running"])),
             reasons=reasons,
             waiting=waiting.get(row["id"]),
         )
         for row in rows
     ]
-    return views, has_more
+
+
+def _drafting(db: sqlite3.Connection, job_id: str, stage: str, prep_running: bool) -> bool:
+    """True while the drafts of a job are being written. Only a ``prep_in_progress`` row asks the database.
+
+    A full Redo writes them at ``briefing_ready``, where a running prep task (``prep_running``) says so.
+    """
+    if stage == "briefing_ready":
+        return prep_running
+    return stage == "prep_in_progress" and find_active_for_subject(db, job_id, "prep_phase_b") is not None
+
+
+def _parse_live(raw: str) -> dict[str, str]:
+    """``<fingerprint>~<mark>`` pairs, comma separated, as the page's poll sends them (#1138).
+
+    A malformed fingerprint is dropped, and so is every row past ``MAX_LIVE_ROWS``. The mark is only
+    compared, never shown.
+    """
+    out: dict[str, str] = {}
+    for item in raw.split(",", MAX_LIVE_ROWS)[:MAX_LIVE_ROWS]:
+        fp, _, mark = item.partition("~")
+        if parse_fingerprint(fp) is not None:
+            out[fp] = mark
+    return out
 
 
 def _held_lines(db: sqlite3.Connection, state: ListState, queued: list[prep_queue.QueueEntry]) -> tuple[list[str], str]:
@@ -274,6 +310,7 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "remote_choices": all_jobs.REMOTE_CHOICES,
         "show_choices": list(all_jobs.SHOW_LABELS.items()),
         "shown": state.show or (),
+        "live_url": state.url().replace("/jobs/?", "/jobs/live-rows?", 1),
     }
     return request.app.state.templates.TemplateResponse(request=request, name="all_jobs/list.html", context=context)
 
@@ -298,6 +335,57 @@ def jobs_rows(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "bulk_actions": all_jobs_bulk.VIEW_ACTIONS[state.view],
     }
     return request.app.state.templates.TemplateResponse(request=request, name="all_jobs/_rows.html", context=context)
+
+
+@router.get("/jobs/live-rows", response_class=HTMLResponse)
+def jobs_live_rows(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Response:  # noqa: B008
+    """The list's poll (#1138): the rows whose mark changed, or 204 when none did.
+
+    ``live`` holds the page's rows in flight with the mark each one shows. With nothing changed this is one
+    read of those jobs, one of the queue and one task lookup per running job. A changed row comes back even
+    when its job has left the chip, so a finished job shows its new state in place. A job that is gone is
+    taken off the list.
+    """
+    params = collapse_params(request)
+    state = ListState.parse(params)
+    if request.headers.get("HX-Request") != "true":
+        return RedirectResponse(state.url(), status_code=303)
+    shown = _parse_live(params.get("live", ""))
+    if not shown:
+        return Response(status_code=204)
+    # Read before the jobs: a job that starts in between then shows as running, not as out of the queue (#1523).
+    queued = prep_queue.rows(db)
+    waiting = queue_words.waiting_rows(queued)
+    marks = ",".join("?" for _ in shown)
+    now = {
+        fp: all_jobs.live_mark(
+            stage or "",
+            archived=archived_at is not None,
+            drafting=_drafting(db, job_id, stage, bool(running)),
+            waiting=waiting.get(job_id),
+        )
+        for job_id, fp, stage, archived_at, running in db.execute(
+            f"SELECT id, fingerprint, stage, archived_at, {running_prep_sql('jobs.id')} "  # noqa: S608
+            f"FROM jobs WHERE fingerprint IN ({marks})",
+            tuple(shown),
+        ).fetchall()
+    }
+    changed = [fp for fp, mark in shown.items() if fp in now and now[fp] != mark]
+    gone = [fp for fp in shown if fp not in now]
+    if not changed and not gone:
+        return Response(status_code=204)
+    kept = kept_briefing_fingerprints(db)
+    context: dict[str, Any] = {
+        "rows": _row_views(db, state, kept, all_jobs.rows_by_fingerprint(db, kept, changed), queued),
+        "gone": gone,
+        "compact": state.rows == "compact",
+        "origin_query": _origin_query(state),
+        "archived_view": False,
+        "bulk_actions": all_jobs_bulk.VIEW_ACTIONS[state.view],
+    }
+    return request.app.state.templates.TemplateResponse(
+        request=request, name="all_jobs/_live_rows.html", context=context
+    )
 
 
 @router.post("/jobs/start-waiting")

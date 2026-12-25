@@ -102,7 +102,7 @@ class Scorer:
         self.answer: tuple[object, int, CompletionResult | None] = (GOOD, 40, PAID)
         self.raises: dict[str, BaseException] = {}
 
-    def __call__(self, title, company, location, jd, profile=""):
+    def __call__(self, title, company, location, jd, profile="", *, other_locations=""):
         job_id = {"Shift One Lead": "j1", "Shift Two Lead": "j2"}.get(title) or "s" + title.rsplit("shift", 1)[1]
         self.calls.append(job_id)
         if job_id in self.raises:

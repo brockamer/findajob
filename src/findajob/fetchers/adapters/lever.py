@@ -72,6 +72,7 @@ class LeverAdapter:
                             "company": clean_company(display_name),
                             "url": j.get("hostedUrl", ""),
                             "location": cats.get("location", ""),
+                            "other_locations": self._other_locations(cats),
                             "source": self.source_label,
                             "description": j.get("descriptionPlain", "") or j.get("description", ""),
                         }
@@ -84,6 +85,12 @@ class LeverAdapter:
                 log_event("lever_fetch_error", slug=slug, error=str(e))
             time.sleep(0.3)
         return jobs
+
+    @staticmethod
+    def _other_locations(categories: dict) -> list[object]:
+        """Every place of the posting (#1637), the main one included: ``places.pack`` drops that one."""
+        every = categories.get("allLocations")
+        return every if isinstance(every, list) else []
 
     def live_test(self, queries: list[str]) -> LiveTestResult:
         del queries

@@ -157,6 +157,7 @@ class WorkdayCXSAdapter:
                         "company": company,
                         "url": info.get("externalUrl", "") or list_url,
                         "location": info.get("location", "") or posting.get("locationsText", ""),
+                        "other_locations": self._other_locations(info),
                         "source": self.source_label,
                         "description": html.unescape(info.get("jobDescription", "") or ""),
                     }
@@ -195,6 +196,12 @@ class WorkdayCXSAdapter:
             return resp.json()
         except ValueError:
             return None
+
+    @staticmethod
+    def _other_locations(info: dict) -> list[object]:
+        """The posting's second and later places (#1637). An odd answer gives none, never an error."""
+        others = info.get("additionalLocations")
+        return others if isinstance(others, list) else []
 
     def live_test(self, queries: list[str]) -> LiveTestResult:
         del queries

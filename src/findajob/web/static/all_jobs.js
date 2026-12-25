@@ -1,4 +1,4 @@
-// The All jobs list (#1403). Two small jobs: the Copy link button (the copy itself is in
+// The All jobs list (#1403). Small jobs: the Copy link button (the copy itself is in
 // clipboard.js, loaded first), and the current chip scrolled into view on a phone, where the chip
 // row scrolls sideways. Each does nothing when its element is not on the page. The address bar is
 // never written: the page URL is the only URL it holds (#1218).
@@ -37,6 +37,57 @@
   if (current && current.scrollIntoView) {
     current.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
+
+  // The rows in flight (#1138). One poll asks for all of them: it names each row and what it shows now, the
+  // running ones first and then by place in line, up to the server's limit. The answer replaces only the
+  // rows that changed. A replaced row keeps its tick and the keyboard's place, and none is replaced under an
+  // open sheet or menu: the next poll brings it again.
+  var LIVE_LIMIT = 50;
+  var focusOn = null;
+
+  var liveRows = function () {
+    var place = function (row) {
+      var line = /^line-(\d+)$/.exec(row.getAttribute('data-live'));
+      return line ? parseInt(line[1], 10) + 1 : 0;
+    };
+    return Array.prototype.slice.call(document.querySelectorAll('.jrow[data-live]'))
+      .sort(function (a, b) { return place(a) - place(b); })
+      .slice(0, LIVE_LIMIT)
+      .map(function (row) { return row.id.slice(3) + '~' + row.getAttribute('data-live'); })
+      .join(',');
+  };
+
+  document.addEventListener('htmx:configRequest', function (event) {
+    if (event.target.matches && event.target.matches('[data-live-poll]')) event.detail.parameters.live = liveRows();
+  });
+  document.addEventListener('htmx:oobBeforeSwap', function (event) {
+    var row = event.detail.target;
+    focusOn = null;
+    if (!row.matches('.jrow')) return;
+    if (document.querySelector('dialog[open], details.menu[open]')) {
+      event.detail.shouldSwap = false;
+      return;
+    }
+    var tick = row.querySelector('.jtick');
+    var next = event.detail.fragment.querySelector('.jtick');
+    if (tick && next) next.checked = tick.checked;
+    var active = document.activeElement;
+    if (active && row.contains(active)) {
+      focusOn = {
+        id: row.id,
+        place: active.matches('.jtick') ? '.jtick' : active.matches('button') ? 'button' : '.jtitle'
+      };
+    }
+  });
+  document.addEventListener('htmx:oobAfterSwap', function (event) {
+    // htmx fires this on every row swapped so far, not only on the newest one.
+    var row = event.target;
+    if (!focusOn || row.id !== focusOn.id) return;
+    var place = row.querySelector(focusOn.place) || row.querySelector('.jtitle');
+    focusOn = null;
+    if (place) place.focus({ preventScroll: true });
+  });
+
   // Bulk actions (#1463). The words arrive in the page; this code only counts, asks and submits.
   var form = document.getElementById('bulk-form');
   if (form) {
@@ -96,6 +147,10 @@
     document.addEventListener('htmx:afterSwap', function () {
       if (allMode()) tickAll(true);
       update();
+    });
+    // After every poll: a row that was only taken off the list fires no swap event.
+    document.addEventListener('htmx:afterRequest', function (event) {
+      if (event.target.matches && event.target.matches('[data-live-poll]')) update();
     });
 
     form.addEventListener('submit', function (event) {

@@ -100,7 +100,7 @@ class Harness:
         monkeypatch.setattr(orchestrator, "score_null_manual_review_rows", null_retry)
         by_title = {"Lead 1": (TITLE_REJECT, None), "Lead 2": (EXCLUDED, None), "Lead 3": (GOOD, object())}
 
-        def fake_score(title, company, location, jd, profile, feedback_block=""):
+        def fake_score(title, company, location, jd, profile, feedback_block="", *, other_locations=""):
             scored, completion = by_title[title]
             if completion is not None:
                 completion = type(
