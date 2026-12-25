@@ -121,11 +121,11 @@ _CONTACT_RE = re.compile(
     )
   | (?P<linkedin>
         (?<![\w./@%+-])(?P<scheme>https?://)?(?:[a-z]{2,3}\.)?linkedin\.com/in/[\w%-]+
-        (?:[/?#][^\s<>()\[\]|*]*[\w/=]|/)?
+        (?:[/?#][^\s<>()\[\]|*,;·•–—]*[\w/=]|/)?
     )
-  | https?://[^\s<>()\[\]|]+                                                 # another web address
-  | (?P<email>
-        (?<![a-z0-9])[a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9.-]+\.[a-z]{2,}(?![\w-]|\.\w)
+  | https?://[^\s<>()\[\]|,;·•–—]+                                           # another web address
+  | (?P<email>                                          # a name it cannot read whole gets no link
+        (?<![\w.\\])(?<!\w['’])[a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9.-]+\.[a-z]{2,}(?![\w-]|\.\w)
     )
     """,
     re.IGNORECASE | re.VERBOSE,

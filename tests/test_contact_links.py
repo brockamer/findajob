@@ -55,6 +55,16 @@ def test_a_bare_address_gets_one_whole_link(address: str, target: str, around: s
     assert _linkify_contact_info(once) == once  # each save of an edited resume runs it again
 
 
+@pytest.mark.parametrize("sep", ["·", "•", ",", ";", "—", "|"])
+def test_a_separator_with_no_spaces_ends_an_address(sep: str) -> None:
+    line = f"linkedin.com/in/jane-doe/{sep}first.last@example.com{sep}https://example.com/work{sep}a@example.com"
+    assert _linkify_contact_info(line) == (
+        f"[linkedin.com/in/jane-doe/](https://linkedin.com/in/jane-doe/){sep}"
+        f"[first.last@example.com](mailto:first.last@example.com){sep}https://example.com/work{sep}"
+        "[a@example.com](mailto:a@example.com)"
+    )
+
+
 def test_a_whole_contact_line() -> None:
     line = f"555-0100 | first.last@example.com | [LinkedIn]({WWW}) | www.linkedin.com/in/jane-doe"
     assert _linkify_contact_info(line) == (
@@ -70,6 +80,9 @@ def test_a_whole_contact_line() -> None:
         "https://mobile.linkedin.com/in/jane-doe",
         "linkedin.com/company/example",
         "Cut cost by 40% @ two sites. Led A/B tests.",
+        "o'brien@example.com",  # linked from the b on, it would open a wrong address
+        "josé.last@example.com",
+        "first\\_last@example.com",
     ],
 )
 def test_other_text_stays_as_it_is(text: str) -> None:
