@@ -9,6 +9,8 @@ operational role: persisting a record of what the pipeline did.
   pipeline. Size-bounded via a custom inline rotator (see below) — the
   file caps at 5 MB, rotates to gzipped ``pipeline.jsonl.N.gz`` siblings
   keeping the most recent 6, with anything older than 90 days swept.
+- :func:`read_events` reads that log back from a given time on, older
+  files included. Every reader of a time window uses it.
 - :func:`write_audit` inserts one row into ``audit_log`` for every
   ``jobs.*`` field transition. Used by ``findajob.actions`` (every web
   POST handler) and the watchdog. Provides the durable trail that the
@@ -41,7 +43,8 @@ import os
 import shutil
 import sqlite3
 import time
-from collections.abc import Iterator
+import zlib
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -131,6 +134,98 @@ def log_event(event_type: str, **kwargs: object) -> None:
     _maybe_rotate(LOG_PATH)
     with open(LOG_PATH, "a") as f:
         f.write(json.dumps(entry) + "\n")
+
+
+def _keep_since(lines: Iterable[str], since: str, events: list[dict]) -> bool:
+    """Append the events with ``ts >= since``; return whether an older one was seen.
+
+    An older event is dropped as its line is read, so only the window is held in memory. A line that
+    is not valid JSON, not an object or without a text ``ts`` is skipped.
+    """
+    older = False
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(e, dict) or not isinstance(e.get("ts"), str):
+            continue
+        if e["ts"] >= since:
+            events.append(e)
+        else:
+            older = True
+    return older
+
+
+def _rotation_mark(path: str) -> tuple[bool, tuple[int, int, int] | None]:
+    """What changes whenever :func:`_rotate` runs: ``.1`` appears, then a new ``.1.gz``.
+
+    The live file's inode cannot serve: ``_rotate`` deletes the old live
+    file's last name and the next write can reuse its inode number.
+    """
+    try:
+        st = os.stat(f"{path}.1.gz")
+        gz: tuple[int, int, int] | None = (st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        gz = None
+    return os.path.exists(f"{path}.1"), gz
+
+
+def _read_rotated(path: str, number: int, since: str, events: list[dict]) -> bool:
+    """:func:`_keep_since` over rotated file ``number``; a missing file gives ``False``.
+
+    While ``.1`` exists it is the complete copy and ``.1.gz`` may be half-written, so ``.1`` wins. A
+    damaged (zlib.error) or truncated (EOFError) file keeps what was read before the fault, and never
+    hides the other files' events.
+    """
+    plain = f"{path}.1"
+    try:
+        if number == 1 and os.path.exists(plain):
+            with open(plain, encoding="utf-8", errors="replace") as f:
+                return _keep_since(f, since, events)
+        with gzip.open(f"{path}.{number}.gz", "rt", encoding="utf-8", errors="replace") as f:
+            return _keep_since(f, since, events)
+    except (OSError, EOFError, zlib.error):
+        return False  # go on: how far back the damaged file reached is not known
+
+
+def _read_window(path: str, since: str) -> list[dict]:
+    """One pass over the files, newest first, up to the first one that reaches back before ``since``."""
+    files: list[list[dict]] = [[]]
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            reached = _keep_since(f, since, files[0])
+    except FileNotFoundError:
+        reached = False
+    for number in range(1, _BACKUP_COUNT + 1):
+        if reached:
+            break
+        # A missing number is not the end: during a rotation ``.1.gz`` has already moved to ``.2.gz``.
+        files.append([])
+        reached = _read_rotated(path, number, since, files[-1])
+    return [e for events in reversed(files) for e in events]
+
+
+def read_events(since: str, path: str | None = None) -> list[dict]:
+    """The log's events with ``ts >= since``, oldest first, rotated files included (#1541, #1545).
+
+    ``since`` is a time in :func:`log_event`'s ``ts`` format and ``path`` the live file (default
+    ``LOG_PATH``, read at call time). It opens the live file first and then older ones, and stops at the
+    first file that holds an event before ``since``: every file behind that one is older still. A missing
+    live file is empty; one that cannot be read raises ``OSError``.
+
+    A rotation during the read can skip events or read them twice. When the rotated files change across
+    a pass, it reads again, up to three times: a retry can itself land inside the rotation it follows.
+    """
+    log = path or LOG_PATH
+    before = _rotation_mark(log)
+    for _ in range(3):
+        events = _read_window(log, since)
+        after = _rotation_mark(log)
+        if after == before:
+            break
+        before = after
+    return events
 
 
 def write_audit(

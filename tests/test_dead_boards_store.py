@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -120,6 +120,8 @@ def test_prune_never_deletes_a_repaired_row_even_when_answered(conn: sqlite3.Con
 def test_pick_to_resolve_untried_first_then_oldest(conn: sqlite3.Connection) -> None:
     store.record_dead(conn, "https://jobs.lever.co/untried-b", "lever", None, "2026-11-02 00:00:00")
     store.record_dead(conn, "https://jobs.lever.co/untried-a", "lever", None, "2026-11-01 00:00:00")
+    # Found dead before, but not by this run: never picked, though it was never tried (#1535).
+    store.record_dead(conn, "https://jobs.lever.co/not-this-run", "lever", None, "2026-09-01 00:00:00")
     for day in (4, 2, 1, 3):
         addr = f"https://jobs.lever.co/tried-0{day}"
         store.record_dead(conn, addr, "lever", None, "2026-10-01 00:00:00")
@@ -128,7 +130,11 @@ def test_pick_to_resolve_untried_first_then_oldest(conn: sqlite3.Connection) -> 
     store.record_dead(conn, "https://jobs.lever.co/repaired", "lever", None, T0)
     store.mark_repaired(conn, "https://jobs.lever.co/repaired", "https://jobs.lever.co/new", "Acme", T1)
 
-    picked = [r.address for r in store.pick_to_resolve(conn)]
+    for r in store.all_rows(conn):
+        if not r.address.endswith("not-this-run"):
+            store.record_dead(conn, r.address, r.kind, r.company, T1)
+
+    picked = [r.address for r in store.pick_to_resolve(conn, T1)]
     assert picked == [
         "https://jobs.lever.co/untried-a",
         "https://jobs.lever.co/untried-b",
@@ -136,7 +142,25 @@ def test_pick_to_resolve_untried_first_then_oldest(conn: sqlite3.Connection) -> 
         "https://jobs.lever.co/tried-02",
         "https://jobs.lever.co/tried-03",
     ]
-    assert len(store.pick_to_resolve(conn, limit=2)) == 2
+    assert len(store.pick_to_resolve(conn, T1, limit=2)) == 2
+    assert store.pick_to_resolve(conn, "2026-12-11 00:00:00") == []
+
+
+@pytest.mark.parametrize(
+    ("last_dead_at", "fresh"),
+    [
+        ("2026-12-08 12:00:00", True),  # exactly two days
+        ("2026-12-08 11:59:59", False),
+        ("2026-12-10 11:00:00", True),
+        ("", False),
+        ("2026-12-10T11:00:00+00:00", False),  # not a store string
+    ],
+)
+def test_recently_confirmed_is_two_days(conn: sqlite3.Connection, last_dead_at: str, fresh: bool) -> None:
+    store.record_dead(conn, "A", "lever", None, last_dead_at)
+    now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
+    assert store.CONFIRMED_WITHIN == timedelta(days=2)
+    assert store.recently_confirmed(_row(conn, "A"), now) is fresh
 
 
 def test_set_resolved_and_touch_resolved(conn: sqlite3.Connection) -> None:
@@ -198,5 +222,5 @@ def test_every_writer_commits(conn: sqlite3.Connection) -> None:
     assert conn.in_transaction is False
     # readers do not leave a transaction open either
     store.all_rows(conn)
-    store.pick_to_resolve(conn)
+    store.pick_to_resolve(conn, T0)
     assert conn.in_transaction is False

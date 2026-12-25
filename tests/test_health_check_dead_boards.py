@@ -86,7 +86,7 @@ def test_each_alertable_outcome_warns(outcome: str) -> None:
 def test_unreachable_waiting_alerted_and_unlisted_rows_say_nothing() -> None:
     recent = (NOW - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
     rows = [
-        _row("https://jobs.lever.co/a", resolve_outcome="unreachable", first_dead_at=recent),
+        _row("https://jobs.lever.co/a", resolve_outcome="unreachable", first_dead_at=recent, last_dead_at=recent),
         _row("https://jobs.lever.co/b", resolve_outcome=None),
         _row("https://jobs.lever.co/c", alerted_at=T0),
         _row("https://jobs.lever.co/d"),
@@ -97,13 +97,22 @@ def test_unreachable_waiting_alerted_and_unlisted_rows_say_nothing() -> None:
 
 def test_unreachable_under_seven_days_gives_no_line() -> None:
     first = (NOW - timedelta(days=6)).strftime("%Y-%m-%d %H:%M:%S")
-    row = _row(resolve_outcome="unreachable", first_dead_at=first)
+    row = _row(resolve_outcome="unreachable", first_dead_at=first, last_dead_at=store.store_now(NOW))
     assert _dead_board_lines([row], {LEVER_ACME}, now=NOW) == ([], [], [])
+
+
+@pytest.mark.parametrize(("hours_ago", "warned"), [(1, True), (48, True), (49, False)])
+def test_unreachable_warns_only_when_a_search_confirmed_it_lately(hours_ago: int, warned: bool) -> None:
+    """#1535: an old row says nothing and is not marked, so the WARN goes out once a search confirms it."""
+    last = (NOW - timedelta(hours=hours_ago)).strftime("%Y-%m-%d %H:%M:%S")
+    row = _row(resolve_outcome="unreachable", first_dead_at=T0, last_dead_at=last)
+    expected = ([WARN_NAMED], [], [LEVER_ACME]) if warned else ([], [], [])
+    assert _dead_board_lines([row], {LEVER_ACME}, now=NOW) == expected
 
 
 def test_unreachable_for_seven_days_warns() -> None:
     first = (NOW - UNREACHABLE_ALERT_AFTER).strftime("%Y-%m-%d %H:%M:%S")
-    row = _row(resolve_outcome="unreachable", first_dead_at=first)
+    row = _row(resolve_outcome="unreachable", first_dead_at=first, last_dead_at=store.store_now(NOW))
     assert _dead_board_lines([row], {LEVER_ACME}, now=NOW) == ([WARN_NAMED], [], [LEVER_ACME])
 
 
@@ -293,6 +302,11 @@ def test_send_returning_none_leaves_a_warn_unmarked(stack: Stack) -> None:
 def test_unreachable_for_seven_days_warns_once(stack: Stack) -> None:
     old = (datetime.now(UTC) - UNREACHABLE_ALERT_AFTER - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
     stack.seed(outcome="unreachable", first_dead_at=old)
+    assert "job board" not in stack.check()  # no search has confirmed it since
+    assert stack.rows()[0].alerted_at is None
+
+    stack.seed(outcome=None, first_dead_at=store.store_now())  # found dead again: only last_dead_at moves
+    assert stack.rows()[0].first_dead_at == old
     assert WARN_NAMED in stack.check()
     assert stack.rows()[0].alerted_at is not None
     assert WARN_NAMED not in stack.check()
@@ -301,6 +315,7 @@ def test_unreachable_for_seven_days_warns_once(stack: Stack) -> None:
 def test_unreachable_for_six_days_waits(stack: Stack) -> None:
     recent = (datetime.now(UTC) - timedelta(days=6)).strftime("%Y-%m-%d %H:%M:%S")
     stack.seed(outcome="unreachable", first_dead_at=recent)
+    stack.seed(outcome=None, first_dead_at=store.store_now())
     assert "job board" not in stack.check()
     assert stack.rows()[0].alerted_at is None
 

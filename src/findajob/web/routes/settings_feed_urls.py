@@ -63,8 +63,8 @@ def _display_rows(lines: list[str]) -> list[dict[str, str]]:
 
 def _down_companies(request: Request, lines: list[str]) -> list[str]:
     """Companies of the boards that are down now (#1473): an unrepaired row with a stated
-    company whose line is still listed, once each, in order. Empty on any database trouble,
-    since the line is only a courtesy."""
+    company whose line is still listed and that a search found dead in the last two days (#1535),
+    once each, in order. Empty on any database trouble, since the line is only a courtesy."""
     try:
         with closing(connect(request.app.state.db_path, ro=True, timeout=5)) as conn:
             rows = dead_boards_store.all_rows(conn)
@@ -73,7 +73,9 @@ def _down_companies(request: Request, lines: list[str]) -> list[str]:
     listed = board_health.listed_addresses(lines)
     names: list[str] = []
     for row in rows:
-        if row.repaired_to is None and row.company and row.address in listed and row.company not in names:
+        if row.repaired_to is not None or row.address not in listed or not dead_boards_store.recently_confirmed(row):
+            continue
+        if row.company and row.company not in names:
             names.append(row.company)
     return names
 

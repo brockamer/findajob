@@ -139,14 +139,18 @@ def test_verify_clean_live_feed_has_no_label_warning(client: TestClient, feed_ur
 USER_LINE = "findajob can't reach Acme's job board right now, so jobs from Acme may not show up for a while."
 
 
-def _record(tmp_path: Path, address: str, company: str | None, *, repaired_to: str | None = None) -> None:
+def _record(
+    tmp_path: Path, address: str, company: str | None, *, repaired_to: str | None = None, days_ago: float = 0
+) -> None:
     from contextlib import closing
+    from datetime import UTC, datetime, timedelta
 
     from findajob.db import connect
     from findajob.fetchers import dead_boards_store
 
     with closing(connect(tmp_path / "pipeline.db")) as conn:
-        dead_boards_store.record_dead(conn, address, "lever", company, "2026-12-01 00:00:00")
+        found = dead_boards_store.store_now(datetime.now(UTC) - timedelta(days=days_ago))
+        dead_boards_store.record_dead(conn, address, "lever", company, found)
         if repaired_to is not None:
             conn.execute(
                 "UPDATE dead_boards SET repaired_to = ?, repaired_at = ? WHERE address = ?",
@@ -162,6 +166,19 @@ def test_down_board_shows_the_user_line(client: TestClient, feed_urls_path: Path
     assert resp.status_code == 200
     assert USER_LINE in resp.text
     assert 'data-testid="board-down-notice"' in resp.text
+
+
+@pytest.mark.parametrize(("days_ago", "shown"), [(1.9, True), (2.1, False)])
+def test_a_board_not_found_dead_lately_shows_no_line(
+    client: TestClient, feed_urls_path: Path, tmp_path: Path, days_ago: float, shown: bool
+) -> None:
+    """#1535: the line says "right now", so two days without a search that confirms it hide it."""
+    feed_urls_path.write_text("https://jobs.lever.co/acme  # Acme\n")
+    _record(tmp_path, "https://jobs.lever.co/acme", "Acme", days_ago=days_ago)
+    resp = client.get("/settings/feed-urls/")
+    assert resp.status_code == 200
+    assert "jobs.lever.co/acme" in resp.text
+    assert (USER_LINE in resp.text) is shown
 
 
 def test_repaired_unnamed_and_unlisted_rows_show_nothing(

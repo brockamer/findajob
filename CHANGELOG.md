@@ -36,6 +36,8 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- findajob looks up a new address for a company job board only when the latest search found the board gone. Before, it could act on an old result, for example after you turned that source off. (#1535)
+- The daily health check looks through all its log files from the last 7 days, so it no longer misses a source that stopped finding jobs. (#1545)
 - **Drafts are no longer written without research behind them.** When a job's saved research was empty, findajob still wrote the drafts and paid for them. It now stops before it pays for any draft and tells you to do the research again. **Bring back and research** on such a job now does the research first. (#1625)
 - **You can record an interview when your monthly budget is used up.** Interview scheduled used to be refused then. findajob now marks the job as Interviewing and leaves only the interview notes for later. (#1612)
 - **Archiving a job stops research or drafts that were about to start.** A job archived just after you asked for its research or drafts could still be researched or written, and paid for. Now nothing starts. (#1621)

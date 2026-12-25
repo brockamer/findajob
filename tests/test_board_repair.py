@@ -350,6 +350,70 @@ def test_cap_of_five_with_six_dead_boards(stack: Stack) -> None:
     assert sixth.resolve_outcome is None
 
 
+def test_a_row_whose_source_was_removed_is_not_resolved(stack: Stack) -> None:
+    """#1535: the run never asked the board, so there is no new evidence. The row and the line stay."""
+    feed = b"https://jobs.lever.co/acme  # Acme\n"
+    stack.feed.write_bytes(feed)
+    store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)
+    before = stack.row(LEVER_ACME)
+    stack.log_run({"event": "greenhouse_fetch", "slug": "widgetco", "count": 3})
+    fake = _resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})
+
+    assert stack.run(fake) == []
+
+    assert fake.calls == []
+    assert stack.row(LEVER_ACME) == before
+    assert stack.feed.read_bytes() == feed
+
+
+def test_a_run_without_a_verdict_does_not_resolve_an_old_row(stack: Stack) -> None:
+    """A 429 says nothing about the board, so it is no confirmation (#1535)."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)
+    stack.log_run({"event": "lever_fetch_skip", "slug": "acme", "status": 429})
+    fake = _resolver()
+
+    assert stack.run(fake) == []
+
+    assert fake.calls == []
+
+
+def test_old_rows_do_not_take_the_places_of_a_board_found_dead_now(stack: Stack) -> None:
+    slugs = [f"old{i}" for i in range(6)] + ["acme"]
+    stack.feed.write_bytes("".join(f"https://jobs.lever.co/{s}  # Acme\n" for s in slugs).encode())
+    for s in slugs[:6]:
+        store.record_dead(stack.conn, f"https://jobs.lever.co/{s}", "lever", "Acme", T0)
+    store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)
+    store.touch_resolved(stack.conn, LEVER_ACME, T0)  # tried before, so an untried row would go first
+    stack.log_run(_lever_404("acme"))
+    fake = _resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})
+
+    assert stack.run(fake) == [(LEVER_ACME, ASHBY_ACME)]
+
+    assert fake.calls == [("Acme", "lever", "acme")]
+
+
+@pytest.mark.parametrize("answers", [False, True], ids=["dead before the rotation", "answered before the rotation"])
+def test_a_log_rotation_during_the_run_keeps_its_outcomes(stack: Stack, answers: bool) -> None:
+    """#1545: the run's first events are in ``.1.gz`` by the time the repair reads the log."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    answer = {"event": "lever_fetch", "slug": "acme", "count": 3}
+    if answers:  # the answer rotated away and a later try got a 404: an answer anywhere in the run wins
+        stack.log_run(answer)
+        audit._rotate(str(stack.log))
+        stack.log_run(_lever_404("acme"))
+    else:
+        stack.log_run(_lever_404("acme"))
+        audit._rotate(str(stack.log))
+        stack.log_run({"event": "jobs_fetched", "count": 0})
+    fake = _resolver()
+
+    assert stack.run(fake) == []
+
+    assert fake.calls == ([] if answers else [("Acme", "lever", "acme")])
+    assert (stack.row(LEVER_ACME) is None) is answers
+
+
 def test_workday_and_gem_are_never_resolved(stack: Stack) -> None:
     workday = "https://acme.wd5.myworkdayjobs.com/Careers"
     gem = "https://jobs.gem.com/widgetco"
