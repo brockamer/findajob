@@ -180,9 +180,7 @@ def test_start_does_not_reopen_an_interview_older_than_a_finished_setup(client: 
 
 
 @pytest.mark.parametrize(("ago", "reused"), [(timedelta(hours=47), True), (timedelta(hours=49), False)])
-def test_start_goes_on_with_yesterdays_interview(
-    client: TestClient, base: Path, ago: timedelta, reused: bool
-) -> None:
+def test_start_goes_on_with_yesterdays_interview(client: TestClient, base: Path, ago: timedelta, reused: bool) -> None:
     _session(base, SID, ago)
     resp = client.post("/onboarding/interview/start")
     assert resp.status_code == 303
@@ -337,9 +335,8 @@ def test_the_timezone_page_carries_the_interviews_zone(client: TestClient, base:
     _session(base, SID, timedelta(minutes=5), blocks='{"timezone.txt": "Asia/Tokyo"}')
     page = client.get(url).text
     assert 'data-interview-zone="Asia/Tokyo"' in page
-    assert (
-        "Your browser says . In the interview you gave a place in Asia/Tokyo . Pick the one that's right."
-        in _words(page)
+    assert "Your browser says . In the interview you gave a place in Asia/Tokyo . Pick the one that's right." in _words(
+        page
     )  # the script fills in the browser's zone
     assert re.search(r'id="tz-differs" class="hidden"', page)
     assert "said !== zone" in page
