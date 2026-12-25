@@ -22,7 +22,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from findajob import actions, places, posting_checks, title_rule_audit
+from findajob import actions, places, posted, posting_checks, title_rule_audit
 from findajob.audit import log_event, write_audit
 from findajob.classification import is_aggregator_company, is_ingest_noise_title
 from findajob.cleaning import (
@@ -582,9 +582,9 @@ def main(gmail_since_days: int | None = None):
             """
             INSERT INTO jobs (
                 id, fingerprint, loose_fingerprint, url, title, company,
-                location, other_locations, source, stage, stage_updated, created_at
+                location, other_locations, source, posted_at, stage, stage_updated, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'discovered', ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'discovered', ?, ?)
         """,
             (
                 job_id,
@@ -596,6 +596,7 @@ def main(gmail_since_days: int | None = None):
                 job.get("location", ""),
                 places.pack(job.get("location") or "", job.get("other_locations") or ()),
                 job.get("source", "rss"),
+                posted.stamp(job.get("posted_at")),
                 now,
                 now,
             ),

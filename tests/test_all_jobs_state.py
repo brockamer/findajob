@@ -261,7 +261,7 @@ def test_every_sort_is_total_and_ends_on_the_id(base: Path) -> None:
         first, second = _fps(base, state), _fps(base, state)
         assert first == second
         assert first == ["t3", "t2", "t1"], sort  # the id (id-t<N>) is the last key, descending
-    assert all_jobs.SORTS.keys() == {"best", "found", "company", "changed", "applied"}
+    assert all_jobs.SORTS.keys() == {"best", "found", "posted", "company", "changed", "applied"}
 
 
 def test_best_puts_null_scores_last(base: Path) -> None:

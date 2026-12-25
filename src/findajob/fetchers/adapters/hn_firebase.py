@@ -136,6 +136,7 @@ class HNFirebaseAdapter:
                 continue
             parsed = _parse_comment(text, thread_url, comment_id)
             if parsed:
+                parsed["posted_at"] = comment.get("time")
                 jobs.append(parsed)
             time.sleep(self._COMMENT_BATCH_DELAY)
         return jobs

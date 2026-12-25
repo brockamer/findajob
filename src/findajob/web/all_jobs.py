@@ -228,6 +228,11 @@ SORTS: dict[str, Sort] = {
         ),
         Sort("found", "Newest found first", "datetime(jobs.created_at) DESC, jobs.id DESC"),
         Sort(
+            "posted",
+            "Newest posted first",
+            "jobs.posted_at IS NULL, jobs.posted_at DESC, datetime(jobs.created_at) DESC, jobs.id DESC",
+        ),
+        Sort(
             "company", "Company A to Z", "LOWER(TRIM(jobs.company)) ASC, datetime(jobs.created_at) DESC, jobs.id DESC"
         ),
         Sort(
@@ -528,7 +533,7 @@ _LIST_COLUMNS = (
     "jobs.id, jobs.fingerprint, jobs.title, jobs.company, jobs.location, jobs.other_locations, "
     "jobs.remote_status, "
     "jobs.relevance_score, jobs.llm_relevance_score, jobs.scored_by, "
-    "jobs.stage, jobs.stage_updated, jobs.created_at, jobs.synthetic, jobs.dupe_of, "
+    "jobs.stage, jobs.stage_updated, jobs.created_at, jobs.posted_at, jobs.synthetic, jobs.dupe_of, "
     "jobs.comp_estimate, jobs.known_contacts, jobs.user_notes, jobs.strengths_alignment, jobs.ai_notes, "
     "jobs.score_flag_reason, jobs.reject_reason, jobs.prep_folder_path, jobs.speculative_briefing_folder, "
     f"{JD_LEN_SQL} AS jd_len"
@@ -710,7 +715,8 @@ def live_mark(stage: str, *, archived: bool, drafting: bool, waiting: queue_word
 class RowView:
     """One list row as the page shows it.
 
-    ``story`` is ``"<step> <ago>"`` plus ``" · <detail>"``; ``ago`` is its date part alone (the
+    ``story`` is ``"<step> <ago>"``, then ``" · Posted <day>"`` on a found row whose source gave a date
+    (#1135), then ``" · <detail>"``; ``ago`` is its date part alone (the
     compact row shows only that). ``score_for_mark`` is ``None`` when the row shows no match mark.
     ``posting_pill`` is ``posting_state.row_pill``'s words or "".
     ``extras`` are the chosen "Show on each row" pills, in the D5 order.
@@ -824,6 +830,8 @@ def row_view(
         queue_line, take_out = queue_words.row_line(waiting), queue_words.TAKE_OUT
     ago = job_story.days_ago(when, today=today, tz=tz)
     story = f"{step} {ago}" if ago else step
+    if step == "Found" and (posted := job_story.posted_on(row["posted_at"], today=today, tz=tz)):
+        story = f"{story} · {posted}"
     detail = _detail(
         row, stage, kept_briefing=kept_briefing, dupe=dupe, set_aside=bool(row["set_aside"]), reasons=reasons
     )

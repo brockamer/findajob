@@ -60,7 +60,7 @@ _CHOICE_STYLE = {"research": "primary", "later": "", "pass": ""}
 _COLUMNS = (
     "id, fingerprint, title, company, location, other_locations, remote_status, raw_jd_text, relevance_score, "
     "llm_relevance_score, scored_by, strengths_alignment, ai_notes, comp_estimate, known_contacts, stage, "
-    "created_at, synthetic, "
+    "created_at, posted_at, synthetic, "
     "dupe_of, score_flag_reason, jd_clean_md, jd_clean_key"
 )
 

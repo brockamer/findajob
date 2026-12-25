@@ -85,6 +85,7 @@ class RemotiveAdapter:
                     "url": j.get("url", ""),
                     "location": j.get("candidate_required_location", "") or "",
                     "source": self.source_label,
+                    "posted_at": j.get("publication_date"),
                     "description": html.unescape(j.get("description", "") or ""),
                 }
             )

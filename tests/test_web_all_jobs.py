@@ -281,6 +281,7 @@ def test_search_is_one_plain_get_form_and_sort_is_links(base: Path, client: Test
     for label in (
         "Best match first",
         "Newest found first",
+        "Newest posted first",
         "Company A to Z",
         "Recently changed",
         "Newest applied first",

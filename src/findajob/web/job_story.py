@@ -335,6 +335,12 @@ def found_ago(created_at: datetime | str | None, *, today: date | None = None, t
     return f"Found {ago}" if ago else ""
 
 
+def posted_on(posted_at: str | None, *, today: date | None = None, tz: str | None = None) -> str:
+    """ "Posted Dec 16", the day in the stack's zone, or "" for a job without a posting date (#1135)."""
+    day = format_day(parse_utc(posted_at), tz=tz, today=today)
+    return f"Posted {day}" if day else ""
+
+
 # The first words of the fixed sentences the pre-filter and the scorer write in place of
 # a real explanation (scorer_prefilter.py, scoring.py). They say how a row was handled,
 # not why it fits, so the page leaves them out.
@@ -428,14 +434,15 @@ def build_steps(
     tz: str | None = None,
     today: date | None = None,
     current_key: str | None = None,
+    posted_at: str | None = None,
 ) -> list[Step]:
     """The page's steps in story order.
 
     The step whose key is ``current_key`` is the current step; with no such step
     (or no key) the last one is.
 
-    Step keys: ``found``, ``researched``, ``drafts``, ``applied``, ``interviewing``,
-    ``offer``, ``end``. Documents attach to the step whose key they share.
+    Step keys: ``posted`` (only with a ``posted_at``), ``found``, ``researched``, ``drafts``,
+    ``applied``, ``interviewing``, ``offer``, ``end``. Documents attach to the step whose key they share.
     ``created_at`` may be a stored timestamp string or a datetime.
     """
 
@@ -446,7 +453,10 @@ def build_steps(
         text = day(value)
         return f"{base} {text}" if text else base
 
-    steps: list[Step] = [Step("found", titled("Found", _to_datetime(created_at)), why)]
+    steps: list[Step] = []
+    if posted := posted_on(posted_at, tz=tz, today=today):
+        steps.append(Step("posted", posted, ""))
+    steps.append(Step("found", titled("Found", _to_datetime(created_at)), why))
 
     for key in _MILESTONE_KEYS:
         if key not in milestones:

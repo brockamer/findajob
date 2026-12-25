@@ -794,6 +794,7 @@ def test_the_toolbar_and_both_sheets_say_only_approved_words(client: TestClient)
         "Sort",
         "Best match first",
         "Newest found first",
+        "Newest posted first",
         "Company A to Z",
         "Recently changed",
         "Newest applied first",

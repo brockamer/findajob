@@ -13,7 +13,7 @@ from findajob.db.migrate import apply_pending
 from tests.fixtures._historical_schema_shapes import _apply_files_through
 
 _NEW_COLS = ("jd_clean_md", "jd_clean_key")
-_LATER_COLS = ("other_locations",)  # added by 0035
+_LATER_COLS = ("other_locations", "posted_at")  # added by 0035 and 0036
 
 
 def _info(conn: sqlite3.Connection) -> dict[str, tuple]:

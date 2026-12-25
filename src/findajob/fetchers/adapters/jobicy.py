@@ -85,6 +85,7 @@ class JobicyAdapter:
                     "url": j.get("url", ""),
                     "location": j.get("jobGeo", "") or "",
                     "source": self.source_label,
+                    "posted_at": j.get("pubDate"),
                     "description": html.unescape(j.get("jobDescription", "") or ""),
                 }
             )

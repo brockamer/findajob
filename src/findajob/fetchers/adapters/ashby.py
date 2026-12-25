@@ -78,6 +78,7 @@ class AshbyAdapter:
                             "location": loc,
                             "other_locations": self._other_locations(j),
                             "source": self.source_label,
+                            "posted_at": j.get("publishedAt"),
                             "description": j.get("descriptionHtml", "") or j.get("descriptionPlain", ""),
                         }
                     )

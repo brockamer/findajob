@@ -203,6 +203,23 @@ Some RapidAPI plans bill every request past the monthly quota, so findajob refus
 
 No guard event name contains `error`, and none has a field named `error`, `exception` or `failed`, so the daily health check's error-event alert stays quiet during a pause. Its dead-feed check skips the RapidAPI sources while the window holds a `rapidapi_quota_guard_tripped` event or a `rapidapi_quota_refused` event with a `reopens_on`; a summary from a fault alone does not count, so a guard that cannot count is still flagged.
 
+## Posting dates
+
+`jobs.posted_at` (#1135) is the day a job was posted, as its source says. An adapter passes the source's raw value in a row's `posted_at` and `findajob.posted.stamp` turns it into naive UTC when the search stores a new job. The pages call it "Posted", so an adapter passes a date only when it says when the posting went up. A stored job never gets a date later, and scoring does not read it.
+
+| Source | Field |
+|---|---|
+| Greenhouse | `first_published`; `updated_at` is the last change and is never used |
+| Ashby | `publishedAt` |
+| Jobicy, We Work Remotely | `pubDate` |
+| Remotive | `publication_date`, no time zone, read as UTC |
+| Remote OK | `date` |
+| Hacker News | `time` of the hiring comment |
+| Lever, Algora | none: they send only the day the posting was created, which can be long before it was published |
+| Himalayas | none: its `pubDate` may be renewed for an old job |
+| Workday, Gem, LinkedIn, Indeed, Bing | none: no field confirmed to be the posting date |
+| Gmail alerts, jobs added by hand | none |
+
 ## Pipeline plumbing
 
 | Item | Value |

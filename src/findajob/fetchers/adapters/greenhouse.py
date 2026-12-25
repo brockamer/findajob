@@ -87,6 +87,7 @@ class GreenhouseAdapter:
                             "url": j.get("absolute_url", ""),
                             "location": (j.get("location") or {}).get("name", ""),
                             "source": self.source_label,
+                            "posted_at": j.get("first_published"),
                             "description": html.unescape(j.get("content", "") or ""),
                         }
                     )
