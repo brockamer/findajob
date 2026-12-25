@@ -18,6 +18,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **Migration 0032 adds two indexes to the `jobs` table.** It applies itself when the container starts. Like 0030, it can make the first start after the upgrade take longer with a large database, because creating the indexes reads the jobs table twice. (#1485)
 - **Migration 0033 adds two columns to the `posting_checks` table.** It applies itself when the container starts and rewrites no row, so there is no operator step. (#1485)
 - **Migration 0034 adds a column to the `prep_queue` table.** It applies itself when the container starts and rewrites no row, so there is no operator step. The column remembers that a queued Redo was for the research only. If you go back to an older version that has the queue but not this column, that version does not know it: when a waiting **Redo the research…** starts there, it deletes the job's folder, with your research and any drafts in it. Take the job out of the queue before you go back. (#1584)
+- **With no places listed, jobs in another country are no longer judged by the model.** There is no step to take. To keep the old behaviour, set `FINDAJOB_LOCATION_GATE=off` in `data/.env`. (#1475)
 
 ### Added
 
@@ -33,6 +34,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **Pause your search.** Under Setup → Settings → Pause search you can stop findajob's scheduled work when you want a break or have found a job. While it is paused, findajob doesn't look for new jobs or new companies and doesn't send reminders or summaries, so it spends nothing on its own. It still checks your email for rejections, and you can still research a job or prepare for an interview. Next steps shows a banner with a Resume search button, and Search now says the search is paused instead of running. A restore from backup brings back the pause setting of the backup, and Next steps tells you when that changes it. No migration is required. (#1467)
 - **Resuming a paused search can skip the job-alert emails from the pause.** When Gmail is set up, Resume search shows a box, ticked by default, to skip the job-alert emails that came in while the search was paused, so the next search starts fresh from now. Untick it to have findajob read them. No migration is required. (#1469)
 - **Dark mode.** Next steps, All jobs, the job page and the documents you open from it, Decide, Learned (with its score check, rules and rejection emails), Spending and About now turn dark when your device is set to dark, and back when it is not. There is nothing to switch on. The setup pages stay light for now (#1568). No migration is required. (#1408)
+
+### Changed
+
+- **Jobs in another country no longer cost money when you list no places.** With an empty places list, findajob's paid searches already covered only the United States, but it also paid to judge jobs from other countries. Now it puts jobs that are clearly in another country under **Weak matches** for free. The check stays off when your search country isn't the United States. If you want jobs from every country, set `FINDAJOB_LOCATION_GATE=off`. (#1475)
 
 ### Fixed
 

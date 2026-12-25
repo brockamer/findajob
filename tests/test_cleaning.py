@@ -294,12 +294,25 @@ class TestExtraCountryLevelPlaces:
         assert [kw["key"] for kw in skipped] == ["duplicate_matching.extra_trailing_countries"]
 
 
-def test_location_gate_does_not_read_search_settings():
-    """#1217: the gate keeps its own token sets; it must not see this file or the cleaning lists."""
+def test_location_gate_reads_only_the_search_country(settings_file):
+    """#1217: the gate keeps its own token sets; it must not see the matching lists or cleaning.
+
+    #1475: with no places listed it asks which country findajob searches, and nothing else.
+    """
     import inspect
+    import re
 
     from findajob import location_gate
 
     source = inspect.getsource(location_gate)
-    assert "search_settings" not in source
     assert "cleaning" not in source
+    assert re.findall(r"search_settings\.\w+\(\)", source) == ["search_settings.load()"]
+    assert set(re.findall(r"\bsettings\.(\w+)", source)) == {"country", "country_known"}
+
+    settings_file(
+        "duplicate_matching:\n  extra_country_level_places: [dublin]\n  extra_abbreviations: {sg: singapore}\n"
+    )
+    targets = location_gate.load_targets()
+    assert targets is not None and targets.assumed
+    assert location_gate.location_mismatch("Dublin", targets) is None
+    assert location_gate.location_mismatch("Sg", targets) is None

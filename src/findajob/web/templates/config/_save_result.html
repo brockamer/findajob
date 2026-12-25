@@ -4,3 +4,4 @@
 >
   {% if outcome == 'success' %}✓ {% else %}✗ {% endif %}{{ message }}
 </span>
+{% if places_note is defined and places_note is not none %}<p id="places-note" hx-swap-oob="true" class="text-sm text-gray-600 mb-4">{{ places_note }}</p>{% endif %}
