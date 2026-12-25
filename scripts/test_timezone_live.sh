@@ -8,6 +8,9 @@
 # over the real one. Jobs named after a zone run only in the hour it is there now,
 # so one that runs proves which zone the schedule uses. No network, no secrets.
 # Removes its own container and temporary folder, and nothing else.
+#
+# LIVE_ZONE_PY=<file> puts that file in place of findajob/web/live_zone.py. CI uses
+# it to see this script fail when no signal is sent.
 
 set -euo pipefail
 
@@ -97,8 +100,14 @@ jobs:
     command: 'if [ -f /app/data/hold ]; then rm /app/data/hold; echo begin >> /app/data/slow.out; sleep 12; echo end >> /app/data/slow.out; fi'
 EOF
 
+swap=()
+if [ -n "${LIVE_ZONE_PY:-}" ]; then
+    swap=(-v "$(realpath "$LIVE_ZONE_PY"):/app/src/findajob/web/live_zone.py:ro")
+fi
+
 CID="$(docker run -d --network none -e PUID=1000 -e PGID=1000 -e TZ=UTC \
     -e FINDAJOB_AUTH_USER=tester -e FINDAJOB_AUTH_PASS=tester-pass-1 \
+    ${swap[@]+"${swap[@]}"} \
     -v "$STATE/data:/app/data" -v "$STATE/jobs.yaml:/app/scheduled-jobs.yaml:ro" "$IMAGE")"
 wait_for "the web app" in_app 'python3 -c "import urllib.request as u; u.urlopen(\"http://127.0.0.1:8090/healthz\", timeout=2)"'
 wait_for "a job in the first zone" runs utc

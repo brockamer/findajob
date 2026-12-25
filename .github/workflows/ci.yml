@@ -142,3 +142,16 @@ jobs:
 
       - name: A new time zone applies without a restart (#1134)
         run: scripts/test_timezone_live.sh findajob:ci-smoke
+
+      - name: The time zone check fails when supercronic gets no signal (#1134)
+        run: |
+          broken="$RUNNER_TEMP/live_zone_no_signal.py"
+          sed 's/^\( *\)os\.kill(pid, signal\.SIGUSR2)$/\1pass/' src/findajob/web/live_zone.py > "$broken"
+          chmod 0644 "$broken"
+          if cmp -s "$broken" src/findajob/web/live_zone.py; then echo "FAIL: the signal line was not found"; exit 1; fi
+          if LIVE_ZONE_PY="$broken" scripts/test_timezone_live.sh findajob:ci-smoke > "$RUNNER_TEMP/broken.log" 2>&1; then
+            echo "FAIL: the check passed although no signal was sent"; exit 1
+          fi
+          grep -F "FAIL: timed out waiting for supercronic to read the crontab again" "$RUNNER_TEMP/broken.log" || {
+            echo "FAIL: the check failed for another reason"; cat "$RUNNER_TEMP/broken.log"; exit 1
+          }
