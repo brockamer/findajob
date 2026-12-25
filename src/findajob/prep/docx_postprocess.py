@@ -8,7 +8,7 @@
 - `_add_briefing_spacing(docx_path)` — room above briefing headings, a
   little space after body paragraphs, compact list items (#1494).
 - `_linkify_contact_info(md)` — converts bare email + LinkedIn URLs to
-  Markdown hyperlinks before pandoc conversion so the docx has
+  Markdown hyperlinks and leaves existing links alone before pandoc conversion so the docx has
   clickable links.
 
 Imports are at module top so a missing `python-docx` install fails loudly
@@ -111,22 +111,43 @@ def _add_briefing_spacing(docx_path: str) -> None:
         )
 
 
-def _linkify_contact_info(md: str) -> str:
-    """Ensure bare email addresses and LinkedIn URLs are Markdown hyperlinks.
+# One pass, left to right. What the first alternative takes is never looked into, so an address
+# inside a link, an ``<autolink>`` or another web address cannot get a second link (#1646).
+_CONTACT_RE = re.compile(
+    r"""
+    (?P<keep>
+        \[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\]\((?:[^()\n]|\([^()\n]*\))*\)   # [words](address)
+      | <[^<>\s]+>
+    )
+  | (?P<linkedin>
+        (?<![\w./@%+-])(?P<scheme>https?://)?(?:[a-z]{2,3}\.)?linkedin\.com/in/[\w%-]+
+        (?:[/?#][^\s<>()\[\]|*]*[\w/=]|/)?
+    )
+  | https?://[^\s<>()\[\]|]+                                                 # another web address
+  | (?P<email>
+        [a-z0-9][a-z0-9._%+-]*@[a-z0-9.-]+\.[a-z]{2,}(?![\w-]|\.\w)
+    )
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
 
-    Runs on resume markdown before pandoc conversion so the .docx has clickable links.
-    Skips anything already inside []() link syntax.
+
+def _linkify_contact_info(md: str) -> str:
+    """Make bare email addresses and LinkedIn profile addresses Markdown links; keep the words as written.
+
+    Runs on resume Markdown before pandoc, so the .docx has clickable links, and again on every save of an
+    edited resume. A link that is there stays as it is, and a second run changes nothing.
     """
-    # Email: bare user@domain.tld → [user@domain.tld](mailto:user@domain.tld)
-    md = re.sub(
-        r"(?<!\[)(?<!\(mailto:)\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b(?!\])",
-        r"[\1](mailto:\1)",
-        md,
-    )
-    # LinkedIn: bare linkedin.com/in/handle → [linkedin.com/in/handle](https://linkedin.com/in/handle)
-    md = re.sub(
-        r"(?<!\[)(?<!\(https://)(linkedin\.com/in/[A-Za-z0-9_-]+)(?!\])",
-        r"[\1](https://\1)",
-        md,
-    )
-    return md
+
+    def link(match: re.Match[str]) -> str:
+        words = match.group()
+        if not (match["linkedin"] or match["email"]):
+            return words
+        # The start of a link this pattern could not read as a whole, such as one with a link inside it.
+        if md[: match.start()].endswith(("[", "](", "mailto:")):
+            return words
+        if match["email"]:
+            return f"[{words}](mailto:{words})"
+        return f"[{words}]({words})" if match["scheme"] else f"[{words}](https://{words})"
+
+    return _CONTACT_RE.sub(link, md)

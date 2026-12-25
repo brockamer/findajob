@@ -10,6 +10,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.48.7] — 2026-12-25
+
+### Fixed
+
+- **Contact links in your résumé open the right address.** An email link opened a wrong address when the part before the @ has a dot, a hyphen or a plus. A LinkedIn link broke when its address starts with www, and brackets could show on the page. A résumé you already have keeps its old links: open it on the job's page, correct the contact line and save, or correct the link in Word. (#1646)
+
 ## [0.48.6] — 2026-12-23
 
 ### Fixed
@@ -2203,7 +2209,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.6...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.7...HEAD
+[0.48.7]: https://github.com/brockamer/findajob/releases/tag/v0.48.7
 [0.48.6]: https://github.com/brockamer/findajob/releases/tag/v0.48.6
 [0.48.5]: https://github.com/brockamer/findajob/releases/tag/v0.48.5
 [0.48.4]: https://github.com/brockamer/findajob/releases/tag/v0.48.4
