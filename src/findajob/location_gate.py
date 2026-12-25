@@ -255,15 +255,15 @@ _WORK_MODE_RE = re.compile(
 # What separates two places a posting offers: "Vancouver, Canada / Seattle". A country with "and" in its
 # name is split too; its second half is then a place the gate does not know, so the posting passes.
 _ALTERNATIVE_RE = re.compile(r"\s+(?:or|and)\s+|[;/|·•\n&+]", re.IGNORECASE)
-# US city names no well-known place abroad shares, so not Portland, San Jose, Birmingham, Cambridge or
-# Vancouver. The only cities this gate knows. They are read only while no places are listed, and only to
-# let a posting pass: "San Francisco, London, UK" has the form of "Bengaluru, Karnataka, India" (#1475).
+# City names that in a posting almost always mean the US city, so not Portland, San Jose, Birmingham,
+# Cambridge, Vancouver, Phoenix, San Antonio or "Bay Area" (China has one). The only cities this gate
+# knows. They are read only while no places are listed, and only to let a posting pass: "San Francisco,
+# London, UK" has the form of "Bengaluru, Karnataka, India" (#1475).
 _CLEAR_US_CITIES: tuple[str, ...] = (
     "Albuquerque",
     "Atlanta",
     "Austin",
     "Baltimore",
-    "Bay Area",
     "Boston",
     "Brooklyn",
     "Chicago",
@@ -288,30 +288,27 @@ _CLEAR_US_CITIES: tuple[str, ...] = (
     "Nashville",
     "New Orleans",
     "New York City",
-    "NYC",
     "Oklahoma City",
     "Omaha",
     "Orlando",
     "Palo Alto",
     "Philadelphia",
-    "Phoenix",
     "Pittsburgh",
     "Raleigh",
     "Sacramento",
     "Salt Lake City",
-    "San Antonio",
     "San Diego",
     "San Francisco",
     "Seattle",
-    "SF",
     "Silicon Valley",
-    "St Louis",
-    "St. Louis",
     "Sunnyvale",
     "Tampa",
     "Tucson",
 )
-_CLEAR_US_CITY_RE = re.compile(rf"\b(?:{'|'.join(map(re.escape, _CLEAR_US_CITIES))})\b", re.IGNORECASE)
+_CLEAR_US_CITY_RE = re.compile(
+    rf"(?<!\w)(?:{'|'.join(map(re.escape, _CLEAR_US_CITIES))}|(?:st\.?|saint)\s*louis|n\.?y\.?c|s\.?f)(?!\w)",
+    re.IGNORECASE,
+)
 _WORLD_WORD_RE = re.compile(r"\b(?:anywhere|worldwide|global)\b", re.IGNORECASE)
 
 

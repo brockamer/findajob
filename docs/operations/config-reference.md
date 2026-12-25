@@ -195,8 +195,8 @@ The file has two uses:
    The board shows Flag reason `location_mismatch`. The scorer prompt also gets the
    list, and the scorer caps an out-of-area role at 3.
 
-The gate compares US states and countries, never cities, and every doubtful reading
-passes to the scorer. Because of this:
+The gate compares US states and countries, never cities (one exception, with no places
+listed, is below), and every doubtful reading passes to the scorer. Because of this:
 
 - A posting in a listed state but another city passes the gate. The scorer decides.
 - A posting the gate cannot place passes: a city name alone (`Dublin`), `See posting`,
@@ -219,12 +219,18 @@ passes to the scorer. Because of this:
 
 **With no places listed** (no file, an empty one, or only comments) the gate uses the
 United States, the same default as the searches (#1475). The list itself stays empty, so
-the scorer prompt names no target location. A posting that may also be in the US
-passes to the scorer: one that names a clear US city from a short built-in list, such as
-`San Francisco, London, UK`, or that offers another place the gate does not know, set apart
-by `/`, `;`, `|`, `&`, "or" or "and", such as `Vancouver, Canada / Springfield`. The list
-leaves out names shared with places abroad, such as Portland, and is never used to reject a
-posting or when places are listed.
+the scorer prompt names no target location. A posting that names a foreign place
+still passes to the scorer when it may be in the US too:
+
+- it names a US city from a short built-in list: `San Francisco, London, UK`;
+- it offers another place the gate does not know, set apart by `/`, `;`, `|`, `&`, `+`, a
+  bullet, a line break, "or" or "and": `Vancouver, Canada / Springfield`;
+- another name follows a complete city and country: `London, United Kingdom, Springfield`.
+
+A city that is not on the list and comes before the foreign place, with only a comma or a
+dash between them, is not noticed: `Springfield, London, UK` counts as the United Kingdom.
+The list leaves out names shared with places abroad, such as Portland. It never rejects a
+posting, and it is not used when places are listed.
 
 With no places listed, the gate stays off when the search country is not surely `us`:
 `search.country` in [`search_settings.yaml`](#configsearch_settingsyaml) names another
