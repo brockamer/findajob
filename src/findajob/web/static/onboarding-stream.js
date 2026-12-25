@@ -90,7 +90,7 @@
       +   '$' + cost.toFixed(2) + ' spent'
       + '</span>';
     if (data.finalize_ready) {
-      html += '<span class="text-green-700 font-medium">All blocks captured — ready to finalize.</span>';
+      html += '<span class="text-green-700 font-medium">Everything is captured. Finalize is below the last message.</span>';
     }
     return html;
   }
@@ -183,6 +183,153 @@
     });
   }
 
+  // ── Where the page stands (#1120) ─────────────────────────────────────────
+  // The page scrolls, not a box in it. A reader at its end is followed; one who
+  // has scrolled up is never moved. Only their own scrolling changes that: text
+  // added below them fires no scroll event.
+  var following = true;
+
+  function pageEnd() {
+    return document.documentElement.scrollHeight - window.innerHeight;
+  }
+
+  function atEnd() {
+    return pageEnd() - window.scrollY < 16;
+  }
+
+  function toEnd() {
+    window.scrollTo(0, pageEnd());
+    following = true;
+    notice('');
+  }
+
+  function keepEnd() {
+    if (following) toEnd();
+  }
+
+  // The start of a message, so that a long reply is read from its top.
+  function toTopOf(selector) {
+    var el = document.querySelector(selector);
+    if (!el) return;
+    window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 16);
+    following = atEnd();
+    notice('');
+  }
+
+  // One line in the reply form, for a reader who has scrolled up: what arrived, and where it is.
+  // An empty text takes it away.
+  var noticeTarget = '';
+
+  function notice(text, target) {
+    var el = document.getElementById('reply-notice');
+    if (!el) return;
+    noticeTarget = text ? target : '';
+    el.textContent = text;
+    el.hidden = !text;
+  }
+
+  function noticeClicked() {
+    var el = document.querySelector(noticeTarget);
+    if (!el) return;
+    toTopOf(noticeTarget);  // takes the notice away, and the focus with it
+    el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+  }
+
+  var REPLY = '#messages > :last-child';
+  var PROBLEM = '#error-slot > *';
+
+  function showReply(wasFollowing) {
+    if (wasFollowing) toTopOf(REPLY);
+    else notice('A new reply is below. Show it.', REPLY);
+  }
+
+  function showProblem() {
+    if (!document.querySelector(PROBLEM)) return;
+    if (following) toTopOf(PROBLEM);
+    else notice('There is a problem below. Show it.', PROBLEM);
+  }
+
+  function setUpPage(form) {
+    var field = form.querySelector('textarea[name="message"]');
+    var grip = document.getElementById('reply-grip');
+    var root = document.documentElement;
+
+    // Every link and form here is a full load. This script starts once per load, so a page that
+    // htmx puts back (the Back button) would be without it. This runs before htmx reads the page.
+    document.body.setAttribute('hx-boost', 'false');
+
+    window.addEventListener('scroll', function () {
+      following = atEnd();
+      var target = noticeTarget && document.querySelector(noticeTarget);
+      if (target && target.getBoundingClientRect().top < form.getBoundingClientRect().top - 24) notice('');
+    }, { passive: true });
+    document.getElementById('reply-notice').addEventListener('click', noticeClicked);
+    // The Tab key can reach a link or a button that stands behind the form.
+    document.addEventListener('focusin', function (e) {
+      if (form.contains(e.target)) return;
+      requestAnimationFrame(function () {
+        var hidden = e.target.getBoundingClientRect().bottom + 8 - form.getBoundingClientRect().top;
+        if (hidden > 0 && e.target.offsetHeight < 200) window.scrollBy(0, hidden);
+      });
+    });
+
+    // A phone's keyboard covers the bottom of the window without changing its height.
+    var visual = window.visualViewport;
+    function measure() {
+      var covered = Math.max(0, window.innerHeight - visual.height - visual.offsetTop);
+      root.style.setProperty('--keyboard', (visual.scale > 1.01 ? 0 : Math.round(covered)) + 'px');
+      root.style.setProperty('--visible', Math.round(visual.height * visual.scale) + 'px');
+    }
+    if (visual) {
+      visual.addEventListener('resize', function () { measure(); keepEnd(); });
+      visual.addEventListener('scroll', measure);
+      measure();
+    }
+    // The form grew (the field was dragged taller, or a line wrapped): the last message stays in sight.
+    if (window.ResizeObserver) new ResizeObserver(keepEnd).observe(form);
+
+    function setHeight(px) {
+      var most = parseFloat(getComputedStyle(field).maxHeight) || px;
+      field.style.height = Math.round(Math.max(48, Math.min(most, px))) + 'px';
+      grip.setAttribute('aria-valuemax', Math.round(most));
+      grip.setAttribute('aria-valuenow', field.offsetHeight);
+    }
+    if (grip) {
+      grip.setAttribute('aria-valuemin', 48);
+      grip.setAttribute('aria-valuenow', field.offsetHeight);
+      grip.addEventListener('pointerdown', function (e) {
+        var startY = e.clientY;
+        var startHeight = field.offsetHeight;
+        function move(ev) { setHeight(startHeight + startY - ev.clientY); }
+        function stop() {
+          grip.removeEventListener('pointermove', move);
+          grip.removeEventListener('pointerup', stop);
+          grip.removeEventListener('pointercancel', stop);
+        }
+        e.preventDefault();
+        grip.setPointerCapture(e.pointerId);
+        grip.addEventListener('pointermove', move);
+        grip.addEventListener('pointerup', stop);
+        grip.addEventListener('pointercancel', stop);
+      });
+      grip.addEventListener('keydown', function (e) {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        setHeight(field.offsetHeight + (e.key === 'ArrowUp' ? 24 : -24));
+      });
+    }
+
+    // Open at the newest message, or at a problem the page has to show, which stands below it.
+    // Once more after load, when the styles have settled.
+    // An empty chat is followed from the start, for the first greeting.
+    var open = document.querySelector(PROBLEM) ? function () { toTopOf(PROBLEM); }
+      : document.querySelector(REPLY) ? function () { toTopOf(REPLY); } : keepEnd;
+    if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+    open();
+    window.addEventListener('load', function () { requestAnimationFrame(open); });
+  }
+
   // Parse buffered SSE bytes into {events, remaining}. Each event is delimited
   // by '\n\n'. Each event has zero or more 'event: type' and 'data: line' fields.
   function parseSseBuffer(buffer) {
@@ -238,6 +385,7 @@
       clearEl(errorSlotEl);
       if (thinkingEl) thinkingEl.style.display = 'flex';
       setFormDisabled(form, true);
+      toEnd();  // they sent a message: show that it is being answered
 
       var fd = new FormData();
       fd.append('session_id', sessionId);
@@ -268,6 +416,7 @@
           var text = (err && err.message) || 'Request failed.';
           replaceHtml(errorSlotEl, err && err.freeMode ? renderFreeModeNotice(text) : renderErrorBanner(text));
           setFormDisabled(form, false);
+          showProblem();
         });
     });
   }
@@ -286,6 +435,7 @@
             clearEl(ctx.streamProgressEl);
             replaceHtml(ctx.errorSlotEl, renderErrorBanner('Stream ended without a final response. Please retry.'));
             setFormDisabled(ctx.form, false);
+            showProblem();
           }
           return;
         }
@@ -296,6 +446,7 @@
           var evt = parsed.events[i];
           if (evt.event === 'captured') {
             if (ctx.streamProgressEl) appendCapturedChip(ctx.streamProgressEl, evt.data.name || '?');
+            keepEnd();
           } else if (evt.event === 'finish') {
             handleFinish(evt.data, ctx);
             firstTerminalEventSeen = true;
@@ -312,10 +463,10 @@
   }
 
   function handleFinish(data, ctx) {
+    var wasFollowing = following;
     if (ctx.messagesEl) {
       ctx.messagesEl.insertAdjacentHTML('beforeend', renderUserBubble(data.user_message || ctx.message));
       ctx.messagesEl.insertAdjacentHTML('beforeend', renderAssistantBubble(data.assistant_html || ''));
-      ctx.messagesEl.scrollTop = ctx.messagesEl.scrollHeight;
     }
     replaceHtml(ctx.progressRowEl, renderProgressRow(data));
     if (ctx.finalizeEl) {
@@ -329,9 +480,15 @@
     if (ctx.thinkingEl) ctx.thinkingEl.style.display = 'none';
     ctx.textarea.value = '';
     setFormDisabled(ctx.form, false);
+    showReply(wasFollowing);
   }
 
   function handleError(data, ctx) {
+    showError(data, ctx);
+    showProblem();
+  }
+
+  function showError(data, ctx) {
     var kind = data && data.kind;
 
     if (kind === 'kickoff_replay') {
@@ -399,6 +556,7 @@
     clearEl(errorSlotEl);
     if (thinkingEl) thinkingEl.style.display = 'flex';
     if (form) setFormDisabled(form, true);
+    toEnd();
 
     var fd = new FormData();
     fd.append('session_id', sessionId);
@@ -430,6 +588,7 @@
         // re-fires through this same function.
         replaceHtml(errorSlotEl, renderKickoffRetry((err && err.message) || 'Kickoff failed.', !!(err && err.freeMode)));
         if (form) setFormDisabled(form, false);
+        showProblem();
       });
   }
 
@@ -446,6 +605,7 @@
   function init() {
     var forms = document.querySelectorAll('form[data-stream-endpoint]');
     Array.prototype.forEach.call(forms, attachHandler);
+    if (forms.length) setUpPage(forms[0]);
     attachKickoffRetryHandler();
     autoFireKickoff();
   }

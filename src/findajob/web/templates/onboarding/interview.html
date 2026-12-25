@@ -10,7 +10,10 @@
    against /turn-stream on page load. Together they keep the kickoff
    message a single source of truth (Python constant → template attr → JS
    read), no JS-side duplicate to drift. #}
-<div class="max-w-3xl mx-auto p-6 space-y-4"
+{# #1120: the page scrolls, not a box in it. The reply field is sticky at the bottom of the window; at the end
+   of the page it stands below the last message, so it never hides one for good. onboarding-stream.js sets
+   --keyboard (the height a phone's keyboard covers) and --visible (the height that is left). #}
+<div class="max-w-3xl mx-auto px-2 sm:px-6 pt-6 pb-[var(--keyboard,0px)] space-y-4"
      data-session-id="{{ session_id }}"
      data-kickoff-message="{{ kickoff_message }}"
      {% if not history %}data-kickoff-pending="true"{% endif %}>
@@ -25,6 +28,28 @@
     so you can close this tab and pick up later by reloading this page. Once
     you've answered everything we need, the Finalize button below will appear.
   </p>
+
+  <div id="messages" class="space-y-3 border rounded p-3 bg-white [overflow-wrap:anywhere]">
+    {% for turn in history %}
+    {% include "onboarding/_turn_bubble.html" %}
+    {% endfor %}
+  </div>
+
+  <div id="turn-thinking" style="display: none" class="flex items-center gap-2 text-sm text-slate-600 px-3 py-2"
+       aria-live="polite" role="status">
+    <svg class="animate-spin h-4 w-4 text-slate-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+      <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+    </svg>
+    <span>Thinking… (the model takes a few seconds per turn)</span>
+  </div>
+
+  {# #740 Streaming chips render here as <<<END FILE: name>>> markers arrive
+     mid-turn. JS clears this on finish/error/retry. The non-streaming /turn
+     route remains available as a fallback for test environments and no-JS
+     deploys; production traffic flows through the streaming endpoint. #}
+  <div id="stream-progress" class="flex flex-wrap items-center gap-2"
+       aria-live="polite" role="status"></div>
 
   {# #623: slot is always present so _turn.html can OOB-empty it on success.
      Empty slot renders nothing; populated slot renders the error banner. #}
@@ -42,69 +67,6 @@
     </div>
     {% endif %}
   </div>
-
-  <div id="progress-row" class="flex flex-wrap items-center gap-3 text-xs text-slate-600">
-    <span class="inline-flex items-center px-2 py-1 rounded bg-slate-100 border"
-          data-captured-count="{{ captured_count }}"
-          data-required-count="{{ required_count }}">
-      Captured {{ captured_count }} of {{ required_count }} required blocks
-    </span>
-    <span class="inline-flex items-center px-2 py-1 rounded bg-slate-100 border"
-          data-cumulative-cost-usd="{{ '%.4f' | format(cumulative_cost_usd or 0) }}"
-          title="Sum of OpenRouter's reported per-turn cost. Matches your OpenRouter dashboard.">
-      ${{ '%.2f' | format(cumulative_cost_usd or 0) }} spent
-    </span>
-    {% if finalize_ready %}
-    <span class="text-green-700 font-medium">All blocks captured — ready to finalize.</span>
-    {% endif %}
-  </div>
-
-  <div id="messages" class="space-y-3 border rounded p-3 bg-white max-h-[60vh] overflow-y-auto"
-       hx-on::after-swap="this.scrollTop = this.scrollHeight">
-    {% for turn in history %}
-    {% include "onboarding/_turn_bubble.html" %}
-    {% endfor %}
-  </div>
-  <script>
-    (function () { var m = document.getElementById('messages'); if (m) m.scrollTop = m.scrollHeight; })();
-  </script>
-
-  <div id="turn-thinking" class="htmx-indicator flex items-center gap-2 text-sm text-slate-600 px-3 py-2"
-       aria-live="polite" role="status">
-    <svg class="animate-spin h-4 w-4 text-slate-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-      <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
-    </svg>
-    <span>Thinking… (the model takes a few seconds per turn)</span>
-  </div>
-
-  {# #740 Streaming chips render here as <<<END FILE: name>>> markers arrive
-     mid-turn. JS clears this on finish/error/retry. The non-streaming /turn
-     route remains available as a fallback for test environments and no-JS
-     deploys; production traffic flows through the streaming endpoint. #}
-  <div id="stream-progress" class="flex flex-wrap items-center gap-2"
-       aria-live="polite" role="status"></div>
-
-  {# hx-boost="false" opts this form out of body-level hx-boost="true" (see
-     base.html). Without it, HTMX intercepts the submit BEFORE our JS handler
-     in onboarding-stream.js runs, fires an XHR GET to the form's default
-     action (current URL + form data as query params), and silently
-     reload-renders the chat page without ever hitting /turn-stream. The
-     Finalize form below uses the same opt-out for the same reason. #}
-  <form data-stream-endpoint="/onboarding/interview/turn-stream"
-        hx-boost="false"
-        class="space-y-2">
-    <input type="hidden" name="session_id" value="{{ session_id }}">
-    <textarea name="message" rows="4" required
-              class="w-full border rounded p-2 font-sans text-sm resize-y disabled:bg-slate-50 disabled:text-slate-500"
-              placeholder="Type your reply… (drag the corner to resize — useful for pasting your resume)"></textarea>
-    <div class="flex justify-end">
-      <button type="submit"
-              class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-400 disabled:cursor-wait">
-        Send
-      </button>
-    </div>
-  </form>
 
   <section id="finalize-block" class="{% if finalize_ready %}border border-green-300 bg-green-50 rounded p-4 space-y-3 mt-4{% endif %}">
     {% if finalize_ready %}
@@ -137,5 +99,53 @@
     </form>
     {% endif %}
   </section>
+
+  {# hx-boost="false" opts this form out of body-level hx-boost="true" (see
+     base.html). Without it, HTMX intercepts the submit BEFORE our JS handler
+     in onboarding-stream.js runs, fires an XHR GET to the form's default
+     action (current URL + form data as query params), and silently
+     reload-renders the chat page without ever hitting /turn-stream. The
+     Finalize form above uses the same opt-out for the same reason. #}
+  <form data-stream-endpoint="/onboarding/interview/turn-stream"
+        hx-boost="false"
+        class="sticky bottom-[var(--keyboard,0px)] space-y-2 border-t bg-slate-50 pb-3">
+    {# The field stands at the bottom edge, so it grows upwards: this bar is its handle. #}
+    <div id="reply-grip" role="separator" aria-orientation="horizontal" aria-label="Height of the reply field"
+         aria-controls="reply-field" tabindex="0"
+         class="flex h-6 cursor-ns-resize touch-none items-center justify-center">
+      <span class="h-1 w-12 rounded bg-slate-300"></span>
+    </div>
+    {# For a reader who has scrolled up: the page does not move them, so this line says what arrived. #}
+    <div role="status">
+      <button type="button" id="reply-notice" hidden
+              class="w-full rounded border border-blue-200 bg-blue-50 px-3 py-1 text-left text-sm text-blue-900 underline"></button>
+    </div>
+    <input type="hidden" name="session_id" value="{{ session_id }}">
+    <textarea id="reply-field" name="message" rows="3" required
+              class="w-full border rounded p-2 font-sans text-base resize-none max-h-[max(3rem,calc(var(--visible,100dvh)*0.4-4.5rem))] disabled:bg-slate-50 disabled:text-slate-500"
+              placeholder="Type your reply… (drag the bar above to make this box taller, useful for pasting your resume)"></textarea>
+    <div class="flex items-start justify-between gap-3">
+      <div id="progress-row" class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+        <span class="inline-flex items-center px-2 py-1 rounded bg-slate-100 border"
+              data-captured-count="{{ captured_count }}"
+              data-required-count="{{ required_count }}">
+          Captured {{ captured_count }} of {{ required_count }} required blocks
+        </span>
+        <span class="inline-flex items-center px-2 py-1 rounded bg-slate-100 border"
+              data-cumulative-cost-usd="{{ '%.4f' | format(cumulative_cost_usd or 0) }}"
+              title="Sum of OpenRouter's reported per-turn cost. Matches your OpenRouter dashboard.">
+          ${{ '%.2f' | format(cumulative_cost_usd or 0) }} spent
+        </span>
+        {% if finalize_ready %}
+        <span class="text-green-700 font-medium">Everything is captured. Finalize is below the last message.</span>
+        {% endif %}
+      </div>
+      <button type="submit"
+              class="shrink-0 px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-slate-400 disabled:cursor-wait">
+        Send
+      </button>
+    </div>
+  </form>
+
 </div>
 {% endblock %}

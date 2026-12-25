@@ -554,3 +554,34 @@ def test_interview_page_omits_kickoff_pending_marker_when_history_non_empty(
     body = resp.text
 
     assert "data-kickoff-pending" not in body, "kickoff-pending marker must not appear when history is non-empty"
+
+
+def test_the_page_scrolls_and_the_reply_field_stays_in_the_window(client_with_key: TestClient, base_root: Path) -> None:
+    """#1120: no box that cuts off a long reply. What the user has to see stands by the reply field, not at the
+    top of a page that is now long."""
+    sid = _create_session_with_history(base_root, [{"role": "assistant", "content": "MARK_REPLY"}])
+    body = client_with_key.get(f"/onboarding/interview/{sid}").text
+
+    messages = body[body.index('<div id="messages"') :]
+    messages = messages[: messages.index(">")]
+    assert "max-h-" not in messages and "overflow-y" not in messages
+
+    form_open = body.rfind("<form", 0, body.index("data-stream-endpoint="))
+    form = body[form_open : body.index("</form>", form_open)]
+    assert "sticky" in form[: form.index(">")]
+    for part in ('id="reply-grip"', 'id="reply-field"', 'id="progress-row"'):
+        assert part in form
+    order = ["MARK_REPLY", 'id="turn-thinking"', 'id="error-slot"', 'id="finalize-block"', 'id="reply-field"']
+    assert [body.index(part) for part in order] == sorted(body.index(part) for part in order)
+
+
+def test_resume_interview_is_a_full_load(
+    client_with_key: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The chat's script starts once per load, so a boosted "Resume interview" gave a page whose Send button lost
+    the message (#1120)."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-render-test")
+    sid = _create_session_with_history(base_root, [{"role": "assistant", "content": "hi"}])
+    page = client_with_key.get("/onboarding/").text
+    tag = page[page.rindex("<a", 0, page.index(f'href="/onboarding/interview/{sid}"')) :]
+    assert 'hx-boost="false"' in tag[: tag.index(">")]
