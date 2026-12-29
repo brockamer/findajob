@@ -39,6 +39,7 @@ from findajob.classification import posting_missing
 from findajob.cliargs import positional_argv
 from findajob.db import connect
 from findajob.interview.flashcards import build_all as build_flashcards
+from findajob.interview.flashcards import parse_flashcards_json
 from findajob.interview.podcast_formats import PodcastFormatUnavailable, load_format_instructions
 from findajob.interview.research import can_save, interview_research, save_briefing, save_word_copy
 from findajob.llm import free_mode
@@ -720,13 +721,18 @@ def generate_flashcards_for_job(
         )
         raise RuntimeError(f"Flashcard build failed: {type(exc).__name__}: {exc}") from exc
 
+    try:
+        card_count = len(parse_flashcards_json(flashcard_json_raw))
+    except ValueError:
+        card_count = 0
+
     log_event(
         "flashcard_complete",
         job_id=job_id,
         company=company,
         title=title,
         apkg=os.path.basename(paths["apkg"]),
-        cards=len(paths),
+        cards=card_count,
     )
     return paths
 
