@@ -212,3 +212,31 @@ def test_bundled_path_flashcards_run_even_if_study_guide_fails(prep_folder):
 
     assert not list(Path(prep_folder).glob("* Study Guide *.md")), "study guide should have failed"
     mock_build.assert_called_once(), "flashcards must still be built despite study-guide failure"
+
+
+def test_generate_flashcards_logs_card_count_not_file_count(prep_folder):
+    """#1646: flashcard_complete reports the number of cards in the set, not files written."""
+    fake_paths = {"apkg": "deck.apkg", "csv": "deck.csv", "json": "deck.json"}
+    logged: list[tuple[str, dict]] = []
+    with (
+        patch.object(orchestrator, "run_role", return_value=_flashcards_json()),
+        patch.object(orchestrator, "build_flashcards", return_value=fake_paths),
+        patch.object(orchestrator, "read_file_prefix", return_value="Tester"),
+        patch.object(orchestrator, "ntfy_send"),
+        patch.object(orchestrator, "log_event", side_effect=lambda name, **kw: logged.append((name, kw))),
+    ):
+        orchestrator.generate_flashcards_for_job(
+            prep_folder=prep_folder,
+            company="Acme",
+            title="Sr Ops",
+            job_id="jid",
+            jd_text="JD body",
+            briefing="Briefing body",
+            resume="Resume body",
+            interview_prep="Interview prep body",
+            cached_prefix="PROFILE\n\nMASTER",
+        )
+
+    complete = [kw for name, kw in logged if name == "flashcard_complete"]
+    assert len(complete) == 1
+    assert complete[0]["cards"] == 2

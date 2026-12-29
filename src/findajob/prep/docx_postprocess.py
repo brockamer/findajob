@@ -111,22 +111,30 @@ def _add_briefing_spacing(docx_path: str) -> None:
         )
 
 
+_CONTACT_TOKEN_RE = re.compile(
+    r"(?P<md_link>\[[^\]]*\]\([^)]*\))"
+    r"|(?P<email>(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b)"
+    r"|(?P<linkedin>(?<![A-Za-z0-9./-])(?:https?://)?(?:www\.)?linkedin\.com/in/[A-Za-z0-9_-]+)",
+    re.IGNORECASE,
+)
+
+
 def _linkify_contact_info(md: str) -> str:
     """Ensure bare email addresses and LinkedIn URLs are Markdown hyperlinks.
 
     Runs on resume markdown before pandoc conversion so the .docx has clickable links.
-    Skips anything already inside []() link syntax.
+    Leaves every existing Markdown link untouched as a whole.
     """
-    # Email: bare user@domain.tld → [user@domain.tld](mailto:user@domain.tld)
-    md = re.sub(
-        r"(?<!\[)(?<!\(mailto:)\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b(?!\])",
-        r"[\1](mailto:\1)",
-        md,
-    )
-    # LinkedIn: bare linkedin.com/in/handle → [linkedin.com/in/handle](https://linkedin.com/in/handle)
-    md = re.sub(
-        r"(?<!\[)(?<!\(https://)(linkedin\.com/in/[A-Za-z0-9_-]+)(?!\])",
-        r"[\1](https://\1)",
-        md,
-    )
-    return md
+
+    def _replace(match: re.Match[str]) -> str:
+        if match.group("md_link") is not None:
+            return match.group(0)
+        email = match.group("email")
+        if email is not None:
+            return f"[{email}](mailto:{email})"
+        linkedin = match.group("linkedin")
+        assert linkedin is not None
+        href = linkedin if linkedin.lower().startswith(("http://", "https://")) else f"https://{linkedin}"
+        return f"[{linkedin}]({href})"
+
+    return _CONTACT_TOKEN_RE.sub(_replace, md)

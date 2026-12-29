@@ -91,3 +91,56 @@ def test_linkify_contact_info_behavior():
     # Already-linked content untouched
     untouched = "[alice@example.com](mailto:alice@example.com)"
     assert _linkify_contact_info(untouched) == untouched
+
+
+def test_linkify_contact_info_preserves_existing_links_and_full_urls():
+    """#1646: existing Markdown links are untouched as a whole, dotted/hyphen/plus
+    emails and all LinkedIn URL forms become one whole link, and re-running is a no-op."""
+    from findajob.prep.docx_postprocess import _linkify_contact_info
+
+    # Already-linked emails with dot, hyphen, or plus before @ stay intact
+    for linked in (
+        "[first.last@example.com](mailto:first.last@example.com)",
+        "[first-last@example.com](mailto:first-last@example.com)",
+        "[first+tag@example.com](mailto:first+tag@example.com)",
+        "[LinkedIn](https://www.linkedin.com/in/jane-doe)",
+        "[www.linkedin.com/in/jane-doe](https://www.linkedin.com/in/jane-doe)",
+        "[alice@example.com](mailto:alice@example.com)",
+        "[first_last@example.com](mailto:first_last@example.com)",
+        "[LinkedIn](https://linkedin.com/in/jane-doe)",
+    ):
+        assert _linkify_contact_info(linked) == linked
+
+    # Bare emails with dot/hyphen/plus become one link and stay stable on second save
+    for email in (
+        "first.last@example.com",
+        "first-last@example.com",
+        "first+tag@example.com",
+    ):
+        once = _linkify_contact_info(f"Contact: {email}")
+        assert once == f"Contact: [{email}](mailto:{email})"
+        assert _linkify_contact_info(once) == once
+
+    # All bare LinkedIn forms become one whole link and stay stable on second save
+    cases = [
+        (
+            "https://www.linkedin.com/in/jane-doe",
+            "[https://www.linkedin.com/in/jane-doe](https://www.linkedin.com/in/jane-doe)",
+        ),
+        (
+            "www.linkedin.com/in/jane-doe",
+            "[www.linkedin.com/in/jane-doe](https://www.linkedin.com/in/jane-doe)",
+        ),
+        (
+            "https://linkedin.com/in/jane-doe",
+            "[https://linkedin.com/in/jane-doe](https://linkedin.com/in/jane-doe)",
+        ),
+        (
+            "linkedin.com/in/jane-doe",
+            "[linkedin.com/in/jane-doe](https://linkedin.com/in/jane-doe)",
+        ),
+    ]
+    for raw, expected in cases:
+        once = _linkify_contact_info(f"Profile: {raw}")
+        assert once == f"Profile: {expected}"
+        assert _linkify_contact_info(once) == once

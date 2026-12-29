@@ -36,6 +36,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **Résumé contact links stay intact on save, and flashcard logs report card count.** `_linkify_contact_info` now leaves existing Markdown links untouched as a whole and linkifies emails with dots/hyphens/pluses and all bare LinkedIn URL forms into one whole link idempotently. `flashcard_complete` now logs the number of cards in the deck instead of the number of files written. No migration is required. (#1646)
 - **Drafts are no longer written without research behind them.** When a job's saved research was empty, findajob still wrote the drafts and paid for them. It now stops before it pays for any draft and tells you to do the research again. **Bring back and research** on such a job now does the research first. (#1625)
 - **You can record an interview when your monthly budget is used up.** Interview scheduled used to be refused then. findajob now marks the job as Interviewing and leaves only the interview notes for later. (#1612)
 - **Archiving a job stops research or drafts that were about to start.** A job archived just after you asked for its research or drafts could still be researched or written, and paid for. Now nothing starts. (#1621)
